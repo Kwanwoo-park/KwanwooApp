@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,6 +23,7 @@ import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteChatMessage
 import com.kwanwoo.app.data.RemoteChatRoom
 import com.kwanwoo.app.data.RemoteNotification
+import com.kwanwoo.app.data.RemoteComment
 import com.kwanwoo.app.data.rememberTokenStore
 import com.kwanwoo.app.data.oauthCallbacks
 import com.kwanwoo.app.data.rememberExternalUrlOpener
@@ -44,6 +46,7 @@ import com.kwanwoo.app.ui.model.Account
 import com.kwanwoo.app.ui.model.AppImage
 import com.kwanwoo.app.ui.model.Member
 import com.kwanwoo.app.ui.model.Post
+import com.kwanwoo.app.ui.model.PostComment
 import com.kwanwoo.app.ui.model.Screen
 import kotlinx.coroutines.launch
 import io.ktor.http.Url
@@ -60,6 +63,8 @@ fun App() {
     var settingsOpen by remember { mutableStateOf(false) }
     var darkMode by remember { mutableStateOf(systemDarkMode) }
     val posts = remember { mutableStateListOf<Post>() }
+    val pendingLikes = remember { mutableStateMapOf<Int, Boolean>() }
+    val comments = remember { mutableStateListOf<PostComment>() }
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val accounts = remember { mutableStateListOf<Account>() }
     val chatRooms = remember { mutableStateListOf<ChatRoom>() }
@@ -70,6 +75,9 @@ fun App() {
     var loginError by remember { mutableStateOf<String?>(null) }
     var feedLoading by remember { mutableStateOf(false) }
     var feedError by remember { mutableStateOf<String?>(null) }
+    var commentsOpen by remember { mutableStateOf(false) }
+    var commentsLoading by remember { mutableStateOf(false) }
+    var commentsError by remember { mutableStateOf<String?>(null) }
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var chatLoading by remember { mutableStateOf(false) }
@@ -113,6 +121,21 @@ fun App() {
             if (exception is ApiException && exception.statusCode == 401) loggedIn = false
         } finally {
             feedLoading = false
+        }
+    }
+
+    suspend fun openComments(postId: Int) {
+        commentsOpen = true
+        commentsLoading = true
+        commentsError = null
+        comments.clear()
+        try {
+            comments.addAll(api.loadComments(postId).list.map(RemoteComment::toUiPostComment))
+        } catch (exception: Exception) {
+            commentsError = exception.message ?: "댓글을 불러오지 못했습니다"
+            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
+        } finally {
+            commentsLoading = false
         }
     }
 
@@ -245,14 +268,36 @@ fun App() {
                             onRetry = { scope.launch { loadFeed() } },
                             onLike = { id ->
                                 val index = posts.indexOfFirst { it.id == id }
-                                if (index >= 0) {
+                                if (index >= 0 && pendingLikes[id] != true) {
                                     val post = posts[index]
+                                    val shouldLike = !post.liked
+                                    pendingLikes[id] = true
                                     posts[index] = post.copy(
-                                        liked = !post.liked,
+                                        liked = shouldLike,
                                         likeCount = post.likeCount + if (post.liked) -1 else 1,
                                     )
+                                    scope.launch {
+                                        try {
+                                            if (shouldLike) api.likePost(id) else api.unlikePost(id)
+                                        } catch (exception: Exception) {
+                                            val currentIndex = posts.indexOfFirst { it.id == id }
+                                            if (currentIndex >= 0) posts[currentIndex] = post
+                                            feedError = exception.message ?: "좋아요 처리에 실패했습니다"
+                                            if (exception is ApiException && exception.statusCode == 401) {
+                                                loggedIn = false
+                                            }
+                                        } finally {
+                                            pendingLikes.remove(id)
+                                        }
+                                    }
                                 }
                             },
+                            comments = comments,
+                            commentsOpen = commentsOpen,
+                            commentsLoading = commentsLoading,
+                            commentsError = commentsError,
+                            onComments = { id -> scope.launch { openComments(id) } },
+                            onDismissComments = { commentsOpen = false },
                         )
                         Screen.Search -> MemberSearchScreen(
                             contentPadding = padding,
@@ -381,6 +426,15 @@ private fun RemoteMember.toUiMember(): Member = Member(
     color = 0xFF2563EB,
     description = email,
     profileUrl = profile.absoluteServerUrl(),
+)
+
+private fun RemoteComment.toUiPostComment(): PostComment = PostComment(
+    id = id,
+    author = member.name,
+    handle = member.email.substringBefore('@'),
+    body = comments,
+    replyCount = replyCount,
+    profileUrl = member.profile.absoluteServerUrl(),
 )
 
 private fun RemoteAccount.toUiAccount(): Account = Account(

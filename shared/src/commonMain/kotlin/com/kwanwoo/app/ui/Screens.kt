@@ -53,9 +53,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -88,6 +90,7 @@ import com.kwanwoo.app.generated.resources.feed_profile
 import com.kwanwoo.app.generated.resources.login_background
 import com.kwanwoo.app.ui.model.Account
 import com.kwanwoo.app.ui.model.AppImage
+import com.kwanwoo.app.ui.model.PostComment
 import com.kwanwoo.app.ui.model.ChatMessage
 import com.kwanwoo.app.ui.model.Post
 import org.jetbrains.compose.resources.DrawableResource
@@ -191,6 +194,12 @@ fun FeedScreen(
     errorMessage: String?,
     onRetry: () -> Unit,
     onLike: (Int) -> Unit,
+    comments: List<PostComment>,
+    commentsOpen: Boolean,
+    commentsLoading: Boolean,
+    commentsError: String?,
+    onComments: (Int) -> Unit,
+    onDismissComments: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(contentPadding),
@@ -210,13 +219,27 @@ fun FeedScreen(
             }
         }
         items(posts, key = { it.id }) { post ->
-            PostCard(post = post, onLike = { onLike(post.id) }, modifier = Modifier.padding(horizontal = 14.dp))
+            PostCard(
+                post = post,
+                onLike = { onLike(post.id) },
+                onComments = { onComments(post.id) },
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
         }
+    }
+
+    if (commentsOpen) {
+        CommentBottomSheet(
+            comments = comments,
+            isLoading = commentsLoading,
+            errorMessage = commentsError,
+            onDismiss = onDismissComments,
+        )
     }
 }
 
 @Composable
-private fun PostCard(post: Post, onLike: () -> Unit, modifier: Modifier = Modifier) {
+private fun PostCard(post: Post, onLike: () -> Unit, onComments: () -> Unit, modifier: Modifier = Modifier) {
     val pagerState = rememberPagerState(pageCount = { post.images.size })
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -259,7 +282,7 @@ private fun PostCard(post: Post, onLike: () -> Unit, modifier: Modifier = Modifi
                             tint = if (post.liked) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                    IconButton(onClick = {}, modifier = Modifier.size(38.dp)) { Icon(Icons.Outlined.ChatBubbleOutline, "댓글") }
+                    IconButton(onClick = onComments, modifier = Modifier.size(38.dp)) { Icon(Icons.Outlined.ChatBubbleOutline, "댓글") }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = {}) {
                         Icon(Icons.Outlined.Flag, null, modifier = Modifier.size(16.dp))
@@ -269,8 +292,70 @@ private fun PostCard(post: Post, onLike: () -> Unit, modifier: Modifier = Modifi
                 }
                 Text("좋아요 ${post.likeCount}개", fontWeight = FontWeight.Bold)
                 Text(buildString { append(post.author); append("  "); append(post.content) })
-                Text("댓글 ${post.commentCount}개 모두 보기", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { })
+                Text("댓글 ${post.commentCount}개 모두 보기", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable(onClick = onComments))
                 Text(post.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CommentBottomSheet(
+    comments: List<PostComment>,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.75f)) {
+            Text(
+                "댓글",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+            HorizontalDivider()
+            when {
+                isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                errorMessage != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(errorMessage, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                }
+                comments.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("아직 댓글이 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                    items(comments, key = { it.id }) { comment ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Avatar(comment.author, Modifier.size(42.dp), imageUrl = comment.profileUrl)
+                            Column(modifier = Modifier.padding(start = 11.dp).weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(comment.author, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "  @${comment.handle}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(comment.body, modifier = Modifier.padding(top = 3.dp))
+                                if (comment.replyCount > 0) {
+                                    Text(
+                                        "답글 ${comment.replyCount}개",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(top = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(start = 71.dp))
+                    }
+                }
             }
         }
     }

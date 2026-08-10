@@ -65,6 +65,22 @@ data class BoardLoadResponse(
 )
 
 @Serializable
+data class RemoteComment(
+    val id: Long,
+    val comments: String = "",
+    val member: RemoteMember,
+    val replyCount: Int = 0,
+)
+
+@Serializable
+data class CommentListResponse(
+    val result: Long,
+    val list: List<RemoteComment> = emptyList(),
+    val totalCount: Long = 0,
+    val nextCursor: Int = 0,
+)
+
+@Serializable
 data class MemberSearchResponse(
     val result: Long,
     val list: List<RemoteMember> = emptyList(),

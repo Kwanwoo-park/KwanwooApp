@@ -5,6 +5,7 @@ import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
@@ -73,6 +74,15 @@ class KwanwooApi(private val tokenStore: TokenStore) {
         parameters = mapOf("cursor" to cursor.toString(), "limit" to limit.toString()),
     ).body()
 
+    suspend fun loadComments(boardId: Int, cursor: Int = 0, limit: Int = 100): CommentListResponse = authorizedGet(
+        path = "/api/comment/list",
+        parameters = mapOf(
+            "id" to boardId.toString(),
+            "cursor" to cursor.toString(),
+            "limit" to limit.toString(),
+        ),
+    ).body()
+
     suspend fun searchMembers(name: String): List<RemoteMember> = authorizedGet(
         path = "/api/member/search",
         parameters = mapOf("name" to name),
@@ -116,6 +126,24 @@ class KwanwooApi(private val tokenStore: TokenStore) {
         var response = authorizedPost("/api/board/write", WritePostRequest(content))
         if (!response.status.isSuccessful()) throw response.toApiException()
         return response.body<ResultResponse>().result
+    }
+
+    suspend fun likePost(id: Int) {
+        executeWithRefresh { accessToken ->
+            client.post("/api/favorite/like") {
+                bearerAuth(accessToken)
+                parameter("id", id)
+            }
+        }
+    }
+
+    suspend fun unlikePost(id: Int) {
+        executeWithRefresh { accessToken ->
+            client.delete("/api/favorite/delete") {
+                bearerAuth(accessToken)
+                parameter("id", id)
+            }
+        }
     }
 
     private suspend fun authorizedGet(path: String, parameters: Map<String, String> = emptyMap()) =

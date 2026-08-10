@@ -30,6 +30,15 @@ data class Post(
     val profileUrl: String = "",
 )
 
+data class PostComment(
+    val id: Long,
+    val author: String,
+    val handle: String,
+    val body: String,
+    val replyCount: Int,
+    val profileUrl: String = "",
+)
+
 data class AppImage(
     val resource: DrawableResource? = null,
     val remoteUrl: String? = null,
