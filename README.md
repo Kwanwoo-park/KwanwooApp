@@ -1,0 +1,60 @@
+# Kwanwoo APP
+
+Android와 iOS에서 공통 Kotlin 코드와 Compose Multiplatform UI를 공유하는 KMP 프로젝트입니다.
+
+기존 Spring 프로젝트의 `templates`, `static/css`, `static/js`를 기준으로 모바일 앱 UI를 구성했습니다. 로그인, 게시글 피드와 이미지 스와이프, 회원 검색, 게시글 작성, 채팅 목록/대화, 알림, 개인 설정, 프로필, 계좌 조회 화면을 Android와 iOS가 공유합니다.
+
+앱은 `https://www.kwanwoo.site`의 Spring API에 연결됩니다. 이메일 및 Google/Naver 로그인, 자동 토큰 갱신, 게시글, 회원 검색, 게시글 작성, 계좌, 채팅, 알림, 프로필 데이터를 실서버에서 가져옵니다.
+
+모바일 인증 토큰은 브라우저 `localStorage` 대신 운영체제의 보안 로컬 저장소에 보관합니다. Android에서는 암호화된 SharedPreferences, iOS에서는 Keychain을 사용하며 API 요청마다 Access Token을 Bearer 헤더에 넣습니다. Access Token 만료 시 Refresh Token을 한 번 회전하고 요청을 재시도합니다.
+
+서버 프로젝트에는 다음 모바일 인증 API가 추가되어 있습니다.
+
+- `POST /api/mobile/auth/login`
+- `POST /api/mobile/auth/refresh`
+- `POST /api/mobile/auth/logout`
+- `GET /api/mobile/auth/me`
+- `GET /api/mobile/auth/oauth/{google|naver}`
+- `POST /api/mobile/auth/oauth/exchange`
+
+Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{registrationId}`로 돌아옵니다. 앱에서 시작한 로그인인 경우 서버가 2분 동안 한 번만 사용할 수 있는 Redis 교환 코드를 생성하고 `kwanwooapp://oauth/callback`으로 앱을 다시 엽니다. JWT는 URL에 넣지 않고 앱이 교환 API를 호출할 때만 발급됩니다.
+
+## 프로젝트 구성
+
+- `shared`: Android/iOS 공통 UI와 비즈니스 로직
+- `androidApp`: Android 애플리케이션 진입점
+- `iosApp`: iOS Xcode 프로젝트와 SwiftUI 진입점
+
+## Android 실행
+
+1. Android Studio에서 프로젝트 루트 폴더를 엽니다.
+2. Gradle Sync를 실행합니다.
+3. `androidApp` 실행 구성을 선택하고 에뮬레이터 또는 기기에서 실행합니다.
+
+명령행 빌드:
+
+```shell
+./gradlew :androidApp:assembleDebug
+```
+
+## iOS 실행
+
+1. Xcode를 설치하고 활성 개발자 디렉터리로 선택합니다.
+2. `iosApp/iosApp.xcodeproj`를 Xcode에서 엽니다.
+3. Team과 Signing 설정을 지정한 뒤 시뮬레이터에서 실행합니다.
+
+현재 개발 환경에서 iOS를 빌드하려면 전체 Xcode 설치가 필요합니다.
+
+## 테스트
+
+```shell
+./gradlew :shared:allTests
+```
+
+`allTests`는 iOS 테스트 실행 파일도 링크하므로 전체 Xcode 설치가 필요합니다. Xcode가 없는 환경에서는 공용 테스트 소스 컴파일과 Android 빌드를 다음과 같이 확인할 수 있습니다.
+
+```shell
+./gradlew :shared:compileTestKotlinIosSimulatorArm64 :androidApp:assembleDebug
+```
+
+기본 패키지는 `com.kwanwoo.app`이며 Android application ID와 iOS bundle ID도 동일하게 설정되어 있습니다.
