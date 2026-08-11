@@ -24,6 +24,7 @@ import com.kwanwoo.app.data.RemoteChatMessage
 import com.kwanwoo.app.data.RemoteChatRoom
 import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.data.RemoteComment
+import com.kwanwoo.app.data.RemoteReply
 import com.kwanwoo.app.data.rememberTokenStore
 import com.kwanwoo.app.data.oauthCallbacks
 import com.kwanwoo.app.data.rememberExternalUrlOpener
@@ -35,6 +36,7 @@ import com.kwanwoo.app.ui.FeedScreen
 import com.kwanwoo.app.ui.KwanwooTheme
 import com.kwanwoo.app.ui.LoginScreen
 import com.kwanwoo.app.ui.MemberSearchScreen
+import com.kwanwoo.app.ui.MemberDetailScreen
 import com.kwanwoo.app.ui.NotificationScreen
 import com.kwanwoo.app.ui.ProfileScreen
 import com.kwanwoo.app.ui.SettingsDialog
@@ -47,6 +49,7 @@ import com.kwanwoo.app.ui.model.AppImage
 import com.kwanwoo.app.ui.model.Member
 import com.kwanwoo.app.ui.model.Post
 import com.kwanwoo.app.ui.model.PostComment
+import com.kwanwoo.app.ui.model.PostReply
 import com.kwanwoo.app.ui.model.Screen
 import kotlinx.coroutines.launch
 import io.ktor.http.Url
@@ -65,11 +68,17 @@ fun App() {
     val posts = remember { mutableStateListOf<Post>() }
     val pendingLikes = remember { mutableStateMapOf<Int, Boolean>() }
     val comments = remember { mutableStateListOf<PostComment>() }
+    val favoriteMembers = remember { mutableStateListOf<Member>() }
+    val memberDetailPosts = remember { mutableStateListOf<Post>() }
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val accounts = remember { mutableStateListOf<Account>() }
     val chatRooms = remember { mutableStateListOf<ChatRoom>() }
     val notifications = remember { mutableStateListOf<AppNotification>() }
     var currentMember by remember { mutableStateOf<RemoteMember?>(null) }
+    var memberDetail by remember { mutableStateOf<RemoteMember?>(null) }
+    var memberDetailBackScreen by remember { mutableStateOf(Screen.Feed) }
+    var memberDetailLoading by remember { mutableStateOf(false) }
+    var memberDetailError by remember { mutableStateOf<String?>(null) }
     var currentRoom by remember { mutableStateOf<ChatRoom?>(null) }
     var loginLoading by remember { mutableStateOf(false) }
     var loginError by remember { mutableStateOf<String?>(null) }
@@ -78,6 +87,10 @@ fun App() {
     var commentsOpen by remember { mutableStateOf(false) }
     var commentsLoading by remember { mutableStateOf(false) }
     var commentsError by remember { mutableStateOf<String?>(null) }
+    var selectedCommentPostId by remember { mutableStateOf<Int?>(null) }
+    var favoritesOpen by remember { mutableStateOf(false) }
+    var favoritesLoading by remember { mutableStateOf(false) }
+    var favoritesError by remember { mutableStateOf<String?>(null) }
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var chatLoading by remember { mutableStateOf(false) }
@@ -125,17 +138,114 @@ fun App() {
     }
 
     suspend fun openComments(postId: Int) {
+        selectedCommentPostId = postId
         commentsOpen = true
         commentsLoading = true
         commentsError = null
         comments.clear()
         try {
-            comments.addAll(api.loadComments(postId).list.map(RemoteComment::toUiPostComment))
+            val response = api.loadComments(postId)
+            comments.addAll(response.list.map(RemoteComment::toUiPostComment))
+            updatePostCommentCount(postId, response.totalCount.toInt(), posts)
         } catch (exception: Exception) {
             commentsError = exception.message ?: "댓글을 불러오지 못했습니다"
             if (exception is ApiException && exception.statusCode == 401) loggedIn = false
         } finally {
             commentsLoading = false
+        }
+    }
+
+    suspend fun addComment(text: String): Boolean {
+        val postId = selectedCommentPostId ?: return false
+        if (text.isBlank()) return false
+        commentsError = null
+        return try {
+            api.addComment(postId, text)
+            val response = api.loadComments(postId)
+            comments.clear()
+            comments.addAll(response.list.map(RemoteComment::toUiPostComment))
+            updatePostCommentCount(postId, response.totalCount.toInt(), posts)
+            true
+        } catch (exception: Exception) {
+            commentsError = exception.message ?: "댓글을 등록하지 못했습니다"
+            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
+            false
+        }
+    }
+
+    suspend fun loadReplies(commentId: Long) {
+        val index = comments.indexOfFirst { it.id == commentId }
+        if (index < 0) return
+        val current = comments[index]
+        if (current.repliesExpanded) {
+            comments[index] = current.copy(repliesExpanded = false)
+            return
+        }
+        if (current.replies.isNotEmpty()) {
+            comments[index] = current.copy(repliesExpanded = true, repliesError = null)
+            return
+        }
+
+        comments[index] = current.copy(repliesExpanded = true, repliesLoading = true, repliesError = null)
+        try {
+            val response = api.loadReplies(commentId)
+            val refreshedIndex = comments.indexOfFirst { it.id == commentId }
+            if (refreshedIndex >= 0) {
+                comments[refreshedIndex] = comments[refreshedIndex].copy(
+                    replies = response.list.map(RemoteReply::toUiPostReply),
+                    replyCount = response.totalCount.toInt(),
+                    repliesExpanded = true,
+                    repliesLoading = false,
+                )
+            }
+        } catch (exception: Exception) {
+            val refreshedIndex = comments.indexOfFirst { it.id == commentId }
+            if (refreshedIndex >= 0) {
+                comments[refreshedIndex] = comments[refreshedIndex].copy(
+                    repliesLoading = false,
+                    repliesError = exception.message ?: "답글을 불러오지 못했습니다",
+                )
+            }
+            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
+        }
+    }
+
+    suspend fun addReply(commentId: Long, text: String): Boolean {
+        if (text.isBlank()) return false
+        commentsError = null
+        return try {
+            api.addReply(commentId, text)
+            val response = api.loadReplies(commentId)
+            val index = comments.indexOfFirst { it.id == commentId }
+            if (index >= 0) {
+                comments[index] = comments[index].copy(
+                    replies = response.list.map(RemoteReply::toUiPostReply),
+                    replyCount = response.totalCount.toInt(),
+                    repliesExpanded = true,
+                    repliesLoading = false,
+                    repliesError = null,
+                )
+            }
+            true
+        } catch (exception: Exception) {
+            commentsError = exception.message ?: "답글을 등록하지 못했습니다"
+            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
+            false
+        }
+    }
+
+    suspend fun openFavorites(postId: Int) {
+        favoritesOpen = true
+        favoritesLoading = true
+        favoritesError = null
+        favoriteMembers.clear()
+        try {
+            favoriteMembers.addAll(api.loadFavorites(postId).list.map { it.member.toUiMember() })
+        } catch (exception: Exception) {
+            favoritesError = exception.message ?: "좋아요 목록을 불러오지 못했습니다"
+            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
+        } finally {
+            favoritesLoading = false
         }
     }
 
@@ -151,6 +261,24 @@ fun App() {
             if (exception is ApiException && exception.statusCode == 401) loggedIn = false
         } finally {
             accountLoading = false
+        }
+    }
+
+    suspend fun openMemberDetail(member: RemoteMember) {
+        memberDetailBackScreen = if (screen == Screen.Search) Screen.Search else Screen.Feed
+        memberDetail = member
+        memberDetailPosts.clear()
+        memberDetailLoading = true
+        memberDetailError = null
+        screen = Screen.MemberDetail
+        try {
+            val response = api.loadMemberPosts(member.email)
+            memberDetailPosts.addAll(response.boards.map { it.toUiPost(emptyMap(), emptyMap(), emptyMap()) })
+        } catch (exception: Exception) {
+            memberDetailError = exception.message ?: "회원 정보를 불러오지 못했습니다"
+            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
+        } finally {
+            memberDetailLoading = false
         }
     }
 
@@ -211,6 +339,13 @@ fun App() {
             chatRooms.clear()
             notifications.clear()
             messages.clear()
+            comments.clear()
+            memberDetailPosts.clear()
+            favoriteMembers.clear()
+            commentsOpen = false
+            favoritesOpen = false
+            selectedCommentPostId = null
+            memberDetail = null
             currentMember = null
         }
     }
@@ -249,7 +384,7 @@ fun App() {
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     bottomBar = {
-                        if (screen != Screen.ChatRoom) {
+                        if (screen != Screen.ChatRoom && screen != Screen.MemberDetail) {
                             BottomNavigation(
                                 current = screen,
                                 unreadNotifications = notifications.count { !it.isRead },
@@ -296,12 +431,58 @@ fun App() {
                             commentsOpen = commentsOpen,
                             commentsLoading = commentsLoading,
                             commentsError = commentsError,
+                            favoriteMembers = favoriteMembers,
+                            favoritesOpen = favoritesOpen,
+                            favoritesLoading = favoritesLoading,
+                            favoritesError = favoritesError,
                             onComments = { id -> scope.launch { openComments(id) } },
-                            onDismissComments = { commentsOpen = false },
+                            onDismissComments = {
+                                commentsOpen = false
+                                selectedCommentPostId = null
+                            },
+                            onAddComment = ::addComment,
+                            onAddReply = ::addReply,
+                            onToggleReplies = { commentId -> scope.launch { loadReplies(commentId) } },
+                            onLikes = { postId -> scope.launch { openFavorites(postId) } },
+                            onDismissFavorites = { favoritesOpen = false },
+                            onFavoriteMemberClick = { member ->
+                                favoritesOpen = false
+                                scope.launch {
+                                    openMemberDetail(
+                                        RemoteMember(
+                                            email = member.email,
+                                            name = member.name,
+                                            profile = member.profileUrl,
+                                        )
+                                    )
+                                }
+                            },
+                            onAuthorClick = { post ->
+                                scope.launch {
+                                    openMemberDetail(
+                                        RemoteMember(
+                                            email = post.memberEmail,
+                                            name = post.author,
+                                            profile = post.profileUrl,
+                                        )
+                                    )
+                                }
+                            },
                         )
                         Screen.Search -> MemberSearchScreen(
                             contentPadding = padding,
                             onSearch = { query -> api.searchMembers(query).map(RemoteMember::toUiMember) },
+                            onMemberClick = { member ->
+                                scope.launch {
+                                    openMemberDetail(
+                                        RemoteMember(
+                                            email = member.email,
+                                            name = member.name,
+                                            profile = member.profileUrl,
+                                        )
+                                    )
+                                }
+                            },
                         )
                         Screen.Write -> WriteScreen(
                             contentPadding = padding,
@@ -364,9 +545,16 @@ fun App() {
                         Screen.Profile -> ProfileScreen(
                             contentPadding = padding,
                             name = currentMember?.name ?: "회원",
-                            handle = currentMember?.email?.substringBefore('@') ?: "member",
                             profileUrl = currentMember?.profile?.absoluteServerUrl() ?: "",
                             onOpenAccount = { screen = Screen.Account },
+                        )
+                        Screen.MemberDetail -> MemberDetailScreen(
+                            memberName = memberDetail?.name ?: "회원",
+                            profileUrl = memberDetail?.profile?.absoluteServerUrl() ?: "",
+                            posts = memberDetailPosts,
+                            isLoading = memberDetailLoading,
+                            errorMessage = memberDetailError,
+                            onBack = { screen = memberDetailBackScreen },
                         )
                         Screen.Account -> AccountScreen(
                             contentPadding = padding,
@@ -417,6 +605,7 @@ private fun RemoteBoard.toUiPost(
         date = registerTime.replace('T', ' ').take(16),
         liked = likes[key] == true,
         profileUrl = member.profile.absoluteServerUrl(),
+        memberEmail = member.email,
     )
 }
 
@@ -426,6 +615,7 @@ private fun RemoteMember.toUiMember(): Member = Member(
     color = 0xFF2563EB,
     description = email,
     profileUrl = profile.absoluteServerUrl(),
+    email = email,
 )
 
 private fun RemoteComment.toUiPostComment(): PostComment = PostComment(
@@ -436,6 +626,24 @@ private fun RemoteComment.toUiPostComment(): PostComment = PostComment(
     replyCount = replyCount,
     profileUrl = member.profile.absoluteServerUrl(),
 )
+
+private fun RemoteReply.toUiPostReply(): PostReply = PostReply(
+    id = id,
+    author = member.name,
+    handle = member.email.substringBefore('@'),
+    body = reply.removePrefix("@${commentMember.name} "),
+    targetAuthor = commentMember.name,
+    profileUrl = member.profile.absoluteServerUrl(),
+)
+
+private fun updatePostCommentCount(
+    postId: Int,
+    commentCount: Int,
+    posts: MutableList<Post>,
+) {
+    val index = posts.indexOfFirst { it.id == postId }
+    if (index >= 0) posts[index] = posts[index].copy(commentCount = commentCount)
+}
 
 private fun RemoteAccount.toUiAccount(): Account = Account(
     name = name,

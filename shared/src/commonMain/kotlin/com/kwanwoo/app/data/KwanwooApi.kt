@@ -74,14 +74,85 @@ class KwanwooApi(private val tokenStore: TokenStore) {
         parameters = mapOf("cursor" to cursor.toString(), "limit" to limit.toString()),
     ).body()
 
-    suspend fun loadComments(boardId: Int, cursor: Int = 0, limit: Int = 100): CommentListResponse = authorizedGet(
-        path = "/api/comment/list",
+    suspend fun loadMemberPosts(email: String, cursor: Int = 0, limit: Int = 100): BoardLoadResponse = authorizedGet(
+        path = "/api/board/member/detail",
         parameters = mapOf(
-            "id" to boardId.toString(),
+            "email" to email,
             "cursor" to cursor.toString(),
             "limit" to limit.toString(),
         ),
     ).body()
+
+    suspend fun loadComments(boardId: Int, limit: Int = 100): CommentListResponse {
+        val comments = mutableListOf<RemoteComment>()
+        var cursor = 0
+        var response: CommentListResponse
+        do {
+            response = authorizedGet(
+                path = "/api/comment/list",
+                parameters = mapOf(
+                    "id" to boardId.toString(),
+                    "cursor" to cursor.toString(),
+                    "limit" to limit.toString(),
+                ),
+            ).body()
+            comments.addAll(response.list)
+            val nextCursor = response.nextCursor - 1
+            if (response.nextCursor == 0 || nextCursor <= cursor) break
+            cursor = nextCursor
+        } while (comments.size < response.totalCount)
+        return response.copy(list = comments)
+    }
+
+    suspend fun addComment(boardId: Int, comments: String): Long =
+        authorizedPost("/api/comment", CommentCreateRequest(boardId.toLong(), comments.trim()))
+            .body<ResultResponse>().result
+
+    suspend fun loadReplies(commentId: Long, limit: Int = 100): ReplyListResponse {
+        val replies = mutableListOf<RemoteReply>()
+        var cursor = 0
+        var response: ReplyListResponse
+        do {
+            response = authorizedGet(
+                path = "/api/reply/list",
+                parameters = mapOf(
+                    "id" to commentId.toString(),
+                    "cursor" to cursor.toString(),
+                    "limit" to limit.toString(),
+                ),
+            ).body()
+            replies.addAll(response.list)
+            val nextCursor = response.nextCursor - 1
+            if (response.nextCursor == 0 || nextCursor <= cursor) break
+            cursor = nextCursor
+        } while (replies.size < response.totalCount)
+        return response.copy(list = replies)
+    }
+
+    suspend fun addReply(commentId: Long, reply: String): Long =
+        authorizedPost("/api/reply", ReplyCreateRequest(commentId, reply.trim()))
+            .body<ResultResponse>().result
+
+    suspend fun loadFavorites(boardId: Int, limit: Int = 100): FavoriteListResponse {
+        val favorites = mutableListOf<RemoteFavorite>()
+        var cursor = 0
+        var response: FavoriteListResponse
+        do {
+            response = authorizedGet(
+                path = "/api/favorite/list",
+                parameters = mapOf(
+                    "id" to boardId.toString(),
+                    "cursor" to cursor.toString(),
+                    "limit" to limit.toString(),
+                ),
+            ).body()
+            favorites.addAll(response.list)
+            val nextCursor = response.nextCursor - 1
+            if (response.nextCursor == 0 || nextCursor <= cursor) break
+            cursor = nextCursor
+        } while (favorites.size < response.totalCount)
+        return response.copy(list = favorites)
+    }
 
     suspend fun searchMembers(name: String): List<RemoteMember> = authorizedGet(
         path = "/api/member/search",

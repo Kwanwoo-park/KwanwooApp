@@ -81,9 +81,45 @@ data class CommentListResponse(
 )
 
 @Serializable
+data class CommentCreateRequest(val id: Long, val comments: String)
+
+@Serializable
+data class ReplyCreateRequest(val id: Long, val reply: String)
+
+@Serializable
+data class RemoteReply(
+    val id: Long,
+    val reply: String = "",
+    val member: RemoteMember,
+    val commentMember: RemoteMember,
+)
+
+@Serializable
+data class ReplyListResponse(
+    val result: Long,
+    val list: List<RemoteReply> = emptyList(),
+    val totalCount: Long = 0,
+    val nextCursor: Int = 0,
+)
+
+@Serializable
 data class MemberSearchResponse(
     val result: Long,
     val list: List<RemoteMember> = emptyList(),
+)
+
+@Serializable
+data class RemoteFavorite(
+    val id: Long,
+    val member: RemoteMember,
+)
+
+@Serializable
+data class FavoriteListResponse(
+    val result: Long,
+    val list: List<RemoteFavorite> = emptyList(),
+    val totalCount: Long = 0,
+    val nextCursor: Int = 0,
 )
 
 @Serializable

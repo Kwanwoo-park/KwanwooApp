@@ -14,6 +14,7 @@ enum class Screen {
     ChatRoom,
     Notifications,
     Profile,
+    MemberDetail,
     Account,
 }
 
@@ -28,6 +29,7 @@ data class Post(
     val date: String,
     val liked: Boolean = false,
     val profileUrl: String = "",
+    val memberEmail: String = "",
 )
 
 data class PostComment(
@@ -36,6 +38,19 @@ data class PostComment(
     val handle: String,
     val body: String,
     val replyCount: Int,
+    val profileUrl: String = "",
+    val replies: List<PostReply> = emptyList(),
+    val repliesExpanded: Boolean = false,
+    val repliesLoading: Boolean = false,
+    val repliesError: String? = null,
+)
+
+data class PostReply(
+    val id: Long,
+    val author: String,
+    val handle: String,
+    val body: String,
+    val targetAuthor: String,
     val profileUrl: String = "",
 )
 
@@ -50,6 +65,7 @@ data class Member(
     val color: Long,
     val description: String,
     val profileUrl: String = "",
+    val email: String = "",
 )
 
 data class ChatRoom(

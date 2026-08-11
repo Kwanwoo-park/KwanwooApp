@@ -69,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,11 +93,13 @@ import com.kwanwoo.app.ui.model.Account
 import com.kwanwoo.app.ui.model.AppImage
 import com.kwanwoo.app.ui.model.PostComment
 import com.kwanwoo.app.ui.model.ChatMessage
+import com.kwanwoo.app.ui.model.Member
 import com.kwanwoo.app.ui.model.Post
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
@@ -198,8 +201,19 @@ fun FeedScreen(
     commentsOpen: Boolean,
     commentsLoading: Boolean,
     commentsError: String?,
+    favoriteMembers: List<Member>,
+    favoritesOpen: Boolean,
+    favoritesLoading: Boolean,
+    favoritesError: String?,
     onComments: (Int) -> Unit,
     onDismissComments: () -> Unit,
+    onAddComment: suspend (String) -> Boolean,
+    onAddReply: suspend (Long, String) -> Boolean,
+    onToggleReplies: (Long) -> Unit,
+    onLikes: (Int) -> Unit,
+    onDismissFavorites: () -> Unit,
+    onFavoriteMemberClick: (Member) -> Unit,
+    onAuthorClick: (Post) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(contentPadding),
@@ -223,6 +237,8 @@ fun FeedScreen(
                 post = post,
                 onLike = { onLike(post.id) },
                 onComments = { onComments(post.id) },
+                onLikes = { onLikes(post.id) },
+                onAuthorClick = { onAuthorClick(post) },
                 modifier = Modifier.padding(horizontal = 14.dp),
             )
         }
@@ -234,12 +250,31 @@ fun FeedScreen(
             isLoading = commentsLoading,
             errorMessage = commentsError,
             onDismiss = onDismissComments,
+            onAddComment = onAddComment,
+            onAddReply = onAddReply,
+            onToggleReplies = onToggleReplies,
+        )
+    }
+    if (favoritesOpen) {
+        FavoriteBottomSheet(
+            members = favoriteMembers,
+            isLoading = favoritesLoading,
+            errorMessage = favoritesError,
+            onDismiss = onDismissFavorites,
+            onMemberClick = onFavoriteMemberClick,
         )
     }
 }
 
 @Composable
-private fun PostCard(post: Post, onLike: () -> Unit, onComments: () -> Unit, modifier: Modifier = Modifier) {
+private fun PostCard(
+    post: Post,
+    onLike: () -> Unit,
+    onComments: () -> Unit,
+    onLikes: () -> Unit,
+    onAuthorClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val pagerState = rememberPagerState(pageCount = { post.images.size })
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -252,12 +287,18 @@ private fun PostCard(post: Post, onLike: () -> Unit, onComments: () -> Unit, mod
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Avatar(post.author, Modifier.size(44.dp), imageUrl = post.profileUrl)
+                Avatar(
+                    post.author,
+                    Modifier.size(44.dp).clickable(onClick = onAuthorClick),
+                    imageUrl = post.profileUrl,
+                )
                 Column(modifier = Modifier.padding(start = 10.dp).weight(1f)) {
-                    Text(post.author, fontWeight = FontWeight.Bold)
-                    Text("@${post.handle}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        post.author,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable(onClick = onAuthorClick),
+                    )
                 }
-                IconButton(onClick = {}) { Icon(Icons.Outlined.MoreVert, "게시글 메뉴") }
             }
             Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFF0F172A))) {
                 HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
@@ -290,10 +331,68 @@ private fun PostCard(post: Post, onLike: () -> Unit, onComments: () -> Unit, mod
                         Text("신고")
                     }
                 }
-                Text("좋아요 ${post.likeCount}개", fontWeight = FontWeight.Bold)
+                Text(
+                    "좋아요 ${post.likeCount}개",
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable(onClick = onLikes),
+                )
                 Text(buildString { append(post.author); append("  "); append(post.content) })
                 Text("댓글 ${post.commentCount}개 모두 보기", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable(onClick = onComments))
                 Text(post.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FavoriteBottomSheet(
+    members: List<Member>,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onMemberClick: (Member) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.65f)) {
+            Text(
+                "좋아요",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+            HorizontalDivider()
+            when {
+                isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                errorMessage != null -> Box(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(errorMessage, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                }
+                members.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("아직 좋아요를 누른 회원이 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                    items(members, key = { it.email }) { member ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { onMemberClick(member) }
+                                .padding(horizontal = 18.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Avatar(member.name, Modifier.size(46.dp), Color(member.color), member.profileUrl)
+                            Text(
+                                member.name,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 12.dp),
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(start = 76.dp))
+                    }
+                }
             }
         }
     }
@@ -306,9 +405,18 @@ private fun CommentBottomSheet(
     isLoading: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
+    onAddComment: suspend (String) -> Boolean,
+    onAddReply: suspend (Long, String) -> Boolean,
+    onToggleReplies: (Long) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var input by remember { mutableStateOf("") }
+    var replyTargetId by remember { mutableStateOf<Long?>(null) }
+    var replyTargetName by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.75f)) {
+        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.82f).imePadding()) {
             Text(
                 "댓글",
                 style = MaterialTheme.typography.titleLarge,
@@ -316,45 +424,144 @@ private fun CommentBottomSheet(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
             )
             HorizontalDivider()
-            when {
-                isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-                errorMessage != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(errorMessage, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-                }
-                comments.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("아직 댓글이 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(comments, key = { it.id }) { comment ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Avatar(comment.author, Modifier.size(42.dp), imageUrl = comment.profileUrl)
-                            Column(modifier = Modifier.padding(start = 11.dp).weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(comment.author, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        "  @${comment.handle}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Text(comment.body, modifier = Modifier.padding(top = 3.dp))
-                                if (comment.replyCount > 0) {
-                                    Text(
-                                        "답글 ${comment.replyCount}개",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(top = 5.dp),
-                                    )
-                                }
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                when {
+                    isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                    comments.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            errorMessage ?: "아직 댓글이 없습니다. 첫 댓글을 남겨보세요.",
+                            color = if (errorMessage == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                        if (errorMessage != null) {
+                            item {
+                                Text(
+                                    errorMessage,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
-                        HorizontalDivider(modifier = Modifier.padding(start = 71.dp))
+                        items(comments, key = { it.id }) { comment ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Avatar(comment.author, Modifier.size(42.dp), imageUrl = comment.profileUrl)
+                                Column(modifier = Modifier.padding(start = 11.dp).weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(comment.author, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text(comment.body, modifier = Modifier.padding(top = 3.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(
+                                            onClick = {
+                                                replyTargetId = comment.id
+                                                replyTargetName = comment.author
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                                        ) { Text("답글 달기", style = MaterialTheme.typography.labelMedium) }
+                                        if (comment.replyCount > 0) {
+                                            TextButton(
+                                                onClick = { onToggleReplies(comment.id) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    if (comment.repliesExpanded) "답글 숨기기" else "답글 ${comment.replyCount}개 모두 보기",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
+                                        }
+                                        if (comment.repliesLoading) {
+                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        }
+                                    }
+                                    if (comment.repliesError != null) {
+                                        Text(comment.repliesError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (comment.repliesExpanded) {
+                                        comment.replies.forEach { reply ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Avatar(reply.author, Modifier.size(32.dp), imageUrl = reply.profileUrl)
+                                                Column(modifier = Modifier.padding(start = 8.dp).weight(1f)) {
+                                                    Text(reply.author, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                                    Text(
+                                                        "@${reply.targetAuthor} ${reply.body}",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        modifier = Modifier.padding(top = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(start = 71.dp))
+                        }
                     }
+                }
+            }
+
+            if (replyTargetId != null) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${replyTargetName.orEmpty()}님에게 답글 작성 중",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            replyTargetId = null
+                            replyTargetName = null
+                        }) { Text("취소") }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text(if (replyTargetId == null) "댓글을 입력하세요" else "답글을 입력하세요") },
+                    enabled = !isSubmitting,
+                    minLines = 1,
+                    maxLines = 4,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                IconButton(
+                    enabled = input.isNotBlank() && !isSubmitting,
+                    onClick = {
+                        val text = input
+                        val targetId = replyTargetId
+                        scope.launch {
+                            isSubmitting = true
+                            val success = if (targetId == null) onAddComment(text) else onAddReply(targetId, text)
+                            if (success) {
+                                input = ""
+                                replyTargetId = null
+                                replyTargetName = null
+                            }
+                            isSubmitting = false
+                        }
+                    },
+                ) {
+                    if (isSubmitting) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.AutoMirrored.Outlined.Send, "등록")
                 }
             }
         }
@@ -384,6 +591,7 @@ private fun AppImageContent(image: AppImage, description: String, modifier: Modi
 fun MemberSearchScreen(
     contentPadding: PaddingValues,
     onSearch: suspend (String) -> List<com.kwanwoo.app.ui.model.Member>,
+    onMemberClick: (com.kwanwoo.app.ui.model.Member) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var members by remember { mutableStateOf(emptyList<com.kwanwoo.app.ui.model.Member>()) }
@@ -425,7 +633,7 @@ fun MemberSearchScreen(
         if (errorMessage != null) item { Text(errorMessage!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
         items(members) { member ->
             Surface(
-                modifier = Modifier.fillMaxWidth().clickable { },
+                modifier = Modifier.fillMaxWidth().clickable { onMemberClick(member) },
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(16.dp),
                 tonalElevation = 2.dp,
@@ -434,8 +642,6 @@ fun MemberSearchScreen(
                     Avatar(member.name, Modifier.size(56.dp), Color(member.color), member.profileUrl)
                     Column(modifier = Modifier.padding(start = 13.dp).weight(1f)) {
                         Text(member.name, fontWeight = FontWeight.Bold)
-                        Text("@${member.handle}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                        Text(member.description, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     OutlinedButton(onClick = {}) { Text("팔로우") }
                 }
@@ -461,7 +667,6 @@ fun WriteScreen(contentPadding: PaddingValues, onPublish: (String) -> Unit) {
                 Avatar("관우", Modifier.size(48.dp))
                 Column(Modifier.padding(start = 12.dp)) {
                     Text("관우", fontWeight = FontWeight.Bold)
-                    Text("@kwanwoo", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             OutlinedTextField(
@@ -659,7 +864,6 @@ fun NotificationScreen(
 fun ProfileScreen(
     contentPadding: PaddingValues,
     name: String,
-    handle: String,
     profileUrl: String,
     onOpenAccount: () -> Unit,
 ) {
@@ -672,7 +876,6 @@ fun ProfileScreen(
         item {
             AppHeader(
                 "내 프로필",
-                "@$handle",
                 trailing = {
                     Box {
                         IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "프로필 메뉴") }
@@ -715,6 +918,90 @@ fun ProfileScreen(
                     )
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun MemberDetailScreen(
+    memberName: String,
+    profileUrl: String,
+    posts: List<Post>,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onBack: () -> Unit,
+) {
+    val images = posts.flatMap { it.images }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item {
+            AppHeader(
+                title = "회원 상세",
+                leading = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로가기")
+                    }
+                },
+            )
+        }
+        item {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Avatar(memberName, Modifier.size(108.dp), Color(0xFF2563EB), profileUrl)
+                Text(
+                    memberName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                Text(
+                    "게시글 ${posts.size}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
+                )
+            }
+        }
+        when {
+            isLoading -> item {
+                Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            errorMessage != null -> item {
+                Text(
+                    errorMessage,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(30.dp),
+                )
+            }
+            images.isEmpty() -> item {
+                Text(
+                    "등록된 게시글이 없습니다",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(30.dp),
+                )
+            }
+            else -> items(images.chunked(3)) { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    row.forEach { image ->
+                        AppImageContent(
+                            image = image,
+                            description = "$memberName 게시글 사진",
+                            modifier = Modifier.weight(1f).aspectRatio(1f),
+                        )
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }
