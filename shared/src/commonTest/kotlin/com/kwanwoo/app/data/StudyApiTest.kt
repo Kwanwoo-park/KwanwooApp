@@ -1,0 +1,254 @@
+package com.kwanwoo.app.data
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.headersOf
+import io.ktor.websocket.Frame
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
+import kotlinx.io.files.SystemTemporaryDirectory
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class StudyApiTest {
+    @Test
+    fun concurrentUnauthorizedRequestsRotateTheTokenOnce() = runTest {
+        val store = MemoryTokens()
+        val bothRequestsStarted = CompletableDeferred<Unit>()
+        val requestCounts = Mutex()
+        var expiredRequests = 0
+        var refreshes = 0
+        val engine = MockEngine { request ->
+            when {
+                request.url.encodedPath == "/api/mobile/auth/refresh" -> {
+                    requestCounts.withLock { refreshes++ }
+                    respond("""{"result":1,"accessToken":"new-access","refreshToken":"new-refresh"}""", headers = jsonHeaders)
+                }
+                request.headers[HttpHeaders.Authorization] == "Bearer old-access" -> {
+                    requestCounts.withLock { if (++expiredRequests == 2) bothRequestsStarted.complete(Unit) }
+                    bothRequestsStarted.await()
+                    respond("""{"message":"expired"}""", HttpStatusCode.Unauthorized, jsonHeaders)
+                }
+                else -> {
+                    assertEquals("Bearer new-access", request.headers[HttpHeaders.Authorization])
+                    respond("""{"name":"회원"}""", headers = jsonHeaders)
+                }
+            }
+        }
+        try {
+            val api = KwanwooApi(store, HttpClient(engine))
+            val first = async { api.me() }
+            val second = async { api.me() }
+            assertEquals("회원", first.await().name)
+            assertEquals("회원", second.await().name)
+            assertEquals(1, refreshes)
+            assertEquals("new-refresh", store.refreshToken())
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun memoCsrfRetryUsesTheMatchingCookieAndOriginalOperationKey() = runTest {
+        var csrfRequests = 0
+        var draftRequests = 0
+        val operationKey = "8bcb98c2-aaf0-4446-945b-38224a955330"
+        val engine = MockEngine { request ->
+            assertEquals("Bearer old-access", request.headers[HttpHeaders.Authorization])
+            when (request.url.encodedPath) {
+                "/api/memos/csrf" -> {
+                    csrfRequests++
+                    respond(
+                        """{"headerName":"X-XSRF-TOKEN","token":"masked-$csrfRequests"}""",
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf("application/json"),
+                            HttpHeaders.SetCookie to listOf("MEMOS-CSRF=raw-$csrfRequests; Path=/api; HttpOnly"),
+                        ),
+                    )
+                }
+                "/api/memos/9/draft" -> {
+                    draftRequests++
+                    assertEquals(HttpMethod.Patch, request.method)
+                    assertEquals("masked-$draftRequests", request.headers["X-XSRF-TOKEN"])
+                    assertEquals("MEMOS-CSRF=raw-$draftRequests", request.headers[HttpHeaders.Cookie])
+                    val body = assertIs<OutgoingContent.ByteArrayContent>(request.body).bytes().decodeToString()
+                    assertTrue(body.contains("\"operationKey\":\"$operationKey\""))
+                    assertTrue(body.contains("\"version\":3"))
+                    if (draftRequests == 1) {
+                        respond("""{"code":"CSRF_INVALID","message":"refresh csrf"}""", HttpStatusCode.Forbidden, jsonHeaders)
+                    } else {
+                        respond("""{"version":4,"pending":true,"conflicted":false}""", headers = jsonHeaders)
+                    }
+                }
+                else -> error("Unexpected request ${request.url.encodedPath}")
+            }
+        }
+        try {
+            val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
+            val result = api.saveMemoDraft(9, MemoRequest("제목", "내용", MemoColor.MINT, false, 3, operationKey = operationKey))
+            assertEquals(4L, result.version)
+            assertTrue(result.pending)
+            assertEquals(2, csrfRequests)
+            assertEquals(2, draftRequests)
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun stompUsesUtf8ByteLengthAndReadsFramesAcrossWebSocketMessages() = runTest {
+        val body = """{"message":"안녕 👋"}"""
+        val encoded = stompFrame("SEND", mapOf("destination" to "/api/chat/message/send"), body)
+        assertTrue("content-length:${body.encodeToByteArray().size}\n" in encoded)
+        assertTrue(encoded.endsWith("\n\n$body\u0000"))
+
+        val websocket = Channel<Frame>(Channel.UNLIMITED)
+        websocket.send(Frame.Text("\nCONNEC"))
+        websocket.send(Frame.Text("TED\nversion:1.2\n\n\u0000\nMESSAGE\n\n$body\u0000"))
+        websocket.close()
+        val reader = StompReader(websocket)
+        assertEquals(StompFrame("CONNECTED", ""), reader.nextFrame())
+        assertEquals(StompFrame("MESSAGE", body), reader.nextFrame())
+        assertNull(reader.nextFrame())
+    }
+
+    @Test
+    fun chatHistoryDecodesImagesKeyedByMessageId() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals("/api/chat/load", request.url.encodedPath)
+            assertEquals("room-1", request.url.parameters["roomId"])
+            respond(
+                """{"message":[{"id":"image-1","type":"IMAGE"}],"img":{"image-1":[{"imgSrc":"/img/chat.png","messageId":"image-1"}]},"nextCursor":2,"lastReadAt":"2026-12-02T19:00"}""",
+                headers = jsonHeaders,
+            )
+        }
+        try {
+            val page = KwanwooApi(MemoryTokens(), HttpClient(engine)).loadChatPage("room-1")
+            val message = page.message.single()
+            assertEquals("IMAGE", message.type)
+            assertEquals("/img/chat.png", page.img[message.id]?.single()?.imgSrc)
+            assertEquals("2026-12-02T19:00", page.lastReadAt)
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun commentDeletionSendsTheBoardInTheQueryAndTheCommentInTheBody() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Delete, request.method)
+            assertEquals("/api/comment/delete", request.url.encodedPath)
+            assertEquals("9004001001", request.url.parameters["id"])
+            assertEquals("""{"id":9004001002}""", request.body.toByteArray().decodeToString())
+            respond("""{"result":9004001002}""", headers = jsonHeaders)
+        }
+        try {
+            KwanwooApi(MemoryTokens(), HttpClient(engine)).deleteComment(9004001001, 9004001002)
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun memoSettingsPatchUsesTheVersionWithoutReplacingTheText() = runTest {
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/api/memos/csrf") {
+                respond(
+                    """{"headerName":"X-XSRF-TOKEN","token":"masked"}""",
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf("application/json"),
+                        HttpHeaders.SetCookie to listOf("MEMOS-CSRF=raw; Path=/api; HttpOnly"),
+                    ),
+                )
+            } else {
+                assertEquals(HttpMethod.Patch, request.method)
+                assertEquals("/api/memos/9/settings", request.url.encodedPath)
+                assertEquals("MEMOS-CSRF=raw", request.headers[HttpHeaders.Cookie])
+                val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                assertEquals(setOf("color", "pinned", "version", "operationKey"), body.keys)
+                assertEquals("6", body.getValue("version").toString())
+                respond("""{"id":9,"title":"기존 제목","content":"기존 본문","color":"MINT","pinned":true,"version":7}""", headers = jsonHeaders)
+            }
+        }
+        try {
+            val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
+            val memo = api.saveMemoSettings(9, MemoRequest("편집 중 제목", "편집 중 본문", MemoColor.MINT, true, 6, operationKey = "operation"))
+            assertEquals("기존 본문", memo.content)
+            assertEquals(7L, memo.version)
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun boardPhotoUploadStreamsTheFileAndSkipsAConfirmedRetry() = runTest {
+        val bytes = "GIF89a\u0001\u0000photo".encodeToByteArray()
+        val photo = cachePhoto(Buffer().apply { write(bytes) }, SystemTemporaryDirectory)
+        var uploads = 0
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/boardImg/save" -> {
+                    uploads++
+                    assertEquals("17", request.url.parameters["id"])
+                    val multipart = request.body.toByteArray().decodeToString()
+                    assertTrue("name=file; filename=\"${photo.filename}\"" in multipart || "name=\"file\"; filename=\"${photo.filename}\"" in multipart)
+                    assertTrue(bytes.decodeToString() in multipart)
+                    respond("""{"result":1}""", headers = jsonHeaders)
+                }
+                "/api/board/detail" -> respond(
+                    """{"board":{"id":17,"member":{},"img":[{"imgSrc":"https://example.com/stored-${photo.filename}"}]}}""",
+                    headers = jsonHeaders,
+                )
+                else -> error("Unexpected request ${request.url.encodedPath}")
+            }
+        }
+        try {
+            val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
+            api.uploadBoardPhotos(17, listOf(photo), retrying = false)
+            api.uploadBoardPhotos(17, listOf(photo), retrying = true)
+            assertEquals(1, uploads)
+        } finally {
+            engine.close()
+            photo.discard()
+        }
+    }
+
+    @Test
+    fun systemThemeFollowsTheDeviceAndExplicitOverridesPersist() {
+        var stored: String? = null
+        val preference = ThemePreference({ stored }) { stored = it }
+        assertEquals(ThemeMode.SYSTEM, preference.load())
+        assertTrue(preference.load().isDark(systemDark = true))
+        preference.save(ThemeMode.LIGHT)
+        assertEquals("LIGHT", stored)
+        assertEquals(false, preference.load().isDark(systemDark = true))
+        stored = "unknown"
+        assertEquals(ThemeMode.SYSTEM, preference.load())
+    }
+
+    private class MemoryTokens : TokenStore {
+        private var tokens: AuthTokens? = AuthTokens("old-access", "old-refresh")
+        override fun accessToken(): String? = tokens?.accessToken
+        override fun refreshToken(): String? = tokens?.refreshToken
+        override fun save(tokens: AuthTokens) { this.tokens = tokens }
+        override fun clear() { tokens = null }
+    }
+
+    private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+}

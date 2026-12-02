@@ -4,22 +4,38 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.plugins.sse.sse
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
-import io.ktor.client.request.delete
-import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
-import io.ktor.client.request.patch
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
-class ApiException(message: String, val statusCode: Int? = null) : Exception(message)
+class ApiException(message: String, val statusCode: Int? = null, val code: String? = null) : Exception(message)
 
-class KwanwooApi(private val tokenStore: TokenStore) {
+class KwanwooApi(
+    private val tokenStore: TokenStore,
+    transport: HttpClient = createPlatformHttpClient(),
+) {
     companion object {
         const val BASE_URL = "https://www.kwanwoo.site"
     }
@@ -28,10 +44,16 @@ class KwanwooApi(private val tokenStore: TokenStore) {
         ignoreUnknownKeys = true
         isLenient = true
         explicitNulls = false
+        coerceInputValues = true
     }
 
-    private val client: HttpClient = createPlatformHttpClient().config {
+    private val sessionMutex = Mutex()
+    private var sessionVersion = 0L
+
+    private val client = transport.config {
         install(ContentNegotiation) { json(json) }
+        install(WebSockets)
+        install(SSE)
         defaultRequest {
             url(BASE_URL)
             contentType(ContentType.Application.Json)
@@ -42,7 +64,7 @@ class KwanwooApi(private val tokenStore: TokenStore) {
         val response = client.post("/api/mobile/auth/login") { setBody(LoginRequest(email.trim(), password)) }
         if (!response.status.isSuccessful()) throw response.toApiException()
         val login = response.body<LoginResponse>()
-        tokenStore.save(AuthTokens(login.accessToken, login.refreshToken))
+        startSession(login)
         return login.member
     }
 
@@ -54,18 +76,19 @@ class KwanwooApi(private val tokenStore: TokenStore) {
         }
         if (!response.status.isSuccessful()) throw response.toApiException()
         val login = response.body<LoginResponse>()
-        tokenStore.save(AuthTokens(login.accessToken, login.refreshToken))
+        startSession(login)
         return login.member
     }
 
     suspend fun logout() {
-        val refreshToken = tokenStore.refreshToken()
-        try {
-            if (refreshToken != null) {
-                client.post("/api/mobile/auth/logout") { setBody(RefreshRequest(refreshToken)) }
-            }
-        } finally {
+        val refreshToken = sessionMutex.withLock {
+            val token = tokenStore.refreshToken()
+            sessionVersion++
             tokenStore.clear()
+            token
+        }
+        if (refreshToken != null) {
+            client.post("/api/mobile/auth/logout") { setBody(RefreshRequest(refreshToken)) }
         }
     }
 
@@ -83,7 +106,14 @@ class KwanwooApi(private val tokenStore: TokenStore) {
         ),
     ).body()
 
-    suspend fun loadComments(boardId: Int, limit: Int = 100): CommentListResponse {
+    suspend fun loadPost(id: Long): BoardDetailResponse =
+        authorizedGet("/api/board/detail", mapOf("id" to id.toString())).body()
+
+    suspend fun setBookmark(id: Long, saved: Boolean): Boolean = authorizedRequest(
+        "/api/board/bookmarks/$id", if (saved) HttpMethod.Put else HttpMethod.Delete,
+    ).body<BookmarkResponse>().saved
+
+    suspend fun loadComments(boardId: Long, limit: Int = 100): CommentListResponse {
         val comments = mutableListOf<RemoteComment>()
         var cursor = 0
         var response: CommentListResponse
@@ -104,9 +134,20 @@ class KwanwooApi(private val tokenStore: TokenStore) {
         return response.copy(list = comments)
     }
 
-    suspend fun addComment(boardId: Int, comments: String): Long =
-        authorizedPost("/api/comment", CommentCreateRequest(boardId.toLong(), comments.trim()))
+    suspend fun addComment(boardId: Long, comments: String): Long =
+        authorizedPost("/api/comment", CommentRequest(boardId, comments.trim()))
             .body<ResultResponse>().result
+
+    suspend fun updateComment(commentId: Long, content: String) {
+        authorizedRequest("/api/comment/update", HttpMethod.Patch) { setBody(CommentRequest(commentId, content.trim())) }
+    }
+
+    suspend fun deleteComment(boardId: Long, commentId: Long) {
+        authorizedRequest("/api/comment/delete", HttpMethod.Delete) {
+            parameter("id", boardId)
+            setBody(CommentRequest(commentId))
+        }
+    }
 
     suspend fun loadReplies(commentId: Long, limit: Int = 100): ReplyListResponse {
         val replies = mutableListOf<RemoteReply>()
@@ -130,10 +171,18 @@ class KwanwooApi(private val tokenStore: TokenStore) {
     }
 
     suspend fun addReply(commentId: Long, reply: String): Long =
-        authorizedPost("/api/reply", ReplyCreateRequest(commentId, reply.trim()))
+        authorizedPost("/api/reply", ReplyRequest(reply.trim(), commentId))
             .body<ResultResponse>().result
 
-    suspend fun loadFavorites(boardId: Int, limit: Int = 100): FavoriteListResponse {
+    suspend fun updateReply(replyId: Long, content: String) {
+        authorizedRequest("/api/reply/$replyId", HttpMethod.Patch) { setBody(ReplyRequest(content.trim())) }
+    }
+
+    suspend fun deleteReply(replyId: Long) {
+        authorizedRequest("/api/reply/$replyId", HttpMethod.Delete)
+    }
+
+    suspend fun loadFavorites(boardId: Long, limit: Int = 100): FavoriteListResponse {
         val favorites = mutableListOf<RemoteFavorite>()
         var cursor = 0
         var response: FavoriteListResponse
@@ -163,103 +212,158 @@ class KwanwooApi(private val tokenStore: TokenStore) {
 
     suspend fun me(): RemoteMember = authorizedGet("/api/mobile/auth/me").body()
 
+    suspend fun updateProfileVisibility(isPublic: Boolean): String =
+        authorizedRequest("/api/member/visibility", HttpMethod.Patch) {
+            setBody(ProfileVisibility(if (isPublic) "PUBLIC" else "PRIVATE"))
+        }.body<ProfileVisibility>().visibility
+
     suspend fun loadChatRooms(): List<RemoteChatRoom> =
         authorizedGet("/api/chat/rooms").body<ChatRoomListResponse>().list
 
-    suspend fun loadChatMessages(roomId: String): List<RemoteChatMessage> = authorizedGet(
-        path = "/api/chat/load",
-        parameters = mapOf("roomId" to roomId, "cursor" to "0", "limit" to "100"),
-    ).body<ChatMessageLoadResponse>().message
+    suspend fun writePost(content: String, visibility: BoardVisibility): Long =
+        authorizedPost("/api/board/write", WritePostRequest(content.trim(), visibility)).body<ResultResponse>().result
 
-    suspend fun sendChatMessage(roomId: String, message: String) {
-        authorizedPost("/api/chat/send", SendChatMessageRequest(message = message, roomId = roomId))
-    }
-
-    suspend fun loadNotifications(): List<RemoteNotification> =
-        authorizedGet("/api/notification/load").body<NotificationListResponse>().list
-
-    suspend fun markAllNotificationsRead() {
-        executeWithRefresh { accessToken ->
-            client.patch("/api/notification/mark-all-as-read") { bearerAuth(accessToken) }
+    suspend fun updatePost(id: Long, content: String, visibility: BoardVisibility) {
+        authorizedRequest("/api/board/view", HttpMethod.Patch) {
+            setBody(WritePostRequest(content.trim(), visibility, id))
         }
     }
 
-    suspend fun markNotificationRead(id: Long) {
-        executeWithRefresh { accessToken ->
-            client.patch("/api/notification/mark-as-read") {
-                bearerAuth(accessToken)
-                parameter("id", id)
+    suspend fun deletePost(id: Long) {
+        authorizedRequest("/api/board/view/delete", HttpMethod.Delete) { parameter("id", id) }
+    }
+
+    suspend fun likePost(id: Long) {
+        authorizedRequest("/api/favorite/like", HttpMethod.Post) { parameter("id", id) }
+    }
+
+    suspend fun unlikePost(id: Long) {
+        authorizedRequest("/api/favorite/delete", HttpMethod.Delete) { parameter("id", id) }
+    }
+
+    internal suspend fun withChatSocket(block: suspend DefaultClientWebSocketSession.() -> Unit) {
+        val authorization = accessAuthorization()
+        client.webSocket(
+            urlString = BASE_URL.replaceFirst("https://", "wss://") + "/ws/chat/websocket",
+            request = {
+                bearerAuth(authorization.token)
+                header(HttpHeaders.SecWebSocketProtocol, "v12.stomp")
+            },
+            block = block,
+        )
+    }
+
+    internal suspend fun watchNotificationChanges(onChanged: () -> Unit) {
+        val authorization = accessAuthorization()
+        client.sse("$BASE_URL/api/notification/stream", request = { bearerAuth(authorization.token) }) {
+            incoming.collect { event ->
+                if (event.event == "connect" || event.event == "notification" || event.event == "notification-read") onChanged()
             }
         }
     }
 
-    suspend fun writePost(content: String): Long {
-        var response = authorizedPost("/api/board/write", WritePostRequest(content))
-        if (!response.status.isSuccessful()) throw response.toApiException()
-        return response.body<ResultResponse>().result
-    }
+    internal suspend fun authorizedGet(path: String, parameters: Map<String, String> = emptyMap()) =
+        authorizedRequest(path) { parameters.forEach { (name, value) -> parameter(name, value) } }
 
-    suspend fun likePost(id: Int) {
-        executeWithRefresh { accessToken ->
-            client.post("/api/favorite/like") {
-                bearerAuth(accessToken)
-                parameter("id", id)
-            }
-        }
-    }
+    internal suspend inline fun <reified T> authorizedPost(path: String, body: T) =
+        authorizedRequest(path, HttpMethod.Post) { setBody(body) }
 
-    suspend fun unlikePost(id: Int) {
-        executeWithRefresh { accessToken ->
-            client.delete("/api/favorite/delete") {
-                bearerAuth(accessToken)
-                parameter("id", id)
-            }
+    internal suspend fun publicRequest(path: String, method: HttpMethod, configure: HttpRequestBuilder.() -> Unit): HttpResponse {
+        val response = client.request(path) {
+            this.method = method
+            configure()
         }
-    }
-
-    private suspend fun authorizedGet(path: String, parameters: Map<String, String> = emptyMap()) =
-        executeWithRefresh { accessToken ->
-            client.get(path) {
-                bearerAuth(accessToken)
-                parameters.forEach { (name, value) -> parameter(name, value) }
-            }
-        }
-
-    private suspend inline fun <reified T> authorizedPost(path: String, body: T) =
-        executeWithRefresh { accessToken ->
-            client.post(path) {
-                bearerAuth(accessToken)
-                setBody(body)
-            }
-        }
-
-    private suspend fun executeWithRefresh(request: suspend (String) -> io.ktor.client.statement.HttpResponse): io.ktor.client.statement.HttpResponse {
-        val accessToken = tokenStore.accessToken() ?: throw ApiException("로그인이 필요합니다", 401)
-        var response = request(accessToken)
-        if (response.status == HttpStatusCode.Unauthorized && refreshTokens()) {
-            response = request(tokenStore.accessToken() ?: throw ApiException("로그인이 만료되었습니다", 401))
-        }
-        if (response.status == HttpStatusCode.Unauthorized) tokenStore.clear()
         if (!response.status.isSuccessful()) throw response.toApiException()
         return response
     }
 
-    private suspend fun refreshTokens(): Boolean {
-        val refreshToken = tokenStore.refreshToken() ?: return false
-        val response = client.post("/api/mobile/auth/refresh") { setBody(RefreshRequest(refreshToken)) }
-        if (!response.status.isSuccessful()) {
-            tokenStore.clear()
-            return false
-        }
-        val refreshed = response.body<RefreshResponse>()
-        tokenStore.save(AuthTokens(refreshed.accessToken, refreshed.refreshToken))
-        return true
+    internal suspend fun chatWebAccessToken(roomId: String): String {
+        // Verify room membership and give the embedded room the current access token only.
+        loadRoomDetails(roomId)
+        return accessAuthorization().token
     }
 
-    private suspend fun io.ktor.client.statement.HttpResponse.toApiException(): ApiException {
-        val error = runCatching { body<ErrorResponse>() }.getOrNull()
-        return ApiException(error?.message ?: "서버 요청에 실패했습니다", status.value)
+    internal suspend fun authorizedRequest(
+        path: String,
+        method: HttpMethod = HttpMethod.Get,
+        configure: HttpRequestBuilder.() -> Unit = {},
+    ): HttpResponse = executeWithRefresh { token ->
+        client.request(path) {
+            this.method = method
+            bearerAuth(token)
+            configure()
+        }
+    }
+
+    private data class Authorization(val token: String, val version: Long)
+
+    private suspend fun accessAuthorization(): Authorization = sessionMutex.withLock {
+        val token = tokenStore.accessToken() ?: throw ApiException("로그인이 필요합니다", 401)
+        Authorization(token, sessionVersion)
+    }
+
+    private suspend fun startSession(login: LoginResponse) = sessionMutex.withLock {
+        sessionVersion++
+        tokenStore.save(AuthTokens(login.accessToken, login.refreshToken))
+    }
+
+    private suspend fun executeWithRefresh(request: suspend (String) -> HttpResponse): HttpResponse {
+        var authorization = accessAuthorization()
+        var response = request(authorization.token)
+        if (response.status == HttpStatusCode.Unauthorized) {
+            val refreshed = refreshAuthorization(authorization)
+            if (refreshed != null) {
+                authorization = refreshed
+                response = request(authorization.token)
+            }
+        }
+        sessionMutex.withLock {
+            if (sessionVersion != authorization.version) throw ApiException("로그인 세션이 변경되었습니다")
+            if (response.status == HttpStatusCode.Unauthorized && tokenStore.accessToken() == authorization.token) {
+                tokenStore.clear()
+            }
+        }
+        if (!response.status.isSuccessful()) throw response.toApiException()
+        return response
+    }
+
+    private suspend fun refreshAuthorization(expired: Authorization): Authorization? = sessionMutex.withLock {
+        if (sessionVersion != expired.version) throw ApiException("로그인 세션이 변경되었습니다")
+        val current = tokenStore.accessToken() ?: return@withLock null
+        if (current != expired.token) return@withLock Authorization(current, sessionVersion)
+        val refreshToken = tokenStore.refreshToken() ?: return@withLock null
+
+        // The server consumes the refresh token on success. Persist its replacement even if the screen closes.
+        withContext(NonCancellable) {
+            val response = client.post("/api/mobile/auth/refresh") { setBody(RefreshRequest(refreshToken)) }
+            if (response.status == HttpStatusCode.Unauthorized) {
+                tokenStore.clear()
+                return@withContext null
+            }
+            if (!response.status.isSuccessful()) throw response.toApiException()
+            val refreshed = response.body<RefreshResponse>()
+            tokenStore.save(AuthTokens(refreshed.accessToken, refreshed.refreshToken))
+            Authorization(refreshed.accessToken, sessionVersion)
+        }
+    }
+
+    private suspend fun HttpResponse.toApiException(): ApiException {
+        val error = try {
+            body<ErrorResponse>()
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            null
+        }
+        return ApiException(error?.message?.takeIf { it.isNotBlank() } ?: "서버 요청에 실패했습니다", status.value, error?.code)
     }
 
     private fun HttpStatusCode.isSuccessful(): Boolean = value in 200..299
+}
+
+internal fun String.absoluteServerUrl(): String = when {
+    isBlank() -> ""
+    startsWith("http://") || startsWith("https://") -> this
+    startsWith('/') -> KwanwooApi.BASE_URL + this
+    else -> "${KwanwooApi.BASE_URL}/$this"
 }

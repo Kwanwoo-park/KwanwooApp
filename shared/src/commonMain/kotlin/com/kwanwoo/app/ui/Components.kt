@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,10 +33,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.kwanwoo.app.ui.model.Screen
+import com.kwanwoo.app.data.ThemeMode
 import coil3.compose.AsyncImage
 
 @Composable
@@ -155,7 +153,7 @@ fun BottomNavigation(
                                 modifier = Modifier.size(17.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(unreadNotifications.toString(), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (unreadNotifications > 99) "99+" else unreadNotifications.toString(), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -167,13 +165,19 @@ fun BottomNavigation(
 }
 
 @Composable
-fun SettingsDialog(
-    darkMode: Boolean,
-    onDarkModeChange: (Boolean) -> Unit,
+internal fun SettingsDialog(
+    themeMode: ThemeMode,
+    onThemeChange: (ThemeMode) -> Unit,
+    profilePublic: Boolean?,
+    savingVisibility: Boolean,
+    errorMessage: String?,
+    onVisibilityChange: (Boolean) -> Unit,
+    onPassword: () -> Unit,
+    onAdmin: (() -> Unit)?,
+    onWithdrawal: () -> Unit,
     onDismiss: () -> Unit,
     onLogout: () -> Unit,
 ) {
-    var profilePublic by remember { mutableStateOf(true) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -187,29 +191,35 @@ fun SettingsDialog(
                     IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "닫기") }
                 }
                 HorizontalDivider()
-                SettingRow("다크 모드", "앱 화면 테마를 변경합니다") {
-                    Switch(checked = darkMode, onCheckedChange = onDarkModeChange)
+                Column {
+                    Text("화면 테마", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ThemeMode.entries.forEach { choice ->
+                            FilterChip(themeMode == choice, { onThemeChange(choice) }, label = { Text(choice.label) })
+                        }
+                    }
                 }
-                SettingRow("프로필 공개", "다른 회원에게 프로필을 공개합니다") {
-                    Switch(checked = profilePublic, onCheckedChange = { profilePublic = it })
+                SettingRow("프로필 공개", "공개를 끄면 팔로워만 볼 수 있습니다") {
+                    Switch(checked = profilePublic == true, enabled = profilePublic != null && !savingVisibility, onCheckedChange = onVisibilityChange)
                 }
+                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Surface(
-                    modifier = Modifier.fillMaxWidth().clickable { },
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onPassword),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("비밀번호 변경", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clickable { },
+                ) { Text("비밀번호 변경 · 웹", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
+                if (onAdmin != null) Surface(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onAdmin),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("관리자 페이지", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
+                ) { Text("관리자 페이지 · 웹", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = onLogout, modifier = Modifier.weight(1f)) { Text("로그아웃") }
+                    OutlinedButton(onClick = onLogout, enabled = !savingVisibility, modifier = Modifier.weight(1f)) { Text("로그아웃") }
                     Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("완료") }
                 }
                 Text(
-                    "회원 탈퇴",
-                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable { },
+                    "회원 탈퇴 · 웹",
+                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable(onClick = onWithdrawal),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.labelLarge,
                 )

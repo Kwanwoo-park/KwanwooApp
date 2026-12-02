@@ -39,7 +39,7 @@ data class RefreshResponse(
 )
 
 @Serializable
-data class ErrorResponse(val result: Long = -1, val message: String = "요청을 처리하지 못했습니다")
+data class ErrorResponse(val message: String? = null, val code: String? = null)
 
 @Serializable
 data class RemoteBoardImage(val id: Long = 0, val imgSrc: String = "")
@@ -51,6 +51,7 @@ data class RemoteBoard(
     val member: RemoteMember,
     val img: List<RemoteBoardImage> = emptyList(),
     val registerTime: String = "",
+    val visibility: BoardVisibility = BoardVisibility.PUBLIC,
 )
 
 @Serializable
@@ -61,8 +62,27 @@ data class BoardLoadResponse(
     val like: Map<String, Boolean> = emptyMap(),
     val like_count: Map<String, Long> = emptyMap(),
     val comment_count: Map<String, Long> = emptyMap(),
+    val bookmarkedIds: Set<Long> = emptySet(),
+    val totalCount: Long? = null,
     val email: String = "",
 )
+
+@Serializable
+enum class BoardVisibility { PUBLIC, PRIVATE }
+
+@Serializable
+data class BoardDetailResponse(
+    val board: RemoteBoard,
+    val like: Boolean = false,
+    val bookmarked: Boolean = false,
+    val like_count: Long = 0,
+    val comment_count: Long = 0,
+    val previous: Long = 0,
+    val next: Long = 0,
+)
+
+@Serializable
+data class BookmarkResponse(val saved: Boolean)
 
 @Serializable
 data class RemoteComment(
@@ -81,10 +101,10 @@ data class CommentListResponse(
 )
 
 @Serializable
-data class CommentCreateRequest(val id: Long, val comments: String)
+data class CommentRequest(val id: Long, val comments: String? = null)
 
 @Serializable
-data class ReplyCreateRequest(val id: Long, val reply: String)
+data class ReplyRequest(val reply: String, val id: Long? = null)
 
 @Serializable
 data class RemoteReply(
@@ -107,6 +127,9 @@ data class MemberSearchResponse(
     val result: Long,
     val list: List<RemoteMember> = emptyList(),
 )
+
+@Serializable
+internal data class ProfileVisibility(val visibility: String)
 
 @Serializable
 data class RemoteFavorite(
@@ -143,7 +166,7 @@ data class AccountListResponse(
 )
 
 @Serializable
-data class WritePostRequest(val content: String, val visibility: String = "PUBLIC")
+data class WritePostRequest(val content: String, val visibility: BoardVisibility, val id: Long? = null)
 
 @Serializable
 data class ResultResponse(val result: Long, val message: String? = null)
@@ -165,7 +188,7 @@ data class ChatRoomListResponse(val result: Long, val list: List<RemoteChatRoom>
 data class RemoteChatMessage(
     val id: String,
     val message: String = "",
-    val type: String = "TEXT",
+    val type: String = "TALK",
     val member: RemoteMember? = null,
     val registerTime: String = "",
     val status: String = "ACTIVE",
@@ -173,21 +196,36 @@ data class RemoteChatMessage(
     val censored: Boolean = false,
     val editedByAdmin: Boolean = false,
     val deletedByAdmin: Boolean = false,
+    val list: List<String> = emptyList(),
+    val replyToId: String? = null,
 )
 
 @Serializable
+data class RemoteChatImage(val imgSrc: String)
+
+@Serializable
 data class ChatMessageLoadResponse(
-    val result: Long,
     val message: List<RemoteChatMessage> = emptyList(),
     val nextCursor: Int? = null,
+    val img: Map<String, List<RemoteChatImage>> = emptyMap(),
+    val hasMore: Boolean = false,
+    val lastReadAt: String? = null,
 )
 
 @Serializable
 data class SendChatMessageRequest(
+    val id: String,
     val message: String,
-    val type: String = "TEXT",
+    val type: String,
     val roomId: String,
+    val replyToId: String? = null,
 )
+
+@Serializable
+data class ChatMemberRequest(val email: String)
+
+@Serializable
+data class ChatRoomCreateResponse(val room: RemoteChatRoom)
 
 @Serializable
 data class RemoteNotification(
@@ -198,10 +236,4 @@ data class RemoteNotification(
     val url: String? = null,
     val registerTime: String = "",
     val updateTime: String? = null,
-)
-
-@Serializable
-data class NotificationListResponse(
-    val result: Long,
-    val list: List<RemoteNotification> = emptyList(),
 )

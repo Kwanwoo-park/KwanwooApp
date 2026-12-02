@@ -1,0 +1,116 @@
+package com.kwanwoo.app.data
+
+import io.ktor.client.call.body
+import io.ktor.client.request.parameter
+import io.ktor.client.request.setBody
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLBuilder
+import io.ktor.http.Url
+import kotlinx.serialization.Serializable
+
+private val roomIdentifier = Regex("[a-zA-Z0-9_-]{1,128}")
+private val serverUrl = Url(KwanwooApi.BASE_URL)
+
+internal fun roomIdFromInvitation(text: String): String? {
+    val value = text.trim()
+    if (roomIdentifier.matches(value)) return value
+    val url = runCatching { Url(value) }.getOrNull() ?: return null
+    if (url.protocol != serverUrl.protocol || url.host != serverUrl.host || url.port != serverUrl.port || url.user != null ||
+        url.encodedPath != "/chat/chatRoom"
+    ) return null
+    return url.parameters["roomId"]?.takeIf(roomIdentifier::matches)
+}
+
+internal fun chatRoomWebUrl(roomId: String, acceptCallId: String? = null): String {
+    require(roomIdentifier.matches(roomId))
+    return URLBuilder("${KwanwooApi.BASE_URL}/chat/chatRoom").apply {
+        parameters.append("roomId", roomId)
+        acceptCallId?.let { parameters.append("acceptAudioCall", it) }
+    }.buildString()
+}
+
+@Serializable
+internal data class CreatedRoom(val result: Long, val roomId: String? = null)
+
+@Serializable
+internal data class ChatParticipant(val name: String, val email: String, val profile: String? = null, val me: Boolean = false)
+
+@Serializable
+internal data class ChatRoomDetails(val roomId: String, val name: String, val participants: List<ChatParticipant>)
+
+@Serializable
+internal data class ChatRoomImage(val id: Long, val messageId: String, val imgSrc: String, val sentAt: String = "", val senderName: String = "")
+
+@Serializable
+internal data class ChatRoomImages(val images: List<ChatRoomImage>, val nextCursor: Long? = null)
+
+internal suspend fun KwanwooApi.createGroupChat(name: String): CreatedRoom =
+    authorizedRequest("/api/chat/createRoom", HttpMethod.Post) { parameter("name", name) }.body()
+
+internal suspend fun KwanwooApi.setRoomMembership(roomId: String, join: Boolean) {
+    require(roomIdentifier.matches(roomId))
+    authorizedRequest("/api/chat/rooms/$roomId/membership", if (join) HttpMethod.Put else HttpMethod.Delete)
+}
+
+internal suspend fun KwanwooApi.loadRoomDetails(roomId: String): ChatRoomDetails {
+    require(roomIdentifier.matches(roomId))
+    return authorizedGet("/api/chat/rooms/$roomId/details").body()
+}
+
+internal suspend fun KwanwooApi.loadRoomImages(roomId: String, cursor: Long?): ChatRoomImages =
+    authorizedRequest("/api/chat/rooms/$roomId/images") {
+        cursor?.let { parameter("cursor", it) }
+    }.body()
+
+@Serializable
+internal data class ChatPoll(
+    val id: Long,
+    val title: String,
+    val options: List<String>,
+    val counts: List<Long>,
+    val myChoice: Int? = null,
+    val endsAt: String = "",
+    val closed: Boolean = false,
+)
+
+@Serializable
+internal data class ChatPollDraft(val title: String, val options: List<String>, val durationHours: Int)
+
+@Serializable
+private data class PollChoice(val optionIndex: Int)
+
+internal suspend fun KwanwooApi.loadRoomPolls(roomId: String): List<ChatPoll> =
+    authorizedGet("/api/chat/rooms/$roomId/polls").body()
+
+internal suspend fun KwanwooApi.createRoomPoll(roomId: String, draft: ChatPollDraft) {
+    authorizedPost("/api/chat/rooms/$roomId/polls", draft)
+}
+
+internal suspend fun KwanwooApi.voteInRoomPoll(roomId: String, pollId: Long, index: Int) {
+    authorizedRequest("/api/chat/rooms/$roomId/polls/$pollId/vote", HttpMethod.Put) {
+        setBody(PollChoice(index))
+    }
+}
+
+@Serializable
+internal data class IncomingCall(val callId: String, val roomId: String, val senderName: String? = null, val senderEmail: String? = null)
+
+@Serializable
+internal data class AudioCallPreference(val enabled: Boolean)
+
+internal suspend fun KwanwooApi.loadIncomingCall(): IncomingCall? {
+    val response = authorizedGet("/api/chat/audio/incoming")
+    return if (response.status == HttpStatusCode.NoContent) null else response.body()
+}
+
+internal suspend fun KwanwooApi.rejectIncomingCall(callId: String) {
+    require(roomIdentifier.matches(callId))
+    authorizedRequest("/api/chat/audio/$callId/reject", HttpMethod.Post)
+}
+
+internal suspend fun KwanwooApi.loadAudioCallPreference(): AudioCallPreference =
+    authorizedGet("/api/chat/audio/preference").body()
+
+internal suspend fun KwanwooApi.setAudioCallPreference(enabled: Boolean): AudioCallPreference =
+    authorizedRequest("/api/chat/audio/preference", HttpMethod.Patch) { setBody(AudioCallPreference(enabled)) }.body()

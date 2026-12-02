@@ -1,5 +1,6 @@
 package com.kwanwoo.app.ui.model
 
+import com.kwanwoo.app.data.BoardVisibility
 import com.kwanwoo.app.generated.resources.Res
 import com.kwanwoo.app.generated.resources.feed_city
 import com.kwanwoo.app.generated.resources.feed_memory
@@ -8,6 +9,7 @@ import org.jetbrains.compose.resources.DrawableResource
 
 enum class Screen {
     Feed,
+    PostDetail,
     Search,
     Write,
     Chats,
@@ -16,10 +18,13 @@ enum class Screen {
     Profile,
     MemberDetail,
     Account,
+    AccountTransactions,
+    Todos,
+    Memos,
 }
 
 data class Post(
-    val id: Int,
+    val id: Long,
     val author: String,
     val handle: String,
     val content: String,
@@ -30,6 +35,8 @@ data class Post(
     val liked: Boolean = false,
     val profileUrl: String = "",
     val memberEmail: String = "",
+    val bookmarked: Boolean = false,
+    val visibility: BoardVisibility = BoardVisibility.PUBLIC,
 )
 
 data class PostComment(
@@ -39,6 +46,7 @@ data class PostComment(
     val body: String,
     val replyCount: Int,
     val profileUrl: String = "",
+    val authorEmail: String = "",
     val replies: List<PostReply> = emptyList(),
     val repliesExpanded: Boolean = false,
     val repliesLoading: Boolean = false,
@@ -52,6 +60,7 @@ data class PostReply(
     val body: String,
     val targetAuthor: String,
     val profileUrl: String = "",
+    val authorEmail: String = "",
 )
 
 data class AppImage(
@@ -86,6 +95,12 @@ data class ChatMessage(
     val mine: Boolean,
     val edited: Boolean = false,
     val deleted: Boolean = false,
+    val registeredAt: String = "",
+    val type: String = "TALK",
+    val images: List<String> = emptyList(),
+    val replyToId: String? = null,
+    val censored: Boolean = false,
+    val editedByAdmin: Boolean = false,
 )
 
 data class AppNotification(
