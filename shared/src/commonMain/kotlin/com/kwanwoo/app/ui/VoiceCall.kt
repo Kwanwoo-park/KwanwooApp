@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,7 +27,6 @@ import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.chatRoomWebUrl
 import com.kwanwoo.app.data.rejectIncomingCall
 import com.kwanwoo.app.data.roomIdFromInvitation
-import io.ktor.http.Url
 import kotlinx.coroutines.launch
 
 internal data class VoiceCall(val roomId: String, val acceptCallId: String? = null)
@@ -112,15 +110,11 @@ internal expect fun CallWebContent(url: String, token: String, modifier: Modifie
 @Composable
 internal expect fun rememberShareLink(): (String) -> Unit
 
-internal val callHost = Url(KwanwooApi.BASE_URL).host
-
 internal fun isVoicePage(url: String?, intendedUrl: String): Boolean {
     val address = url?.takeIf { it.startsWith("https://") } ?: return false
     val room = roomIdFromInvitation(address) ?: return false
     return room == roomIdFromInvitation(intendedUrl)
 }
-
-internal fun voiceAccessCookie(token: String): String = "access_token=$token; Path=/; Secure; HttpOnly; SameSite=Strict"
 
 internal const val closeVoicePage = "window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));"
 internal val voicePageStyle = """

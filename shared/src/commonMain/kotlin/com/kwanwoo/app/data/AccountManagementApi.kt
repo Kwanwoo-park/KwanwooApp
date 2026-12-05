@@ -78,3 +78,22 @@ private fun ResultResponse.requireAccountSuccess(): ResultResponse {
     if (result <= 0) throw ApiException(message ?: "계좌 요청을 완료하지 못했습니다")
     return this
 }
+
+internal fun RemoteAccount.interestDetails(): List<String> = buildList {
+    if (accountType == "DEPOSIT_WITHDRAWAL") return@buildList
+    add("연 $annualInterestRatePercent%")
+    maturityAt?.let { add("만기 ${it.take(10)}") }
+    estimatedInterest?.let {
+        val label = if (accountStatus == "TERMINATED") "지급 이자" else "예상 이자"
+        add("$label ${it.groupedDigits()}원")
+    }
+    if (accountType == "INSTALLMENT_SAVINGS") {
+        monthlySavingsDay?.let { day ->
+            val amountLabel = monthlySavingsAmount?.let { " ${it.groupedDigits()}원" }.orEmpty()
+            add("매월 ${day}일 자동이체$amountLabel")
+        }
+        savingsSourceAccount?.let { add("자동이체 출금 계좌 $it") }
+        nextSavingsPaymentDate?.let { add("다음 납입일 $it") }
+    }
+    maturityMonths?.takeIf { accountType == "TIME_DEPOSIT" }?.let { add("약정 기간 ${it}개월") }
+}

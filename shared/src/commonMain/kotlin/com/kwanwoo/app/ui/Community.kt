@@ -38,6 +38,7 @@ import com.kwanwoo.app.data.AppealDraft
 import com.kwanwoo.app.data.FollowListType
 import com.kwanwoo.app.data.GuestAppeal
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteReport
 import com.kwanwoo.app.data.ReportDraft
@@ -77,7 +78,7 @@ internal fun FollowScreen(
             val records = if (type == FollowListType.FOLLOWERS) result.follower else result.following
             FeatureItems(records.map {
                 FollowListEntry(if (type == FollowListType.FOLLOWERS) it.follower else it.following, result.follow[it.id.toString()] == true)
-            }, (result.nextCursor - 1).takeIf { it > page })
+            }, nextPageIndex(page, result.nextCursor))
         }) { entry ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f).clickable { onMember(entry.member) }.padding(vertical = 8.dp),
@@ -123,7 +124,7 @@ internal fun FollowProfileActions(
 }
 
 @Composable
-private fun FollowToggle(api: KwanwooApi, email: String, initiallyFollowing: Boolean, onUnauthorized: () -> Unit) {
+internal fun FollowToggle(api: KwanwooApi, email: String, initiallyFollowing: Boolean, onUnauthorized: () -> Unit) {
     val scope = rememberCoroutineScope()
     var following by remember(email, initiallyFollowing) { mutableStateOf(initiallyFollowing) }
     var working by remember(email) { mutableStateOf(false) }
@@ -211,6 +212,7 @@ internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onAppeal: () -> 
                 Text(report.description)
                 report.reasonDetail?.takeIf { it.isNotBlank() }?.let { Text(it) }
                 report.snapshot?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                report.action?.let { Text("처리 결과 · ${sanctionLabel(it)}", style = MaterialTheme.typography.bodyMedium) }
                 report.reportMemo?.takeIf { it.isNotBlank() }?.let { Text("처리 메모 $it") }
                 if (report.status == "PENDING") TextButton(onClick = { cancel = report }) { Text("신고 취소") }
                 HorizontalDivider()
@@ -235,6 +237,8 @@ internal fun AppealScreen(api: KwanwooApi, loggedIn: Boolean, onBack: () -> Unit
     var email by remember { mutableStateOf("") }
     var verifiedEmail by remember { mutableStateOf<String?>(null) }
     var sentEmail by remember { mutableStateOf<String?>(null) }
+    var codeWindow by remember { mutableStateOf<VerificationWindow?>(null) }
+    var resendWindow by remember { mutableStateOf<VerificationWindow?>(null) }
     var code by remember { mutableStateOf("") }
     var token by remember { mutableStateOf<String?>(null) }
     var sanctionId by remember { mutableStateOf<Long?>(null) }
@@ -273,6 +277,8 @@ internal fun AppealScreen(api: KwanwooApi, loggedIn: Boolean, onBack: () -> Unit
     val info = context
     val normalizedEmail = email.trim()
     val verified = verifiedEmail == normalizedEmail && token != null
+    val codeSeconds = remainingVerificationSeconds(codeWindow)
+    val resendSeconds = remainingVerificationSeconds(resendWindow)
     FeaturePage("이의제기", { if (!busy) onBack() }) {
         FeatureForm {
             if (loggedIn) {
@@ -280,11 +286,20 @@ internal fun AppealScreen(api: KwanwooApi, loggedIn: Boolean, onBack: () -> Unit
                 FeatureError(contextError) { revision++ }
                 val sanctions = info?.sanctions.orEmpty()
                 if (sanctions.isNotEmpty()) {
+                    Text("적용된 제재", style = MaterialTheme.typography.titleMedium)
+                    sanctions.forEach { sanction ->
+                        Text(listOfNotNull(sanction.targetType?.label, sanctionLabel(sanction.sanctionType)).joinToString(" · "))
+                        sanction.reportReason?.let { Text("신고 사유 · ${it.label}", style = MaterialTheme.typography.bodySmall) }
+                        sanction.sanctionReason?.let { Text("제재 사유 · $it", style = MaterialTheme.typography.bodySmall) }
+                        sanction.reportDescription?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        Text("적용 ${sanction.startedAt.replace('T', ' ').take(16)}", style = MaterialTheme.typography.bodySmall)
+                        sanction.expiredAt?.let { Text("만료 ${it.replace('T', ' ').take(16)}", style = MaterialTheme.typography.bodySmall) }
+                        HorizontalDivider()
+                    }
                     val chosen = sanctions.firstOrNull { it.sanctionId == sanctionId }
                     FeatureChoice(chosen?.let { sanctionLabel(it.sanctionType) } ?: "제재 선택 (선택)", listOf(null) + sanctions, {
                         it?.let { value -> "${sanctionLabel(value.sanctionType)} · ${value.startedAt.take(10)}" } ?: "관련 제재 없음"
                     }, !busy) { sanctionId = it?.sanctionId }
-                    chosen?.sanctionReason?.let { Text(it) }
                 }
             } else {
                 FeatureField(email, { next ->
@@ -292,23 +307,29 @@ internal fun AppealScreen(api: KwanwooApi, loggedIn: Boolean, onBack: () -> Unit
                         verifiedEmail = null
                         sentEmail = null
                         token = null
+                        codeWindow = null
+                        resendWindow = null
                         notice = null
                         code = ""
                     }
                     email = next
                 }, "가입 이메일", 254, !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                 if (!verified) {
-                    TextButton(enabled = !busy && '@' in normalizedEmail, onClick = {
+                    TextButton(enabled = !busy && '@' in normalizedEmail && resendSeconds == 0L, onClick = {
                         submitStep("인증번호를 보내지 못했습니다") {
                             val result = guest.sendCode(normalizedEmail)
                             sentEmail = normalizedEmail
+                            code = ""
+                            codeWindow = VerificationWindow(result.expiresInSeconds)
+                            resendWindow = VerificationWindow(60)
                             notice = result.message ?: "인증번호를 보냈습니다"
                         }
-                    }) { Text(if (sentEmail == normalizedEmail) "인증번호 다시 보내기" else "인증번호 보내기") }
+                    }) { Text(if (resendSeconds > 0) "${resendSeconds}초 후 다시 받기" else "인증번호 보내기") }
                     if (sentEmail == normalizedEmail) {
-                        FeatureField(code, { code = it.filter { character -> character in '0'..'9' } }, "인증번호 6자리", 6, !busy,
+                        Text(if (codeSeconds > 0) "남은 시간 ${verificationTime(codeSeconds)}" else "인증번호가 만료되었습니다")
+                        FeatureField(code, { code = it.filter { character -> character in '0'..'9' } }, "인증번호 6자리", 6, !busy && codeSeconds > 0,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        TextButton(enabled = !busy && code.length == 6, onClick = {
+                        TextButton(enabled = !busy && codeSeconds > 0 && code.length == 6, onClick = {
                             submitStep("이메일 인증에 실패했습니다") {
                                 token = guest.verify(normalizedEmail, code)
                                 verifiedEmail = normalizedEmail
@@ -331,6 +352,7 @@ internal fun AppealScreen(api: KwanwooApi, loggedIn: Boolean, onBack: () -> Unit
                             token = null
                             sentEmail = null
                             verifiedEmail = null
+                            codeWindow = null
                         }
                         title = ""
                         content = ""
@@ -382,6 +404,7 @@ private fun reportStatus(status: String): String = when (status) {
 }
 
 private fun sanctionLabel(type: String): String = when (type) {
+    "NONE" -> "조치 없음"
     "WARNING" -> "경고"
     "CONTENT_DELETE" -> "콘텐츠 삭제"
     "TEMPORARY_SUSPEND" -> "일시 정지"

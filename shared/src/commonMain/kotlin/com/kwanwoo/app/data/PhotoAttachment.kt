@@ -112,7 +112,12 @@ private data class ChatPhotoUpload(val messageId: String)
 internal suspend fun KwanwooApi.uploadChatPhotos(roomId: String, photos: List<PhotoAttachment>): String =
     uploadPhotos("/api/chat/sendImage", photos, "roomId" to roomId).body<ChatPhotoUpload>().messageId
 
-internal suspend fun KwanwooApi.uploadPhotos(path: String, photos: List<PhotoAttachment>, query: Pair<String, String>? = null): HttpResponse {
+internal suspend fun KwanwooApi.uploadPhotos(
+    path: String,
+    photos: List<PhotoAttachment>,
+    query: Pair<String, String>? = null,
+    method: HttpMethod = HttpMethod.Post,
+): HttpResponse {
     require(photos.size in 1..MAX_ATTACHMENTS)
     val multipart = MultiPartFormDataContent(formData {
         photos.forEach { photo ->
@@ -122,7 +127,7 @@ internal suspend fun KwanwooApi.uploadPhotos(path: String, photos: List<PhotoAtt
             })
         }
     })
-    return authorizedRequest(path, HttpMethod.Post) {
+    return authorizedRequest(path, method) {
         query?.let { (name, value) -> parameter(name, value) }
         contentType(multipart.contentType)
         setBody(multipart)

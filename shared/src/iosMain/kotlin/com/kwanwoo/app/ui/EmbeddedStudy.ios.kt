@@ -1,0 +1,145 @@
+package com.kwanwoo.app.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.UIKitView
+import com.kwanwoo.app.data.DownloadedStudyFile
+import com.kwanwoo.app.data.EmbeddedPage
+import com.kwanwoo.app.data.studyAccessCookie
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCSignatureOverride
+import platform.CoreGraphics.CGRectMake
+import platform.Foundation.HTTPMethod
+import platform.Foundation.NSError
+import platform.Foundation.NSHTTPCookie
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLRequest
+import platform.UIKit.UIActivityViewController
+import platform.UIKit.UIApplication
+import platform.UIKit.popoverPresentationController
+import platform.WebKit.WKFrameInfo
+import platform.WebKit.WKNavigation
+import platform.WebKit.WKNavigationAction
+import platform.WebKit.WKNavigationActionPolicy
+import platform.WebKit.WKNavigationDelegateProtocol
+import platform.WebKit.WKNavigationTypeLinkActivated
+import platform.WebKit.WKUIDelegateProtocol
+import platform.WebKit.WKWebView
+import platform.WebKit.WKWebViewConfiguration
+import platform.WebKit.WKWebsiteDataStore
+import platform.darwin.NSObject
+
+@OptIn(ExperimentalForeignApi::class)
+@Composable
+internal actual fun EmbeddedStudyContent(
+    page: EmbeddedPage, address: String, token: String?, callbacks: SiteCallbacks, modifier: Modifier,
+) {
+    val actions by rememberUpdatedState(callbacks)
+    val delegate = remember(page, address) { StudyNavigationDelegate(page) { actions } }
+    UIKitView(
+        modifier = modifier,
+        factory = {
+            val configuration = WKWebViewConfiguration().apply { websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore() }
+            WKWebView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0), configuration = configuration).apply {
+                navigationDelegate = delegate
+                UIDelegate = delegate
+                val url = NSURL.URLWithString(address)
+                if (url != null && page.permits(address)) {
+                    if (token == null) loadRequest(NSURLRequest.requestWithURL(url))
+                    else {
+                        val cookie = NSHTTPCookie.cookiesWithResponseHeaderFields(mapOf("Set-Cookie" to studyAccessCookie(token)), url)
+                            .filterIsInstance<NSHTTPCookie>().singleOrNull()
+                        if (cookie == null) actions.onError("로그인 세션을 열지 못했습니다")
+                        else configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
+                            if (navigationDelegate != null) loadRequest(NSURLRequest.requestWithURL(url))
+                        }
+                    }
+                }
+            }
+        },
+        onRelease = {
+            it.stopLoading()
+            it.navigationDelegate = null
+            it.UIDelegate = null
+        },
+    )
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private class StudyNavigationDelegate(
+    private val page: EmbeddedPage,
+    private val actions: () -> SiteCallbacks,
+) : NSObject(), WKNavigationDelegateProtocol, WKUIDelegateProtocol {
+    override fun webView(webView: WKWebView, decidePolicyForNavigationAction: WKNavigationAction, decisionHandler: (WKNavigationActionPolicy) -> Unit) {
+        val request = decidePolicyForNavigationAction
+        val url = request.request.URL?.absoluteString
+        val isSubframe = request.targetFrame?.mainFrame == false
+        val clicked = request.navigationType == WKNavigationTypeLinkActivated
+        val destination = if (isSubframe) url else url?.let(::embeddedNavigationUrl)
+        val allowed = isSubframe || (destination != null && actions().permitsPage(page, destination, clicked))
+        val upgrade = destination != url
+        val useCurrentRequest = allowed && request.targetFrame != null && !upgrade
+        decisionHandler(if (useCurrentRequest) WKNavigationActionPolicy.WKNavigationActionPolicyAllow else WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
+        if (allowed && upgrade && destination != null) {
+            if (request.request.HTTPMethod == "GET") {
+                NSURL.URLWithString(destination)?.let { webView.loadRequest(NSURLRequest.requestWithURL(it)) }
+            } else actions().onError("보안 연결에서 요청을 다시 진행해 주세요")
+        } else if (allowed && request.targetFrame == null && clicked) webView.loadRequest(request.request)
+    }
+
+    @ObjCSignatureOverride
+    override fun webView(webView: WKWebView, didStartProvisionalNavigation: WKNavigation?) = actions().onLoading(true)
+
+    @ObjCSignatureOverride
+    override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
+        if (page == EmbeddedPage.PORTFOLIO && webView.URL?.absoluteString?.let(page::permits) == true) {
+            webView.evaluateJavaScript(portfolioSaveScript, completionHandler = null)
+        }
+        actions().onLoading(false)
+    }
+
+    override fun webView(webView: WKWebView, didFailProvisionalNavigation: WKNavigation?, withError: NSError) {
+        if (withError.code != -999L) actions().onError("페이지를 열지 못했습니다")
+    }
+
+    override fun webView(webView: WKWebView, runJavaScriptAlertPanelWithMessage: String, initiatedByFrame: WKFrameInfo, completionHandler: () -> Unit) =
+        show(initiatedByFrame, SitePrompt(runJavaScriptAlertPanelWithMessage, { completionHandler() }, completionHandler))
+
+    override fun webView(webView: WKWebView, runJavaScriptConfirmPanelWithMessage: String, initiatedByFrame: WKFrameInfo, completionHandler: (Boolean) -> Unit) =
+        show(initiatedByFrame, SitePrompt(runJavaScriptConfirmPanelWithMessage, { completionHandler(true) }, { completionHandler(false) }, canCancel = true))
+
+    override fun webView(webView: WKWebView, runJavaScriptTextInputPanelWithPrompt: String, defaultText: String?, initiatedByFrame: WKFrameInfo, completionHandler: (String?) -> Unit) =
+        show(initiatedByFrame, SitePrompt(runJavaScriptTextInputPanelWithPrompt, completionHandler, { completionHandler(null) }, defaultText.orEmpty(), true))
+
+    private fun show(frame: WKFrameInfo, prompt: SitePrompt) {
+        if (frame.mainFrame && frame.request.URL?.absoluteString?.let(page::permits) == true) actions().onPrompt(prompt)
+        else prompt.cancel()
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+@Composable
+internal actual fun rememberStudyFileSaver(): (DownloadedStudyFile, (String?) -> Unit) -> Unit = remember {
+    { file, completed ->
+        var presenter = UIApplication.sharedApplication.keyWindow?.rootViewController
+        while (presenter?.presentedViewController != null) presenter = presenter.presentedViewController
+        if (presenter == null) {
+            file.discard()
+            completed("파일을 공유할 수 없습니다")
+        } else {
+            val share = UIActivityViewController(listOf(NSURL.fileURLWithPath(file.localPath.toString())), applicationActivities = null)
+            share.popoverPresentationController?.let {
+                it.sourceView = presenter.view
+                it.sourceRect = presenter.view.bounds
+            }
+            share.completionWithItemsHandler = { _, done, _, error ->
+                file.discard()
+                completed(if (error != null) "파일을 저장하지 못했습니다" else if (done) "파일을 공유했습니다" else null)
+            }
+            presenter.presentViewController(share, animated = true, completion = null)
+        }
+    }
+}

@@ -1,7 +1,6 @@
 package com.kwanwoo.app.data
 
 import com.kwanwoo.app.ui.isVoicePage
-import com.kwanwoo.app.ui.voiceAccessCookie
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -9,6 +8,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -17,6 +17,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -82,7 +83,7 @@ class StudyFeaturesApiTest {
         assertNull(roomIdFromInvitation("https://example.invalid/chat/chatRoom?roomId=room-1"))
         assertNull(roomIdFromInvitation("https://www.kwanwoo.site:444/chat/chatRoom?roomId=room-1"))
         assertNull(roomIdFromInvitation("https://www.kwanwoo.site/chat/chatRoom?roomId=room%2F1"))
-        assertEquals("access_token=test; Path=/; Secure; HttpOnly; SameSite=Strict", voiceAccessCookie("test"))
+        assertEquals("access_token=test; Path=/; Secure; HttpOnly; SameSite=Strict", studyAccessCookie("test"))
     }
 
     @Test
@@ -119,6 +120,187 @@ class StudyFeaturesApiTest {
             val token = guest.verify(email, "012345")
             guest.submit(AppealDraft("정정 요청", "검토를 요청합니다", email = email, verificationToken = token))
         }
+    }
+
+    @Test
+    fun passwordRecoveryKeepsTheMailSessionAndSubmitsTheVerificationProof() = runTest {
+        val email = "member@example.invalid"
+        val paths = mutableListOf<String>()
+        MockEngine { request ->
+            assertNull(request.headers[HttpHeaders.Authorization])
+            val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+            assertEquals(email, body.getValue("email").jsonPrimitive.content)
+            val path = request.url.encodedPath.also(paths::add)
+            when (path) {
+                "/api/mail/confirm" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    respond("""{"status":"ok","expiresInSeconds":300,"resendAfterSeconds":67}""", headers = headersOf(
+                        HttpHeaders.ContentType to listOf("application/json"),
+                        HttpHeaders.SetCookie to listOf("JSESSIONID=recovery-session; Path=/; Secure; HttpOnly"),
+                    ))
+                }
+                "/api/mail/verify" -> {
+                    assertEquals("JSESSIONID=recovery-session", request.headers[HttpHeaders.Cookie])
+                    assertEquals("012345", body.getValue("code").jsonPrimitive.content)
+                    respond("""{"status":"ok","verificationToken":"verified"}""", headers = jsonHeaders)
+                }
+                "/api/member/updatePassword" -> {
+                    assertEquals(HttpMethod.Patch, request.method)
+                    assertEquals("verified", body.getValue("verificationToken").jsonPrimitive.content)
+                    assertEquals("example-password", body.getValue("password").jsonPrimitive.content)
+                    respond("""{"result":7}""", headers = jsonHeaders)
+                }
+                else -> error("Unexpected recovery request $path")
+            }
+        }.use { engine ->
+            val recovery = PasswordRecovery(KwanwooApi(tokenStore, HttpClient(engine)))
+            assertEquals(67L, recovery.send(email).resendAfterSeconds)
+            val proof = requireNotNull(recovery.verify(email, "012345").verificationToken)
+            recovery.change(email, "example-password", proof)
+        }
+        assertEquals(listOf("/api/mail/confirm", "/api/mail/verify", "/api/member/updatePassword"), paths)
+    }
+
+    @Test
+    fun changingAnAuthenticatedPasswordRevokesTheRefreshCookieAndClearsTheAppAfterSuccess() = runTest {
+        var saved: AuthTokens? = AuthTokens("test-access", "test-refresh")
+        var accepted = false
+        val store = object : TokenStore {
+            override fun accessToken() = saved?.accessToken
+            override fun refreshToken() = saved?.refreshToken
+            override fun save(tokens: AuthTokens) { saved = tokens }
+            override fun clear() { saved = null }
+        }
+        MockEngine { request ->
+            assertEquals(HttpMethod.Patch, request.method)
+            assertEquals("/api/member/updatePassword/authenticated", request.url.encodedPath)
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            assertEquals("refresh_token=test-refresh", request.headers[HttpHeaders.Cookie])
+            if (accepted) respond("""{"result":7}""", headers = jsonHeaders)
+            else respond("""{"message":"인증이 필요합니다"}""", HttpStatusCode.Forbidden, jsonHeaders)
+        }.use { engine ->
+            val api = KwanwooApi(store, HttpClient(engine))
+            assertFailsWith<ApiException> { api.changePassword("example-password") }
+            assertTrue(store.hasSession())
+            accepted = true
+            api.changePassword("example-password")
+            assertFalse(store.hasSession())
+        }
+    }
+
+    @Test
+    fun embeddedDownloadsAllowTheSitePdfAndRequireTheAdminPageForPrivateFiles() {
+        val site = KwanwooApi.BASE_URL
+        val adminFile = "$site/api/admin/files/file_ab-123/download"
+        val pdf = "$site/api/portfolio/pdf"
+        assertTrue(EmbeddedPage.SIGN_UP.permits("$site/member/register/verify"))
+        assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?days=30"))
+        assertFalse(EmbeddedPage.PORTFOLIO.permits("$site/admin/administrator"))
+        assertFalse(EmbeddedPage.ADMIN.permits("https://www.kwanwoo.site.example.invalid/admin/administrator"))
+        assertNull(StudyFile.fromUrl(adminFile, EmbeddedPage.PORTFOLIO))
+        assertTrue(requireNotNull(StudyFile.fromUrl(adminFile, EmbeddedPage.ADMIN)).admin)
+        assertNull(StudyFile.fromUrl(pdf, EmbeddedPage.SIGN_UP))
+        assertEquals(StudyFile.portfolioPdf, StudyFile.fromUrl(pdf, EmbeddedPage.PORTFOLIO))
+        assertNull(StudyFile.fromUrl("https://example.invalid/api/portfolio/pdf", EmbeddedPage.PORTFOLIO))
+        assertEquals("study.pdf", safeDownloadName("private\\examples/study.pdf", "backup.pdf"))
+        assertEquals("backup.pdf", safeDownloadName("..", "backup.pdf"))
+    }
+
+    @Test
+    fun onlyRedirectsOnTheStudyHostCanBeUpgradedToHttps() {
+        val secure = secureStudyUrl("http://www.kwanwoo.site/member/register/verify?next=email%26code")
+        assertEquals("/member/register/verify", secure?.encodedPath)
+        assertEquals("email&code", secure?.parameters?.get("next"))
+        assertTrue(EmbeddedPage.SIGN_UP.permits(requireNotNull(secure).toString()))
+        assertNull(secureStudyUrl("http://www.kwanwoo.site:8080/member/register/verify"))
+        assertNull(secureStudyUrl("http://example.invalid/member/register/verify"))
+        assertNull(secureStudyUrl("//example.invalid/member/register/verify"))
+    }
+
+    @Test
+    fun portfolioDownloadRejectsRedirects() = runTest {
+        var requests = 0
+        MockEngine { request ->
+            requests++
+            assertEquals("/api/portfolio/pdf", request.url.encodedPath)
+            assertNull(request.headers[HttpHeaders.Authorization])
+            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://example.invalid/file.pdf"))
+        }.use { engine ->
+            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            assertEquals(302, assertFailsWith<ApiException> { api.downloadStudyFile(StudyFile.portfolioPdf) }.statusCode)
+        }
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun profileTransferParsesBothTheSelectionPageAndSingleAccountRedirect() {
+        val html = """
+            <p class="account-page-description">이체할 상대 계좌를 선택해주세요</p>
+            <form class="account-page-row" method="get" action="/account">
+                <input type="hidden" name="tranName" value="김가람">
+                <input type="hidden" name="tranAccount" value="0123456789">
+                <div class="account-page-name">생활 &amp; 기록</div>
+                <div class="account-type-badge">입출금</div>
+            </form>
+        """.trimIndent()
+        assertEquals(TransferRecipient("0123456789", "생활 & 기록", "입출금"), parseTransferRecipients(html).single())
+        val recipient = transferRecipientFromRedirect(Url("${KwanwooApi.BASE_URL}/account?tranAccount=0123456789&tranName=%EA%B0%80%EB%9E%8C"))
+        assertEquals(TransferRecipient("0123456789", "가람", ""), recipient)
+    }
+
+    @Test
+    fun profileTransferInterpretsTheRedirectWithoutRequestingAnUnencryptedPage() = runTest {
+        var requests = 0
+        MockEngine { request ->
+            requests++
+            assertEquals("https", request.url.protocol.name)
+            assertEquals("/account/transfer", request.url.encodedPath)
+            assertEquals("example@example.invalid", request.url.parameters["email"])
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            respond("", HttpStatusCode.Found, headersOf(
+                HttpHeaders.Location, "http://www.kwanwoo.site/account?tranAccount=0123456789&tranName=Recipient",
+            ))
+        }.use { engine ->
+            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            assertEquals(TransferRecipient("0123456789", "Recipient", ""), api.loadTransferRecipients("example@example.invalid").single())
+        }
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun contactPagePreservesExistingValuesAndOmitsThePlaceholderBirthday() {
+        val html = """
+            <input type="text" id="phone" name="phone" value="010-1234-0000" required>
+            <input type="date" id="birth" name="birth" value="1997-03-20">
+        """.trimIndent()
+        assertEquals(MemberContact("01012340000", "1997-03-20"), parseMemberContact(html))
+        assertEquals(MemberContact("01012340000", null), parseMemberContact(html.replace("1997-03-20", "1900-01-01")))
+    }
+
+    @Test
+    fun draftsRestoreByMemberAndDiaryDraftsRequireOptIn() {
+        val entries = mutableMapOf<String, String>()
+        val store = object : EditorDraftStore {
+            override fun read(key: String) = entries[key]
+            override fun write(key: String, value: String?) { if (value == null) entries.remove(key) else entries[key] = value }
+            override fun clearMember(memberId: Long) { entries.keys.removeAll { it.startsWith("editor.$memberId.") } }
+        }
+        val empty = EditorText(visibility = BoardVisibility.PUBLIC)
+        val updated = EditorText("일기", "보관할 글", BoardVisibility.PRIVATE)
+        fun draft(owner: Long, kind: String, autoSave: Boolean) = EditorDraft(store, editorDraftKey(owner, kind), empty, autoSave, true)
+        draft(7, "board", true).update(updated)
+        assertEquals(updated, draft(7, "board", true).text)
+        assertEquals(empty, draft(8, "board", true).text)
+        val diary = draft(7, "diary:new", false)
+        diary.update(updated)
+        assertFalse(diary.hasStoredDraft)
+        diary.enable(true)
+        assertEquals(updated, draft(7, "diary:new", false).text)
+        diary.clear(restoreOriginal = true)
+        assertEquals(empty, diary.text)
+        assertEquals(empty, draft(7, "diary:new", false).text)
+        store.clearMember(7)
+        assertTrue(entries.isEmpty())
     }
 
     @Test

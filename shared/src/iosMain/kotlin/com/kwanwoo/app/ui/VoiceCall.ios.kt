@@ -6,6 +6,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
+import com.kwanwoo.app.data.studyAccessCookie
+import com.kwanwoo.app.data.studyHost
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSError
@@ -49,7 +51,7 @@ internal actual fun CallWebContent(url: String, token: String, modifier: Modifie
                 UIDelegate = delegate
                 val address = NSURL.URLWithString(url)
                 val cookie = address?.let {
-                    NSHTTPCookie.cookiesWithResponseHeaderFields(mapOf("Set-Cookie" to voiceAccessCookie(token)), it)
+                    NSHTTPCookie.cookiesWithResponseHeaderFields(mapOf("Set-Cookie" to studyAccessCookie(token)), it)
                         .filterIsInstance<NSHTTPCookie>().singleOrNull()
                 }
                 if (cookie != null) {
@@ -96,7 +98,7 @@ private class VoicePageDelegate(
     ) {
         val origin = requestMediaCapturePermissionForOrigin
         val allowed = initiatedByFrame.mainFrame && type == WKMediaCaptureType.WKMediaCaptureTypeMicrophone &&
-            origin.protocol == "https" && origin.host == callHost && origin.port in listOf(0L, 443L) &&
+            origin.protocol == "https" && origin.host == studyHost && origin.port in listOf(0L, 443L) &&
             isVoicePage(webView.URL?.absoluteString, intendedUrl)
         decisionHandler(if (allowed) WKPermissionDecision.WKPermissionDecisionPrompt else WKPermissionDecision.WKPermissionDecisionDeny)
     }

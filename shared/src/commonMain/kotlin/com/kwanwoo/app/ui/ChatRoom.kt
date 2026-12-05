@@ -1,5 +1,6 @@
 package com.kwanwoo.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,9 +56,11 @@ import coil3.compose.AsyncImage
 import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.ChatMessageLoadResponse
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.data.MAX_ATTACHMENTS
 import com.kwanwoo.app.data.PhotoAttachment
 import com.kwanwoo.app.data.RemoteChatMessage
+import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.ReportTarget
 import com.kwanwoo.app.data.ReportTargetType
 import com.kwanwoo.app.data.SendChatMessageRequest
@@ -69,12 +73,12 @@ import com.kwanwoo.app.data.loadChatReference
 import com.kwanwoo.app.data.loadMissedChat
 import com.kwanwoo.app.data.observeChat
 import com.kwanwoo.app.data.rememberPhotoPicker
+import com.kwanwoo.app.data.serverLocalTime
 import com.kwanwoo.app.data.setChatPresence
 import com.kwanwoo.app.data.uploadChatPhotos
 import com.kwanwoo.app.ui.model.ChatMessage
 import com.kwanwoo.app.ui.model.ChatRoom
 import com.kwanwoo.app.ui.model.availableActions
-import com.kwanwoo.app.ui.model.parseChatTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -102,6 +106,7 @@ internal fun ChatRoomScreen(
     onLeave: () -> Unit,
     onShare: (String) -> Unit,
     onVoiceCall: () -> Unit,
+    onMember: (RemoteMember) -> Unit,
     onReport: (ReportTarget) -> Unit,
     onUnauthorized: () -> Unit,
 ) {
@@ -128,11 +133,13 @@ internal fun ChatRoomScreen(
     var updating by remember(room.roomId) { mutableStateOf(false) }
     var replyTargetId by remember(room.roomId) { mutableStateOf<String?>(null) }
     var referenceId by remember(room.roomId) { mutableStateOf<String?>(null) }
-    var reference by remember(referenceId) { mutableStateOf<ChatMessage?>(null) }
     var referenceError by remember(referenceId) { mutableStateOf<String?>(null) }
+    var highlightedReference by remember(room.roomId) { mutableStateOf<String?>(null) }
+    var preview by remember(room.roomId) { mutableStateOf<ChatPhotoSelection?>(null) }
+    var unseenMessages by remember(room.roomId) { mutableIntStateOf(0) }
     val presenceStarted = remember(room.roomId, appInForeground) { CompletableDeferred<TimeMark?>() }
     var serverClock by remember(room.roomId, appInForeground) { mutableStateOf<ChatServerClock?>(null) }
-    val ordered = messages.values.sortedWith(compareByDescending<ChatMessage> { it.registeredAt }.thenByDescending { it.id })
+    val ordered = messages.values.sortedWith(chatMessageOrder)
     val replyTarget = replyTargetId?.let(messages::get)?.takeUnless { it.deleted }
     val photos = remember(room.roomId) { mutableStateListOf<PhotoAttachment>() }
     val pickPhotos = rememberPhotoPicker(MAX_ATTACHMENTS - photos.size) { selection ->
@@ -149,19 +156,29 @@ internal fun ChatRoomScreen(
         pendingPhoto = null
     }
 
-    fun merge(page: ChatMessageLoadResponse) {
+    fun atLatestMessage(): Boolean = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+
+    fun merge(page: ChatMessageLoadResponse, announce: Boolean = false) {
+        val newMessages = if (announce && didLoad) page.message.count { message ->
+            message.id !in messages && (message.type == "TALK" || message.type == "IMAGE") &&
+                message.status != "DELETED_FOR_ALL" && message.member?.email != email
+        } else 0
+        val keepAtLatest = atLatestMessage() && roomFeature == null
         page.message.forEach { message ->
             messages[message.id] = message.toChatMessage(email, page.img[message.id].orEmpty().map { it.imgSrc })
         }
+        if (newMessages > 0) {
+            if (keepAtLatest) listState.requestScrollToItem(0) else unseenMessages += newMessages
+        }
     }
 
-    suspend fun loadLatest(presenceTime: TimeMark? = null) = loadingMessages.withLock {
+    suspend fun loadLatest(presenceTime: TimeMark? = null, announce: Boolean = false) = loadingMessages.withLock {
         val page = api.loadChatPage(room.roomId)
         if (presenceTime != null) {
-            page.lastReadAt?.let(::parseChatTime)?.let { serverClock = ChatServerClock(it, presenceTime) }
+            page.lastReadAt?.let(::serverLocalTime)?.let { serverClock = ChatServerClock(it, presenceTime) }
         }
-        merge(page)
-        if (!didLoad) nextPage = page.nextCursor?.takeIf { it > 0 }?.minus(1)
+        merge(page, announce)
+        if (!didLoad) nextPage = nextPageIndex(0, page.nextCursor)
         didLoad = true
         page.message.maxWithOrNull(compareBy({ it.registerTime }, { it.id }))?.id
     }
@@ -192,11 +209,34 @@ internal fun ChatRoomScreen(
     LaunchedEffect(room.roomId, referenceId) {
         val id = referenceId ?: return@LaunchedEffect
         try {
-            val result = api.loadChatReference(room.roomId, id)
-            reference = result.message.toChatMessage(email, result.img[id].orEmpty().map { it.imgSrc })
+            loadingMessages.withLock {
+                if (!messages.containsKey(id)) {
+                    val result = api.loadChatReference(room.roomId, id)
+                    messages[id] = result.message.toChatMessage(email, result.img[id].orEmpty().map { it.imgSrc })
+                }
+                val index = messages.values.sortedWith(chatMessageOrder).indexOfFirst { it.id == id }
+                if (index >= 0) {
+                    listState.requestScrollToItem(index)
+                    highlightedReference = id
+                }
+            }
+            referenceId = null
         } catch (exception: Exception) {
             referenceError = if (exception is ApiException && exception.statusCode == 404) "원본 메시지를 볼 수 없습니다"
                 else exception.requestError("원본 메시지를 불러오지 못했습니다", onUnauthorized)
+        }
+    }
+
+    LaunchedEffect(room.roomId, highlightedReference) {
+        if (highlightedReference != null) {
+            delay(3_000)
+            highlightedReference = null
+        }
+    }
+
+    LaunchedEffect(room.roomId, roomFeature) {
+        if (roomFeature == null) snapshotFlow { atLatestMessage() }.collect { atLatest ->
+            if (atLatest) unseenMessages = 0
         }
     }
 
@@ -210,18 +250,18 @@ internal fun ChatRoomScreen(
                 val presenceTime = if (serverClock == null) {
                     withTimeoutOrNull(2_000) { presenceStarted.await() }?.takeIf { it.elapsedNow() < 2.seconds }
                 } else null
-                val latestId = loadLatest(presenceTime)
+                val latestId = loadLatest(presenceTime, announce = true)
                 api.observeChat(room.roomId, onReady = { sendFrame ->
                     val after = lastSeen ?: latestId
                     if (after == null) {
-                        loadLatest()
+                        loadLatest(announce = true)
                     } else {
                         try {
                             loadingMessages.withLock {
                                 var cursor: String = after
                                 while (true) {
                                     val missed = api.loadMissedChat(room.roomId, cursor)
-                                    merge(missed)
+                                    merge(missed, announce = true)
                                     val next = missed.message.lastOrNull()?.id
                                     if (!missed.hasMore || next == null || next == cursor) break
                                     cursor = next
@@ -229,7 +269,7 @@ internal fun ChatRoomScreen(
                             }
                         } catch (exception: ApiException) {
                             if (exception.statusCode != 404) throw exception
-                            loadLatest()
+                            loadLatest(announce = true)
                         }
                     }
                     send = sendFrame
@@ -239,7 +279,7 @@ internal fun ChatRoomScreen(
                 }, onMessage = { change ->
                     val id = change?.id
                     if (change == null || id == null) {
-                        loadLatest()
+                        loadLatest(announce = true)
                     } else {
                         loadingMessages.withLock {
                             messages[id]?.let { message ->
@@ -268,7 +308,8 @@ internal fun ChatRoomScreen(
     if (feature != null) {
         RoomFeaturesScreen(
             api, room.roomId, room.name, feature, pollRevision,
-            onBack = { roomFeature = null }, onShare = onShare, onCall = onVoiceCall, onLeave = onLeave, onUnauthorized = onUnauthorized,
+            onBack = { roomFeature = null }, onShare = onShare, onCall = onVoiceCall, onLeave = onLeave,
+            onMember = onMember, onUnauthorized = onUnauthorized,
         )
         return
     }
@@ -298,12 +339,12 @@ internal fun ChatRoomScreen(
                     message = message,
                     quoted = message.replyToId?.let(messages::get),
                     isAdmin = isAdmin,
+                    highlighted = highlightedReference == message.id,
                     serverNow = { serverClock?.now() },
                     onQuote = { replyTargetId = message.id },
-                    onOpenQuote = { id ->
-                        val index = ordered.indexOfFirst { it.id == id }
-                        if (index >= 0) scope.launch { listState.animateScrollToItem(index) } else referenceId = id
-                    },
+                    onOpenQuote = { referenceId = it },
+                    onOpenProfile = message.author?.takeIf { it.id > 0 && it.email.isNotBlank() }?.let { author -> { onMember(author) } },
+                    onOpenPhoto = { preview = ChatPhotoSelection(message.images, it) },
                     onEdit = {
                         mutationError = null
                         editing = message
@@ -327,7 +368,7 @@ internal fun ChatRoomScreen(
                             loadingMessages.withLock {
                                 val page = api.loadChatPage(room.roomId, cursor)
                                 merge(page)
-                                nextPage = page.nextCursor?.takeIf { it > 0 }?.minus(1)
+                                nextPage = nextPageIndex(cursor, page.nextCursor)
                             }
                         } catch (exception: Exception) {
                             actionError = exception.requestError("이전 메시지를 불러오지 못했습니다", onUnauthorized)
@@ -338,6 +379,12 @@ internal fun ChatRoomScreen(
                 }) { Text(if (loadingOlder) "불러오는 중…" else "이전 메시지") }
             }
             if (didLoad && ordered.isEmpty()) item { Text("아직 메시지가 없습니다") }
+        }
+        if (unseenMessages > 0) {
+            TextButton(
+                onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) { Text("새 메시지 ${unseenMessages}개 · 최신 메시지로 이동") }
         }
         actionError?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
@@ -399,6 +446,7 @@ internal fun ChatRoomScreen(
                         transmit(request)
                         val saved = api.confirmChatMessage(request)
                         messages[saved.id] = saved.toChatMessage(email)
+                        listState.requestScrollToItem(0)
                         if (sendingPhoto) {
                             clearPhotoDraft()
                         } else {
@@ -421,24 +469,11 @@ internal fun ChatRoomScreen(
     if (referenceId != null) AlertDialog(
         onDismissRequest = { referenceId = null },
         title = { Text("인용한 메시지") },
-        text = {
-            val message = reference
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                when {
-                    referenceError != null -> Text(referenceError.orEmpty(), color = MaterialTheme.colorScheme.error)
-                    message == null -> Text("원본 메시지를 불러오는 중…")
-                    else -> {
-                        Text(message.sender, fontWeight = FontWeight.SemiBold)
-                        Text(message.body)
-                        message.images.firstOrNull()?.let { url ->
-                            AsyncImage(url, "인용한 사진", Modifier.fillMaxWidth().aspectRatio(1.2f), contentScale = ContentScale.Fit)
-                        }
-                    }
-                }
-            }
-        },
+        text = { Text(referenceError ?: "원본 메시지를 불러오는 중…") },
         confirmButton = { TextButton(onClick = { referenceId = null }) { Text("닫기") } },
     )
+
+    preview?.let { ChatPhotoGallery(it) { preview = null } }
 
     editing?.let { message ->
         var content by remember(message.id) { mutableStateOf(message.body) }
@@ -517,14 +552,19 @@ private class ChatServerClock(private val baseline: Instant, private val receive
     fun now(): Instant = baseline + receivedAt.elapsedNow()
 }
 
+private val chatMessageOrder = compareByDescending<ChatMessage> { it.registeredAt }.thenByDescending { it.id }
+
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
     quoted: ChatMessage?,
     isAdmin: Boolean,
+    highlighted: Boolean,
     serverNow: () -> Instant?,
     onQuote: () -> Unit,
     onOpenQuote: (String) -> Unit,
+    onOpenProfile: (() -> Unit)?,
+    onOpenPhoto: (Int) -> Unit,
     onEdit: () -> Unit,
     onDelete: (Boolean) -> Unit,
     onReport: (() -> Unit)?,
@@ -535,13 +575,17 @@ private fun MessageBubble(
     }
 
     var menuOpen by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.mine) Arrangement.End else Arrangement.Start) {
-        if (!message.mine) Avatar(message.sender, Modifier.size(32.dp))
+    val row = Modifier.fillMaxWidth().then(
+        if (highlighted) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp)) else Modifier,
+    )
+    val profileClick = onOpenProfile?.let { Modifier.clickable(onClickLabel = "프로필 열기", onClick = it) } ?: Modifier
+    Row(row, horizontalArrangement = if (message.mine) Arrangement.End else Arrangement.Start) {
+        if (!message.mine) Avatar(message.sender, Modifier.size(32.dp).then(profileClick), imageUrl = message.author?.profile?.absoluteServerUrl())
         Column(
             modifier = Modifier.padding(horizontal = 7.dp).fillMaxWidth(0.72f),
             horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start,
         ) {
-            if (!message.mine) Text(message.sender, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            if (!message.mine) Text(message.sender, profileClick, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
             Surface(
                 color = if (message.mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = if (message.mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -556,8 +600,12 @@ private fun MessageBubble(
                         HorizontalDivider()
                     }
                     if (message.images.isEmpty()) Text(message.body)
-                    message.images.forEach { url ->
-                        AsyncImage(url, "채팅 이미지", Modifier.fillMaxWidth().aspectRatio(1.2f).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Fit)
+                    message.images.forEachIndexed { index, url ->
+                        AsyncImage(
+                            url, "채팅 사진 ${index + 1}",
+                            Modifier.fillMaxWidth().aspectRatio(1.2f).clip(RoundedCornerShape(8.dp)).clickable { onOpenPhoto(index) },
+                            contentScale = ContentScale.Fit,
+                        )
                     }
                 }
             }
@@ -600,4 +648,5 @@ private fun RemoteChatMessage.toChatMessage(email: String?, imageUrls: List<Stri
     replyToId = replyToId,
     censored = censored,
     editedByAdmin = editedByAdmin,
+    author = member,
 )

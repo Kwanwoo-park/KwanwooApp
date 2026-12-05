@@ -107,6 +107,7 @@ internal fun <T> FeaturePager(
     onUnauthorized: () -> Unit,
     key: (T) -> Any,
     load: suspend (Int) -> FeatureItems<T>,
+    onLoaded: ((List<T>) -> Unit)? = null,
     itemContent: @Composable (T) -> Unit,
 ) {
     val entries = remember(source) { mutableStateListOf<T>() }
@@ -122,6 +123,7 @@ internal fun <T> FeaturePager(
             val result = load(page)
             val loadedKeys = entries.mapTo(mutableSetOf(), key)
             entries.addAll(result.entries.filter { loadedKeys.add(key(it)) })
+            onLoaded?.invoke(entries.toList())
             next = result.nextPage?.takeIf { it > page }
         } catch (exception: Exception) {
             error = exception.requestError("목록을 불러오지 못했습니다", onUnauthorized)

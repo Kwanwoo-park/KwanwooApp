@@ -11,9 +11,11 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.cookie
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -59,6 +61,7 @@ class KwanwooApi(
             contentType(ContentType.Application.Json)
         }
     }
+    private val directClient by lazy { transport.config { followRedirects = false } }
 
     suspend fun login(email: String, password: String): RemoteMember {
         val response = client.post("/api/mobile/auth/login") { setBody(LoginRequest(email.trim(), password)) }
@@ -113,26 +116,8 @@ class KwanwooApi(
         "/api/board/bookmarks/$id", if (saved) HttpMethod.Put else HttpMethod.Delete,
     ).body<BookmarkResponse>().saved
 
-    suspend fun loadComments(boardId: Long, limit: Int = 100): CommentListResponse {
-        val comments = mutableListOf<RemoteComment>()
-        var cursor = 0
-        var response: CommentListResponse
-        do {
-            response = authorizedGet(
-                path = "/api/comment/list",
-                parameters = mapOf(
-                    "id" to boardId.toString(),
-                    "cursor" to cursor.toString(),
-                    "limit" to limit.toString(),
-                ),
-            ).body()
-            comments.addAll(response.list)
-            val nextCursor = response.nextCursor - 1
-            if (response.nextCursor == 0 || nextCursor <= cursor) break
-            cursor = nextCursor
-        } while (comments.size < response.totalCount)
-        return response.copy(list = comments)
-    }
+    internal suspend fun loadComments(boardId: Long, limit: Int = 100): BoardInteractionPage<RemoteComment> =
+        loadInteractions("/api/comment/list", boardId, limit, RemoteComment::id)
 
     suspend fun addComment(boardId: Long, comments: String): Long =
         authorizedPost("/api/comment", CommentRequest(boardId, comments.trim()))
@@ -149,26 +134,8 @@ class KwanwooApi(
         }
     }
 
-    suspend fun loadReplies(commentId: Long, limit: Int = 100): ReplyListResponse {
-        val replies = mutableListOf<RemoteReply>()
-        var cursor = 0
-        var response: ReplyListResponse
-        do {
-            response = authorizedGet(
-                path = "/api/reply/list",
-                parameters = mapOf(
-                    "id" to commentId.toString(),
-                    "cursor" to cursor.toString(),
-                    "limit" to limit.toString(),
-                ),
-            ).body()
-            replies.addAll(response.list)
-            val nextCursor = response.nextCursor - 1
-            if (response.nextCursor == 0 || nextCursor <= cursor) break
-            cursor = nextCursor
-        } while (replies.size < response.totalCount)
-        return response.copy(list = replies)
-    }
+    internal suspend fun loadReplies(commentId: Long, limit: Int = 100): BoardInteractionPage<RemoteReply> =
+        loadInteractions("/api/reply/list", commentId, limit, RemoteReply::id)
 
     suspend fun addReply(commentId: Long, reply: String): Long =
         authorizedPost("/api/reply", ReplyRequest(reply.trim(), commentId))
@@ -182,25 +149,27 @@ class KwanwooApi(
         authorizedRequest("/api/reply/$replyId", HttpMethod.Delete)
     }
 
-    suspend fun loadFavorites(boardId: Long, limit: Int = 100): FavoriteListResponse {
-        val favorites = mutableListOf<RemoteFavorite>()
-        var cursor = 0
-        var response: FavoriteListResponse
+    internal suspend fun loadFavorites(boardId: Long, limit: Int = 100): BoardInteractionPage<RemoteFavorite> =
+        loadInteractions("/api/favorite/list", boardId, limit, RemoteFavorite::id)
+
+    private suspend inline fun <reified T> loadInteractions(
+        path: String, id: Long, limit: Int, itemId: (T) -> Long,
+    ): BoardInteractionPage<T> {
+        val entries = linkedMapOf<Long, T>()
+        val following = mutableMapOf<String, Boolean>()
+        var page = 0
+        var response: BoardInteractionPage<T>
         do {
-            response = authorizedGet(
-                path = "/api/favorite/list",
-                parameters = mapOf(
-                    "id" to boardId.toString(),
-                    "cursor" to cursor.toString(),
-                    "limit" to limit.toString(),
-                ),
-            ).body()
-            favorites.addAll(response.list)
-            val nextCursor = response.nextCursor - 1
-            if (response.nextCursor == 0 || nextCursor <= cursor) break
-            cursor = nextCursor
-        } while (favorites.size < response.totalCount)
-        return response.copy(list = favorites)
+            response = authorizedRequest(path) {
+                parameter("id", id)
+                parameter("cursor", page)
+                parameter("limit", limit)
+            }.body()
+            response.list.forEach { item -> entries.getOrPut(itemId(item)) { item } }
+            following.putAll(response.following)
+            page = nextPageIndex(page, response.nextCursor) ?: break
+        } while (entries.size < response.totalCount)
+        return response.copy(list = entries.values.toList(), following = following)
     }
 
     suspend fun searchMembers(name: String): List<RemoteMember> = authorizedGet(
@@ -253,11 +222,27 @@ class KwanwooApi(
         )
     }
 
-    internal suspend fun watchNotificationChanges(onChanged: () -> Unit) {
+    internal suspend fun watchNotificationChanges(
+        onNotification: (RemoteNotification) -> Unit = {},
+        onRead: (NotificationReadEvent) -> Unit = {},
+        onChanged: () -> Unit,
+    ) {
         val authorization = accessAuthorization()
         client.sse("$BASE_URL/api/notification/stream", request = { bearerAuth(authorization.token) }) {
             incoming.collect { event ->
-                if (event.event == "connect" || event.event == "notification" || event.event == "notification-read") onChanged()
+                when (event.event) {
+                    "connect" -> onChanged()
+                    "notification" -> {
+                        event.data?.let { data -> runCatching { json.decodeFromString<RemoteNotification>(data) }.getOrNull() }
+                            ?.let(onNotification)
+                        onChanged()
+                    }
+                    "notification-read" -> {
+                        event.data?.let { data -> runCatching { json.decodeFromString<NotificationReadEvent>(data) }.getOrNull() }
+                            ?.let(onRead)
+                        onChanged()
+                    }
+                }
             }
         }
     }
@@ -281,6 +266,54 @@ class KwanwooApi(
         // Verify room membership and give the embedded room the current access token only.
         loadRoomDetails(roomId)
         return accessAuthorization().token
+    }
+
+    internal suspend fun administratorWebAccessToken(): String {
+        if (me().role != "ADMIN") throw ApiException("관리자만 열 수 있습니다", 403)
+        return accessAuthorization().token
+    }
+
+    internal suspend fun downloadStudyFile(file: StudyFile): DownloadedStudyFile {
+        val token = if (file.admin) administratorWebAccessToken() else null
+        return directClient.prepareGet(BASE_URL + file.path) {
+            token?.let { bearerAuth(it) }
+        }.execute { response ->
+            if (!response.status.isSuccessful()) throw response.toApiException()
+            response.cacheStudyFile(file)
+        }
+    }
+
+    internal suspend fun readMemberPage(path: String, configure: HttpRequestBuilder.() -> Unit): HttpResponse =
+        executeWithRefresh(allowRedirect = true) { token ->
+            directClient.request(BASE_URL + path) {
+                bearerAuth(token)
+                configure()
+            }
+        }
+
+    internal suspend fun finishAccountSession(path: String, method: HttpMethod, configure: HttpRequestBuilder.() -> Unit = {}) {
+        val endingVersion = accessAuthorization().version
+        withContext(NonCancellable) {
+            executeWithRefresh { accessToken ->
+                val refreshToken = sessionMutex.withLock {
+                    if (sessionVersion != endingVersion) throw ApiException("로그인 세션이 변경되었습니다")
+                    tokenStore.refreshToken()
+                }
+                client.request(path) {
+                    this.method = method
+                    bearerAuth(accessToken)
+                    // These web endpoints revoke the current session by its refresh cookie.
+                    refreshToken?.let { cookie("refresh_token", it) }
+                    configure()
+                }
+            }
+            sessionMutex.withLock {
+                if (sessionVersion == endingVersion) {
+                    sessionVersion++
+                    tokenStore.clear()
+                }
+            }
+        }
     }
 
     internal suspend fun authorizedRequest(
@@ -307,7 +340,7 @@ class KwanwooApi(
         tokenStore.save(AuthTokens(login.accessToken, login.refreshToken))
     }
 
-    private suspend fun executeWithRefresh(request: suspend (String) -> HttpResponse): HttpResponse {
+    private suspend fun executeWithRefresh(allowRedirect: Boolean = false, request: suspend (String) -> HttpResponse): HttpResponse {
         var authorization = accessAuthorization()
         var response = request(authorization.token)
         if (response.status == HttpStatusCode.Unauthorized) {
@@ -323,7 +356,7 @@ class KwanwooApi(
                 tokenStore.clear()
             }
         }
-        if (!response.status.isSuccessful()) throw response.toApiException()
+        if (!response.status.isSuccessful() && !(allowRedirect && response.status.value in 300..399)) throw response.toApiException()
         return response
     }
 

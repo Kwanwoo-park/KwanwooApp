@@ -1,0 +1,185 @@
+package com.kwanwoo.app.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.MimeTypeMap
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import com.kwanwoo.app.data.DownloadedStudyFile
+import com.kwanwoo.app.data.EmbeddedPage
+import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.StudyFile
+import com.kwanwoo.app.data.expiredStudyCookie
+import com.kwanwoo.app.data.studyAccessCookie
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal actual fun EmbeddedStudyContent(
+    page: EmbeddedPage, address: String, token: String?, callbacks: SiteCallbacks, modifier: Modifier,
+) {
+    val actions by rememberUpdatedState(callbacks)
+    var released by remember { mutableStateOf(false) }
+    var chooser by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        chooser?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        chooser = null
+    }
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        if (!request.isForMainFrame) return false
+                        val original = request.url.toString()
+                        val destination = embeddedNavigationUrl(original)
+                        if (!actions.permitsPage(page, destination, request.hasGesture())) return true
+                        if (destination == original) return false
+                        if (request.method == "GET") view.post { if (!released) view.loadUrl(destination) }
+                        else actions.onError("보안 연결에서 요청을 다시 진행해 주세요")
+                        return true
+                    }
+
+                    override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        if (!released) actions.onLoading(true)
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        if (released) return
+                        if (page == EmbeddedPage.PORTFOLIO && url?.let(page::permits) == true) {
+                            view.evaluateJavascript(portfolioSaveScript, null)
+                        }
+                        actions.onLoading(false)
+                    }
+
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                        if (request.isForMainFrame && !released) actions.onError("페이지를 열지 못했습니다")
+                    }
+                }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                        if (!released && page == EmbeddedPage.ADMIN && view.url?.let(page::permits) == true) {
+                            chooser?.onReceiveValue(null)
+                            chooser = callback
+                            runCatching { choose.launch(params.createIntent()) }.onFailure {
+                                chooser?.onReceiveValue(null)
+                                chooser = null
+                                actions.onError("파일 선택기를 열지 못했습니다")
+                            }
+                        } else callback.onReceiveValue(null)
+                        return true
+                    }
+
+                    override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean =
+                        showPrompt(url, SitePrompt(message, { result.confirm() }, result::cancel))
+
+                    override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean =
+                        showPrompt(url, SitePrompt(message, { result.confirm() }, result::cancel, canCancel = true))
+
+                    override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean =
+                        showPrompt(url, SitePrompt(message, result::confirm, result::cancel, defaultValue.orEmpty(), true))
+
+                    private fun showPrompt(url: String, prompt: SitePrompt): Boolean {
+                        if (!released && page.permits(url)) actions.onPrompt(prompt) else prompt.cancel()
+                        return true
+                    }
+                }
+                setDownloadListener { url, _, _, _, _ ->
+                    StudyFile.fromUrl(url.orEmpty(), page)?.let(actions.onDownload)
+                }
+                val cookies = CookieManager.getInstance()
+                cookies.setAcceptThirdPartyCookies(this, false)
+                cookies.clearStudyCookies()
+                val accessCookie = token?.let(::studyAccessCookie) ?: expiredStudyCookie("access_token")
+                cookies.setCookie(KwanwooApi.BASE_URL, accessCookie) { installed ->
+                    if (!released && page.permits(address)) {
+                        if (installed || token == null) loadUrl(address)
+                        else actions.onError("로그인 세션을 열지 못했습니다")
+                    }
+                }
+            }
+        },
+        onRelease = { view ->
+            released = true
+            chooser?.onReceiveValue(null)
+            chooser = null
+            view.stopLoading()
+            view.destroy()
+            CookieManager.getInstance().clearStudyCookies()
+        },
+    )
+}
+
+private fun CookieManager.clearStudyCookies() {
+    listOf("access_token", "refresh_token", "JSESSIONID").forEach {
+        setCookie(KwanwooApi.BASE_URL, expiredStudyCookie(it))
+    }
+}
+
+@Composable
+internal actual fun rememberStudyFileSaver(): (DownloadedStudyFile, (String?) -> Unit) -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<Pair<DownloadedStudyFile, (String?) -> Unit>?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val (file, completed) = pending ?: return@rememberLauncherForActivityResult
+        val uri = result.data?.data
+        scope.launch {
+            try {
+                if (uri != null) withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri) ?: error("Missing output stream")
+                    output.use { destination -> File(file.localPath.toString()).inputStream().use { it.copyTo(destination) } }
+                }
+                completed(if (uri != null) "파일을 저장했습니다" else null)
+            } catch (exception: Exception) {
+                completed(exception.requestError("파일을 저장하지 못했습니다") {})
+            } finally {
+                file.discard()
+                pending = null
+            }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { pending?.first?.discard() } }
+    return { file, completed ->
+        pending = file to completed
+        val extension = file.name.substringAfterLast('.', "").lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime
+            putExtra(Intent.EXTRA_TITLE, file.name)
+        }
+        runCatching { picker.launch(intent) }.onFailure {
+            file.discard()
+            pending = null
+            completed("파일 저장 화면을 열지 못했습니다")
+        }
+    }
+}

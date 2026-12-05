@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AccountBalance
@@ -39,7 +37,6 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -48,17 +45,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -87,16 +80,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kwanwoo.app.data.BoardVisibility
+import com.kwanwoo.app.data.EditorText
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MAX_ATTACHMENTS
 import com.kwanwoo.app.data.PhotoAttachment
+import com.kwanwoo.app.data.rememberEditorDraft
 import com.kwanwoo.app.data.rememberPhotoPicker
 import com.kwanwoo.app.data.uploadBoardPhotos
 import com.kwanwoo.app.generated.resources.Res
 import com.kwanwoo.app.generated.resources.login_background
 import com.kwanwoo.app.ui.model.Account
-import com.kwanwoo.app.ui.model.AppImage
-import com.kwanwoo.app.ui.model.PostComment
 import com.kwanwoo.app.ui.model.Member
 import com.kwanwoo.app.ui.model.Post
 import org.jetbrains.compose.resources.painterResource
@@ -113,6 +106,8 @@ fun LoginScreen(
     onRegister: () -> Unit,
     onRecoverAccount: () -> Unit,
     onAppeal: () -> Unit,
+    onDemo: () -> Unit,
+    onPortfolio: () -> Unit,
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -190,6 +185,10 @@ fun LoginScreen(
                         ) { Text("Naver") }
                     }
                     TextButton(onClick = onAppeal, enabled = !isLoading) { Text("계정 제재 이의제기") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onDemo, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("가입 없이 체험") }
+                        TextButton(onClick = onPortfolio, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("포트폴리오") }
+                    }
                 }
             }
         }
@@ -294,7 +293,7 @@ private fun PostCard(
                 val pagerState = rememberPagerState(pageCount = { post.images.size })
                 Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFF0F172A))) {
                     HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                        AppImageContent(post.images[page], "게시글 이미지 ${page + 1}", Modifier.fillMaxSize())
+                        PostImage(post.images[page], "게시글 이미지 ${page + 1}", Modifier.fillMaxSize())
                     }
                     if (post.images.size > 1) {
                         Surface(
@@ -451,324 +450,9 @@ internal fun PostDetailScreen(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FavoriteBottomSheet(
-    members: List<Member>,
-    isLoading: Boolean,
-    errorMessage: String?,
-    onDismiss: () -> Unit,
-    onMemberClick: (Member) -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.65f)) {
-            Text(
-                "좋아요",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-            )
-            HorizontalDivider()
-            when {
-                isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-                errorMessage != null -> Box(
-                    Modifier.fillMaxSize().padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(errorMessage, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-                }
-                members.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("아직 좋아요를 누른 회원이 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(members, key = { it.email }) { member ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .clickable { onMemberClick(member) }
-                                .padding(horizontal = 18.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Avatar(member.name, Modifier.size(46.dp), Color(member.color), member.profileUrl)
-                            Text(
-                                member.name,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 12.dp),
-                            )
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(start = 76.dp))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun CommentBottomSheet(
-    comments: List<PostComment>,
-    isLoading: Boolean,
-    errorMessage: String?,
-    memberEmail: String?,
-    isAdmin: Boolean,
-    onDismiss: () -> Unit,
-    onReload: () -> Unit,
-    onAddComment: suspend (String) -> Boolean,
-    onAddReply: suspend (Long, String) -> Boolean,
-    onToggleReplies: (Long) -> Unit,
-    onChangeItem: suspend (commentId: Long, replyId: Long?, newContent: String?) -> String?,
-    onReport: (PostComment) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var input by remember { mutableStateOf("") }
-    var replyTargetId by remember { mutableStateOf<Long?>(null) }
-    var replyTargetName by remember { mutableStateOf<String?>(null) }
-    var isSubmitting by remember { mutableStateOf(false) }
-    var action by remember { mutableStateOf<CommentAction?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
-
-    ModalBottomSheet(onDismissRequest = { if (!isSubmitting && action == null) onDismiss() }) {
-        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.82f).imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("댓글", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(enabled = !isLoading && !isSubmitting, onClick = onReload) { Text("새로고침") }
-            }
-            HorizontalDivider()
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                when {
-                    isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                    comments.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            errorMessage ?: "아직 댓글이 없습니다. 첫 댓글을 남겨보세요.",
-                            color = if (errorMessage == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                        if (errorMessage != null) {
-                            item {
-                                Text(
-                                    errorMessage,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        items(comments, key = { it.id }) { comment ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Avatar(comment.author, Modifier.size(42.dp), imageUrl = comment.profileUrl)
-                                Column(modifier = Modifier.padding(start = 11.dp).weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(comment.author, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                        if (isAdmin || comment.authorEmail == memberEmail) {
-                                            CommentActions(enabled = !isSubmitting, onSelect = { deleting ->
-                                                actionError = null
-                                                action = CommentAction(comment.id, null, comment.body, deleting)
-                                            })
-                                        }
-                                        if (comment.authorEmail != memberEmail) {
-                                            TextButton(enabled = !isSubmitting, onClick = { onReport(comment) }) { Text("신고") }
-                                        }
-                                    }
-                                    Text(comment.body, modifier = Modifier.padding(top = 3.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton(
-                                            onClick = {
-                                                replyTargetId = comment.id
-                                                replyTargetName = comment.author
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
-                                        ) { Text("답글 달기", style = MaterialTheme.typography.labelMedium) }
-                                        if (comment.replyCount > 0) {
-                                            TextButton(
-                                                onClick = { onToggleReplies(comment.id) },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            ) {
-                                                Text(
-                                                    if (comment.repliesExpanded) "답글 숨기기" else "답글 ${comment.replyCount}개 모두 보기",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                )
-                                            }
-                                        }
-                                        if (comment.repliesLoading) {
-                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        }
-                                    }
-                                    if (comment.repliesError != null) {
-                                        Text(comment.repliesError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    if (comment.repliesExpanded) {
-                                        comment.replies.forEach { reply ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                                                verticalAlignment = Alignment.Top,
-                                            ) {
-                                                Avatar(reply.author, Modifier.size(32.dp), imageUrl = reply.profileUrl)
-                                                Column(modifier = Modifier.padding(start = 8.dp).weight(1f)) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Text(reply.author, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                                        if (isAdmin || reply.authorEmail == memberEmail) {
-                                                            CommentActions(enabled = !isSubmitting, onSelect = { deleting ->
-                                                                actionError = null
-                                                                action = CommentAction(comment.id, reply.id, reply.body, deleting)
-                                                            })
-                                                        }
-                                                    }
-                                                    Text(
-                                                        "@${reply.targetAuthor} ${reply.body}",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        modifier = Modifier.padding(top = 2.dp),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            HorizontalDivider(modifier = Modifier.padding(start = 71.dp))
-                        }
-                    }
-                }
-            }
-
-            if (replyTargetId != null) {
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${replyTargetName.orEmpty()}님에게 답글 작성 중",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = {
-                            replyTargetId = null
-                            replyTargetName = null
-                        }) { Text("취소") }
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text(if (replyTargetId == null) "댓글을 입력하세요" else "답글을 입력하세요") },
-                    enabled = !isSubmitting,
-                    minLines = 1,
-                    maxLines = 4,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(6.dp))
-                IconButton(
-                    enabled = input.isNotBlank() && !isSubmitting && !isLoading,
-                    onClick = {
-                        val text = input
-                        val targetId = replyTargetId
-                        if (!isSubmitting) scope.launch {
-                            isSubmitting = true
-                            try {
-                                val success = if (targetId == null) onAddComment(text) else onAddReply(targetId, text)
-                                if (success) {
-                                    input = ""
-                                    replyTargetId = null
-                                    replyTargetName = null
-                                }
-                            } finally {
-                                isSubmitting = false
-                            }
-                        }
-                    },
-                ) {
-                    if (isSubmitting) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.AutoMirrored.Outlined.Send, "등록")
-                }
-            }
-        }
-    }
-
-    action?.let { target ->
-        var content by remember(target) { mutableStateOf(target.body) }
-        val itemName = if (target.replyId == null) "댓글" else "답글"
-        AlertDialog(
-            onDismissRequest = { if (!isSubmitting) action = null },
-            title = { Text(if (target.deleting) "${itemName}을 삭제할까요?" else "$itemName 수정") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (!target.deleting) OutlinedTextField(content, { content = it }, enabled = !isSubmitting, label = { Text("내용") })
-                    if (target.deleting && target.replyId == null) Text("이 댓글의 답글도 함께 삭제됩니다.")
-                    actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            dismissButton = { TextButton(enabled = !isSubmitting, onClick = { action = null }) { Text("취소") } },
-            confirmButton = {
-                TextButton(enabled = !isSubmitting && (target.deleting || content.isNotBlank()), onClick = {
-                    if (!isSubmitting) scope.launch {
-                        isSubmitting = true
-                        try {
-                            actionError = onChangeItem(target.commentId, target.replyId, content.takeUnless { target.deleting })
-                            if (actionError == null) {
-                                if (target.deleting && target.replyId == null && replyTargetId == target.commentId) {
-                                    replyTargetId = null
-                                    replyTargetName = null
-                                }
-                                action = null
-                            }
-                        } finally {
-                            isSubmitting = false
-                        }
-                    }
-                }) { Text(if (target.deleting) "삭제" else "저장") }
-            },
-        )
-    }
-}
-
-private data class CommentAction(val commentId: Long, val replyId: Long?, val body: String, val deleting: Boolean)
-
-@Composable
-private fun CommentActions(enabled: Boolean, onSelect: (Boolean) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(enabled = enabled, onClick = { expanded = true }, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Outlined.MoreVert, "댓글 또는 답글 메뉴", modifier = Modifier.size(18.dp))
-        }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("수정") }, onClick = { expanded = false; onSelect(false) })
-            DropdownMenuItem(text = { Text("삭제") }, onClick = { expanded = false; onSelect(true) })
-        }
-    }
-}
-
-@Composable
-private fun AppImageContent(image: AppImage, description: String, modifier: Modifier = Modifier) {
-    if (!image.remoteUrl.isNullOrBlank()) {
-        AsyncImage(
-            model = image.remoteUrl,
-            contentDescription = description,
-            modifier = modifier,
-            contentScale = ContentScale.Crop,
-        )
-    } else if (image.resource != null) {
-        Image(
-            painter = painterResource(image.resource),
-            contentDescription = description,
-            modifier = modifier,
-            contentScale = ContentScale.Crop,
-        )
-    }
+private fun PostImage(imageUrl: String, description: String, modifier: Modifier) {
+    AsyncImage(model = imageUrl, contentDescription = description, modifier = modifier, contentScale = ContentScale.Crop)
 }
 
 @Composable
@@ -839,16 +523,19 @@ internal fun WriteScreen(
     name: String,
     profileUrl: String,
     api: KwanwooApi,
+    memberId: Long,
     onPublished: (Long) -> Unit,
     onUnauthorized: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var content by remember { mutableStateOf("") }
-    var visibility by remember { mutableStateOf(BoardVisibility.PUBLIC) }
+    val draft = rememberEditorDraft(memberId, "board", EditorText(visibility = BoardVisibility.PUBLIC), automaticallySave = true)
+    val content = draft.text.content
+    val visibility = draft.text.visibility
     var publishing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var postedId by remember { mutableStateOf<Long?>(null) }
     var uploadAttempted by remember { mutableStateOf(false) }
+    val canEdit = memberId > 0 && !publishing && postedId == null
     val photos = remember { mutableStateListOf<PhotoAttachment>() }
     val pickPhotos = rememberPhotoPicker(MAX_ATTACHMENTS - photos.size) { selection ->
         val available = if (publishing || postedId != null) 0 else MAX_ATTACHMENTS - photos.size
@@ -863,12 +550,15 @@ internal fun WriteScreen(
         AppHeader(
             title = "게시글 작성",
             trailing = {
-                Button(enabled = !publishing && content.isNotBlank(), onClick = {
+                Button(enabled = memberId > 0 && !publishing && content.isNotBlank(), onClick = {
                     if (!publishing) scope.launch {
                         publishing = true
                         error = null
                         try {
-                            val id = postedId ?: api.writePost(content, visibility).also { postedId = it }
+                            val id = postedId ?: api.writePost(content, visibility).also {
+                                postedId = it
+                                draft.clear()
+                            }
                             if (photos.isNotEmpty()) {
                                 val retrying = uploadAttempted
                                 uploadAttempted = true
@@ -892,19 +582,23 @@ internal fun WriteScreen(
             }
             OutlinedTextField(
                 value = content,
-                onValueChange = { content = it },
-                enabled = !publishing && postedId == null,
+                onValueChange = { draft.update(draft.text.copy(content = it)) },
+                enabled = canEdit,
                 modifier = Modifier.fillMaxWidth().height(170.dp),
                 label = { Text("내용") },
                 shape = RoundedCornerShape(18.dp),
             )
-            BoardVisibilityPicker(visibility, !publishing && postedId == null) { visibility = it }
-            AttachmentPreviews(photos, !publishing && postedId == null) { photo ->
+            BoardVisibilityPicker(visibility, canEdit) { draft.update(draft.text.copy(visibility = it)) }
+            if (draft.hasStoredDraft && postedId == null) {
+                Text("이 기기에 임시저장됨 · 사진은 다시 선택해야 합니다", style = MaterialTheme.typography.bodySmall)
+                TextButton(enabled = !publishing, onClick = { draft.clear(restoreOriginal = true) }) { Text("임시저장 지우기") }
+            }
+            AttachmentPreviews(photos, canEdit) { photo ->
                 photos.remove(photo)
                 photo.discard()
             }
             if (postedId == null) {
-                OutlinedButton(onClick = pickPhotos, enabled = !publishing && photos.size < MAX_ATTACHMENTS) {
+                OutlinedButton(onClick = pickPhotos, enabled = canEdit && photos.size < MAX_ATTACHMENTS) {
                     Icon(Icons.Outlined.AddPhotoAlternate, null)
                     Spacer(Modifier.width(8.dp))
                     Text("사진 첨부 ${photos.size}/$MAX_ATTACHMENTS")
@@ -1038,6 +732,7 @@ fun MemberDetailScreen(
     onOpenPost: (Long) -> Unit,
     onChat: (() -> Unit)?,
     isOpeningChat: Boolean,
+    onLoadMore: (() -> Unit)?,
     additionalActions: @Composable () -> Unit,
 ) {
     LazyColumn(
@@ -1069,7 +764,10 @@ fun MemberDetailScreen(
         }
         if (isLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (errorMessage != null) item {
-            Text(errorMessage, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(20.dp))
+            Column(Modifier.padding(20.dp)) {
+                Text(errorMessage, color = MaterialTheme.colorScheme.error)
+                if (onLoadMore != null) TextButton(onClick = onLoadMore, enabled = !isLoading) { Text("다시 시도") }
+            }
         }
         if (!isLoading && errorMessage == null && posts.isEmpty()) item {
             Text("표시할 게시글이 없습니다", modifier = Modifier.padding(20.dp))
@@ -1081,7 +779,7 @@ fun MemberDetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 post.images.firstOrNull()?.let { image ->
-                    AppImageContent(image, "게시글 사진", Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)))
+                    PostImage(image, "게시글 사진", Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(post.content, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1089,6 +787,9 @@ fun MemberDetailScreen(
                 }
             }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        }
+        if (!isLoading && errorMessage == null && onLoadMore != null) item {
+            TextButton(onClick = onLoadMore, modifier = Modifier.padding(horizontal = 16.dp)) { Text("이전 게시글 더 보기") }
         }
     }
 }

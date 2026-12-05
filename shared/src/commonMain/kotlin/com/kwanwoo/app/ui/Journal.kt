@@ -47,7 +47,10 @@ import com.kwanwoo.app.data.BookReviewDraft
 import com.kwanwoo.app.data.CollectionDraft
 import com.kwanwoo.app.data.DiaryDraft
 import com.kwanwoo.app.data.DiaryImage
+import com.kwanwoo.app.data.EditorText
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.nextPageIndex
+import com.kwanwoo.app.data.safeHttpLink
 import com.kwanwoo.app.data.MAX_ATTACHMENTS
 import com.kwanwoo.app.data.PhotoAttachment
 import com.kwanwoo.app.data.RemoteBookReview
@@ -62,23 +65,22 @@ import com.kwanwoo.app.data.loadCollection
 import com.kwanwoo.app.data.loadDiaries
 import com.kwanwoo.app.data.loadDiary
 import com.kwanwoo.app.data.rememberPhotoPicker
+import com.kwanwoo.app.data.rememberEditorDraft
 import com.kwanwoo.app.data.saveBookReview
 import com.kwanwoo.app.data.saveCollection
 import com.kwanwoo.app.data.saveDiary
 import com.kwanwoo.app.data.uploadCollectionPhoto
 import com.kwanwoo.app.data.uploadDiaryPhotos
-import io.ktor.http.URLProtocol
-import io.ktor.http.Url
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun DiaryScreen(api: KwanwooApi, initialId: Long?, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun DiaryScreen(api: KwanwooApi, memberId: Long, initialId: Long?, onBack: () -> Unit, onUnauthorized: () -> Unit) {
     var selected by remember(initialId) { mutableStateOf(initialId) }
     var creating by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     if (creating || selected != null) {
-        DiaryEditor(api, selected, onBack = {
+        DiaryEditor(api, memberId, selected, onBack = {
             if (initialId != null) onBack()
             else {
                 creating = false
@@ -102,7 +104,7 @@ internal fun DiaryScreen(api: KwanwooApi, initialId: Long?, onBack: () -> Unit, 
 }
 
 @Composable
-private fun DiaryEditor(api: KwanwooApi, id: Long?, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+private fun DiaryEditor(api: KwanwooApi, memberId: Long, id: Long?, onBack: () -> Unit, onUnauthorized: () -> Unit) {
     var diary by remember(id) { mutableStateOf<RemoteDiary?>(null) }
     var retry by remember(id) { mutableIntStateOf(0) }
     var error by remember(id) { mutableStateOf<String?>(null) }
@@ -127,9 +129,9 @@ private fun DiaryEditor(api: KwanwooApi, id: Long?, onBack: () -> Unit, onUnauth
 
     val initial = diary
     val scope = rememberCoroutineScope()
-    var title by remember(initial) { mutableStateOf(initial?.title.orEmpty()) }
-    var body by remember(initial) { mutableStateOf(initial?.content.orEmpty()) }
-    var visibility by remember(initial) { mutableStateOf(initial?.visibility ?: BoardVisibility.PRIVATE) }
+    val original = EditorText(initial?.title.orEmpty(), initial?.content.orEmpty(), initial?.visibility ?: BoardVisibility.PRIVATE)
+    val draft = rememberEditorDraft(memberId, "diary:${id ?: "new"}", original, automaticallySave = false, restoreVisibility = id == null)
+    val (title, body, visibility) = draft.text
     val images = remember(initial) { mutableStateListOf<DiaryImage>().apply { addAll(initial?.images.orEmpty()) } }
     val attachments = remember(initial) { mutableStateListOf<PhotoAttachment>() }
     var busy by remember { mutableStateOf(false) }
@@ -147,18 +149,20 @@ private fun DiaryEditor(api: KwanwooApi, id: Long?, onBack: () -> Unit, onUnauth
 
     fun leave() {
         if (busy) return
-        if (title != initial?.title.orEmpty() || body != initial?.content.orEmpty() || attachments.isNotEmpty() ||
-            images.toList() != initial?.images.orEmpty() || visibility != (initial?.visibility ?: BoardVisibility.PRIVATE)
+        val textNeedsConfirmation = !draft.enabled && draft.text != original
+        val unsavedVisibility = id != null && visibility != original.visibility
+        if (textNeedsConfirmation || attachments.isNotEmpty() ||
+            images.toList() != initial?.images.orEmpty() || unsavedVisibility
         ) confirmLeave = true else onBack()
     }
 
     FeaturePage(if (id == null) "일기 쓰기" else "일기 수정", ::leave) {
         FeatureForm {
-            FeatureField(title, { title = it }, "제목", 200, !busy)
-            FeatureField(body, { body = it }, "본문", Int.MAX_VALUE, !busy, multiline = true)
+            FeatureField(title, { draft.update(draft.text.copy(title = it)) }, "제목", 200, !busy)
+            FeatureField(body, { draft.update(draft.text.copy(content = it)) }, "본문", Int.MAX_VALUE, !busy, multiline = true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BoardVisibility.entries.forEach { option ->
-                    FilterChip(visibility == option, { visibility = option }, enabled = !busy,
+                    FilterChip(visibility == option, { draft.update(draft.text.copy(visibility = option)) }, enabled = !busy,
                         label = { Text(if (option == BoardVisibility.PRIVATE) "비공개" else "공개") })
                 }
             }
@@ -180,6 +184,16 @@ private fun DiaryEditor(api: KwanwooApi, id: Long?, onBack: () -> Unit, onUnauth
             }
             AttachmentPreviews(attachments, !busy) { photo -> attachments.remove(photo); photo.discard() }
             TextButton(enabled = !busy && remaining > 0, onClick = pick) { Text("사진 첨부 (${images.size + attachments.size}/${MAX_ATTACHMENTS})") }
+            if (memberId > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(draft.enabled, draft::enable, enabled = !busy)
+                    Text("이 기기에만 일기 임시저장")
+                }
+                if (draft.hasStoredDraft) {
+                    Text("본문 임시저장됨 · 사진은 다시 선택해야 합니다", style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = !busy, onClick = { draft.clear(restoreOriginal = true) }) { Text("임시저장 지우기") }
+                }
+            }
             FeatureError(error)
             Button(enabled = !busy && title.isNotBlank(), onClick = {
                 if (!busy) scope.launch {
@@ -192,6 +206,7 @@ private fun DiaryEditor(api: KwanwooApi, id: Long?, onBack: () -> Unit, onUnauth
                             attachments.clear()
                         }
                         api.saveDiary(DiaryDraft(id, title.trim(), body, visibility, images.toList()))
+                        draft.clear()
                         onBack()
                     } catch (exception: Exception) {
                         error = exception.requestError("일기를 저장하지 못했습니다", onUnauthorized)
@@ -211,7 +226,8 @@ private fun DiaryEditor(api: KwanwooApi, id: Long?, onBack: () -> Unit, onUnauth
     )
     if (confirmDelete && id != null) ConfirmFeatureAction(
         "이 일기를 삭제할까요?", confirmLabel = "삭제",
-        onDismiss = { confirmDelete = false }, onUnauthorized = onUnauthorized, action = { api.deleteDiary(id) }, onSuccess = onBack,
+        onDismiss = { confirmDelete = false }, onUnauthorized = onUnauthorized, action = { api.deleteDiary(id) },
+        onSuccess = { draft.clear(); onBack() },
     )
     preview?.let { ImagePreview(it) { preview = null } }
 }
@@ -236,7 +252,7 @@ internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, o
         }
         FeaturePager(revision, "저장한 컬렉션이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
             val result = api.loadCollection(page)
-            FeatureItems(result.collection, (result.nextCursor - 1).takeIf { it > page })
+            FeatureItems(result.collection, nextPageIndex(page, result.nextCursor))
         }) { item ->
             val link = item.url?.let(::safeHttpLink)
             val toggle = { selected = if (item.id in selected) selected - item.id else selected + item.id }
@@ -477,11 +493,4 @@ internal fun ImagePreview(url: String, onDismiss: () -> Unit) {
         text = { AsyncImage(url.absoluteServerUrl(), "사진", Modifier.fillMaxWidth(), contentScale = ContentScale.Fit) },
         confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
     )
-}
-
-internal fun safeHttpLink(value: String): String? {
-    val input = value.trim()
-    if (!input.startsWith("https://", ignoreCase = true) && !input.startsWith("http://", ignoreCase = true)) return null
-    val parsed = runCatching { Url(input) }.getOrNull() ?: return null
-    return input.takeIf { parsed.host.isNotBlank() && parsed.user == null && parsed.protocol in setOf(URLProtocol.HTTP, URLProtocol.HTTPS) }
 }

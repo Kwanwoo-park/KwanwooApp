@@ -41,6 +41,7 @@ import com.kwanwoo.app.data.ChatRoomDetails
 import com.kwanwoo.app.data.ChatRoomImage
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteChatRoom
+import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.absoluteServerUrl
 import com.kwanwoo.app.data.chatRoomWebUrl
 import com.kwanwoo.app.data.createGroupChat
@@ -119,7 +120,8 @@ internal enum class RoomFeature(val label: String) { DETAILS("방 정보"), POLL
 @Composable
 internal fun RoomFeaturesScreen(
     api: KwanwooApi, roomId: String, roomName: String, initial: RoomFeature, pollRevision: Int,
-    onBack: () -> Unit, onShare: (String) -> Unit, onCall: () -> Unit, onLeave: () -> Unit, onUnauthorized: () -> Unit,
+    onBack: () -> Unit, onShare: (String) -> Unit, onCall: () -> Unit, onLeave: () -> Unit,
+    onMember: (RemoteMember) -> Unit, onUnauthorized: () -> Unit,
 ) {
     var tab by remember(roomId, initial) { mutableStateOf(initial) }
     var leaving by remember(roomId) { mutableStateOf(false) }
@@ -132,7 +134,7 @@ internal fun RoomFeaturesScreen(
             RoomFeature.entries.forEach { feature -> FilterChip(tab == feature, { tab = feature }, label = { Text(feature.label) }) }
         }
         when (tab) {
-            RoomFeature.DETAILS -> RoomDetails(api, roomId, onShare, onCall, { leaving = true }, onUnauthorized)
+            RoomFeature.DETAILS -> RoomDetails(api, roomId, onShare, onCall, { leaving = true }, onMember, onUnauthorized)
             RoomFeature.POLLS -> RoomPolls(api, roomId, pollRevision to localPollRevision, onUnauthorized)
             RoomFeature.PHOTOS -> RoomPhotos(api, roomId, onUnauthorized)
         }
@@ -148,7 +150,8 @@ internal fun RoomFeaturesScreen(
 
 @Composable
 private fun RoomDetails(
-    api: KwanwooApi, roomId: String, onShare: (String) -> Unit, onCall: () -> Unit, onLeave: () -> Unit, onUnauthorized: () -> Unit,
+    api: KwanwooApi, roomId: String, onShare: (String) -> Unit, onCall: () -> Unit, onLeave: () -> Unit,
+    onMember: (RemoteMember) -> Unit, onUnauthorized: () -> Unit,
 ) {
     var details by remember(roomId) { mutableStateOf<ChatRoomDetails?>(null) }
     var error by remember(roomId) { mutableStateOf<String?>(null) }
@@ -173,7 +176,12 @@ private fun RoomDetails(
             }
             Text("참여자 ${room.participants.size}명", style = MaterialTheme.typography.titleMedium)
             room.participants.forEach { member ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = member.email.isNotBlank()) {
+                        onMember(RemoteMember(email = member.email, name = member.name, profile = member.profile.orEmpty()))
+                    }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Avatar(member.name, Modifier.size(40.dp), imageUrl = member.profile?.absoluteServerUrl())
                     Text(member.name + if (member.me) " (나)" else "")
                 }
@@ -186,7 +194,7 @@ private fun RoomDetails(
 }
 
 @Composable
-internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit) {
+internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNotificationPermission: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -208,6 +216,7 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit) {
                 error = null
                 try {
                     enabled = api.setAudioCallPreference(value).enabled
+                    if (enabled == true) onNotificationPermission?.invoke()
                 } catch (exception: Exception) {
                     error = exception.requestError("통화 알림 설정을 바꾸지 못했습니다", onUnauthorized)
                 } finally {
@@ -216,23 +225,31 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit) {
             }
         })
     }
+    if (enabled == true && onNotificationPermission != null) {
+        TextButton(onClick = onNotificationPermission) { Text("기기 통화 알림 허용") }
+    }
     FeatureError(error) { retry++ }
 }
 
 @Composable
 private fun RoomPhotos(api: KwanwooApi, roomId: String, onUnauthorized: () -> Unit) {
-    val cursors = remember(roomId) { mutableMapOf<Int, Long>() }
-    var preview by remember(roomId) { mutableStateOf<ChatRoomImage?>(null) }
-    FeaturePager(roomId, "주고받은 사진이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
+    var revision by remember(roomId) { mutableIntStateOf(0) }
+    val cursors = remember(roomId, revision) { mutableMapOf<Int, Long>() }
+    var loaded by remember(roomId, revision) { mutableStateOf(emptyList<ChatRoomImage>()) }
+    var preview by remember(roomId) { mutableStateOf<ChatPhotoSelection?>(null) }
+    TextButton(onClick = { revision++ }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("사진 새로고침") }
+    FeaturePager(roomId to revision, "주고받은 사진이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
         val response = api.loadRoomImages(roomId, cursors[page])
         val next = response.nextCursor?.takeIf { it != cursors[page] }?.let {
             cursors[page + 1] = it
             page + 1
         }
         FeatureItems(response.images, next)
-    }) { photo ->
+    }, onLoaded = { loaded = it }) { photo ->
         Row(
-            Modifier.fillMaxWidth().clickable { preview = photo }.padding(vertical = 4.dp),
+            Modifier.fillMaxWidth().clickable {
+                preview = ChatPhotoSelection(loaded.map { it.imgSrc.absoluteServerUrl() }, loaded.indexOfFirst { it.id == photo.id })
+            }.padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             AsyncImage(photo.imgSrc.absoluteServerUrl(), "공유 사진", Modifier.size(82.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
@@ -242,7 +259,7 @@ private fun RoomPhotos(api: KwanwooApi, roomId: String, onUnauthorized: () -> Un
             }
         }
     }
-    preview?.let { ImagePreview(it.imgSrc) { preview = null } }
+    preview?.let { ChatPhotoGallery(it) { preview = null } }
 }
 
 @Composable

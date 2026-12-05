@@ -23,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.expiredStudyCookie
+import com.kwanwoo.app.data.studyAccessCookie
+import com.kwanwoo.app.data.studyHost
 
 @Composable
 internal actual fun CallWebContent(url: String, token: String, modifier: Modifier, onReady: () -> Unit, onError: (String) -> Unit) {
@@ -75,7 +78,7 @@ internal actual fun CallWebContent(url: String, token: String, modifier: Modifie
                     override fun onPermissionRequest(request: PermissionRequest) {
                         val origin = request.origin
                         val authorized = !released && isVoicePage(this@apply.url, url) &&
-                            origin.scheme == "https" && origin.host == callHost && origin.port in listOf(-1, 443) &&
+                            origin.scheme == "https" && origin.host == studyHost && origin.port in listOf(-1, 443) &&
                             PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
                         if (!authorized || microphoneRequest != null) {
                             request.deny()
@@ -93,7 +96,7 @@ internal actual fun CallWebContent(url: String, token: String, modifier: Modifie
                 }
                 val cookies = CookieManager.getInstance()
                 cookies.setAcceptThirdPartyCookies(this, false)
-                cookies.setCookie(KwanwooApi.BASE_URL, voiceAccessCookie(token)) { installed ->
+                cookies.setCookie(KwanwooApi.BASE_URL, studyAccessCookie(token)) { installed ->
                     if (!released) {
                         if (installed) loadUrl(url)
                         else failed("음성 통화 인증을 준비하지 못했습니다")
@@ -105,7 +108,7 @@ internal actual fun CallWebContent(url: String, token: String, modifier: Modifie
             released = true
             microphoneRequest?.deny()
             microphoneRequest = null
-            CookieManager.getInstance().setCookie(KwanwooApi.BASE_URL, voiceAccessCookie("") + "; Max-Age=0")
+            CookieManager.getInstance().setCookie(KwanwooApi.BASE_URL, expiredStudyCookie("access_token"))
             var destroyed = false
             val destroy = {
                 if (!destroyed) {

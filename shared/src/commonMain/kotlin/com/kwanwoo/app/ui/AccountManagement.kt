@@ -37,8 +37,11 @@ import com.kwanwoo.app.data.AccountKind
 import com.kwanwoo.app.data.AccountSettlement
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteAccount
+import com.kwanwoo.app.data.TransferRecipient
 import com.kwanwoo.app.data.createAccount
 import com.kwanwoo.app.data.groupedDigits
+import com.kwanwoo.app.data.interestDetails
+import com.kwanwoo.app.data.loadTransferRecipients
 import com.kwanwoo.app.data.moveAccountFunds
 import com.kwanwoo.app.data.previewAccountTermination
 import com.kwanwoo.app.data.removeAccount
@@ -105,8 +108,7 @@ internal fun AccountManagementScreen(
                             Text("${account.amount.groupedDigits()}원", style = MaterialTheme.typography.titleMedium)
                         }
                         Text("${account.accountTypeName} · ${account.account}")
-                        account.maturityAt?.let { Text("만기 ${it.take(10)}", style = MaterialTheme.typography.bodySmall) }
-                        account.monthlySavingsDay?.let { Text("매월 ${it}일 자동이체", style = MaterialTheme.typography.bodySmall) }
+                        account.interestDetails().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { onHistory(account) }) { Text("거래 내역") }
                             FeatureChoice("관리", actions, { it.label }, true) { selection = account to it }
@@ -200,7 +202,7 @@ private fun AccountCreateDialog(
 @Composable
 private fun AccountActionDialog(
     api: KwanwooApi, account: RemoteAccount, checking: List<RemoteAccount>, action: AccountAction,
-    onDismiss: () -> Unit, onSaved: (String) -> Unit, onUnauthorized: () -> Unit,
+    onDismiss: () -> Unit, onSaved: (String) -> Unit, onUnauthorized: () -> Unit, recipient: TransferRecipient? = null,
 ) {
     val scope = rememberCoroutineScope()
     var amount by remember(account.account, action) { mutableStateOf("") }
@@ -212,7 +214,7 @@ private fun AccountActionDialog(
     var previewing by remember(account.account) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val sum = amount.toLongOrNull()
-    val normalizedDestination = destination.asciiDigits()
+    val normalizedDestination = recipient?.account ?: destination.asciiDigits()
     val sink = settlementAccount
     val estimate = settlement
     if (confirmed) {
@@ -264,7 +266,10 @@ private fun AccountActionDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${account.name} · ${account.account}")
-                if (action == AccountAction.TRANSFER) FeatureField(destination, { destination = it }, "받는 계좌번호", 40, keyboardOptions = numberKeyboard)
+                if (action == AccountAction.TRANSFER) {
+                    if (recipient == null) FeatureField(destination, { destination = it }, "받는 계좌번호", 40, keyboardOptions = numberKeyboard)
+                    else Text("받는 계좌 · ${recipient.name} ${recipient.account}")
+                }
                 if (action == AccountAction.DEPOSIT || action == AccountAction.TRANSFER) {
                     FeatureField(amount, { amount = it.asciiDigits() }, "금액 (원)", 18, keyboardOptions = numberKeyboard)
                     Text("최소 10,000원", style = MaterialTheme.typography.bodySmall)
@@ -309,3 +314,57 @@ private fun AccountChoice(
 }
 
 private fun String.asciiDigits(): String = filter { it in '0'..'9' }
+
+@Composable
+internal fun ProfileTransferScreen(
+    api: KwanwooApi, recipientEmail: String, recipientName: String, onBack: () -> Unit,
+    onChanged: () -> Unit, onUnauthorized: () -> Unit,
+) {
+    var recipients by remember(recipientEmail) { mutableStateOf<List<TransferRecipient>?>(null) }
+    var sources by remember(recipientEmail) { mutableStateOf<List<RemoteAccount>?>(null) }
+    var recipient by remember(recipientEmail) { mutableStateOf<TransferRecipient?>(null) }
+    var source by remember(recipientEmail) { mutableStateOf<RemoteAccount?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(recipientEmail, revision) {
+        error = null
+        try {
+            val destinations = api.loadTransferRecipients(recipientEmail)
+            val checking = api.loadAccounts().list.filter {
+                it.accountType == AccountKind.DEPOSIT_WITHDRAWAL.name && it.accountStatus == "ACTIVE"
+            }
+            recipients = destinations
+            sources = checking
+            recipient = destinations.firstOrNull { it.account == recipient?.account } ?: destinations.singleOrNull()
+            source = checking.firstOrNull { it.account == source?.account } ?: checking.singleOrNull()
+        } catch (exception: Exception) {
+            error = exception.requestError("이체할 계좌를 불러오지 못했습니다", onUnauthorized)
+        }
+    }
+    val destination = recipient
+    val paying = source
+    FeaturePage("회원에게 이체", onBack, subtitle = recipientName) {
+        FeatureForm {
+            FeatureError(error) { revision++ }
+            result?.let { Text(it) }
+            if (error == null && (recipients == null || sources == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (recipients?.isEmpty() == true) Text("상대 회원의 받을 계좌가 없습니다")
+            if (sources?.isEmpty() == true) Text("보낼 입출금 계좌가 없습니다")
+            if (!recipients.isNullOrEmpty()) {
+                FeatureChoice(destination?.let { "받는 계좌 ${it.name} ${it.account}" } ?: "받는 계좌 선택",
+                    recipients.orEmpty(), { "${it.name} · ${it.type} · ${it.account}" }, error == null) { recipient = it }
+            }
+            if (!sources.isNullOrEmpty()) AccountChoice(paying, sources.orEmpty(), "출금 계좌 선택", error == null) { source = it }
+            TextButton(enabled = destination != null && paying != null && error == null, onClick = { editing = true }) { Text("금액 입력") }
+        }
+    }
+    if (editing && paying != null && destination != null) {
+        AccountActionDialog(
+            api, paying, emptyList(), AccountAction.TRANSFER, { editing = false },
+            onSaved = { result = it; editing = false; revision++; onChanged() },
+            onUnauthorized = onUnauthorized, recipient = destination,
+        )
+    }
+}

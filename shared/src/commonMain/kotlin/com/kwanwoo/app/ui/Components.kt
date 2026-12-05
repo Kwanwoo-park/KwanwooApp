@@ -2,6 +2,8 @@ package com.kwanwoo.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -172,6 +174,7 @@ internal fun SettingsDialog(
     savingVisibility: Boolean,
     errorMessage: String?,
     onVisibilityChange: (Boolean) -> Unit,
+    audioSettings: @Composable () -> Unit,
     onPassword: () -> Unit,
     onAdmin: (() -> Unit)?,
     onWithdrawal: () -> Unit,
@@ -185,7 +188,7 @@ internal fun SettingsDialog(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 18.dp,
         ) {
-            Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("개인 설정", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "닫기") }
@@ -203,23 +206,24 @@ internal fun SettingsDialog(
                     Switch(checked = profilePublic == true, enabled = profilePublic != null && !savingVisibility, onCheckedChange = onVisibilityChange)
                 }
                 errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                audioSettings()
                 Surface(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onPassword),
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = profilePublic != null, onClick = onPassword),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("비밀번호 변경 · 웹", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
+                ) { Text("비밀번호 변경", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
                 if (onAdmin != null) Surface(
                     modifier = Modifier.fillMaxWidth().clickable(onClick = onAdmin),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("관리자 페이지 · 웹", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
+                ) { Text("서비스 관리", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onLogout, enabled = !savingVisibility, modifier = Modifier.weight(1f)) { Text("로그아웃") }
                     Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("완료") }
                 }
                 Text(
-                    "회원 탈퇴 · 웹",
-                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable(onClick = onWithdrawal),
+                    "회원 탈퇴",
+                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable(enabled = profilePublic != null, onClick = onWithdrawal),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.labelLarge,
                 )

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -24,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,12 +42,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.NotificationGroup
 import com.kwanwoo.app.data.NotificationHistoryPage
 import com.kwanwoo.app.data.NotificationPeriod
 import com.kwanwoo.app.data.RemoteNotification
+import com.kwanwoo.app.data.isTodoReminder
 import com.kwanwoo.app.data.deleteNotification
 import com.kwanwoo.app.data.loadNotificationHistory
 import com.kwanwoo.app.data.markAllNotificationsRead
@@ -187,8 +192,7 @@ internal fun NotificationScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val title = NotificationGroup.entries.firstOrNull { it.name == notification.notiGroup }?.label() ?: "알림"
-                        Text(title, fontWeight = if (read) FontWeight.Medium else FontWeight.Bold)
+                        Text(notification.title(), fontWeight = if (read) FontWeight.Medium else FontWeight.Bold)
                         Text(notification.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text((notification.updateTime ?: notification.registerTime).replace('T', ' ').take(16), style = MaterialTheme.typography.labelSmall)
                     }
@@ -243,3 +247,26 @@ private fun NotificationGroup.label(): String = when (this) {
 
 private fun NotificationGroup.label(unread: Long?): String =
     if (unread != null && unread > 0) "${label()} ($unread)" else label()
+
+private fun RemoteNotification.title(): String = if (isTodoReminder()) "할 일 마감"
+    else NotificationGroup.entries.firstOrNull { it.name == notiGroup }?.label() ?: "알림"
+
+@Composable
+internal fun RealtimeNotificationBanner(notification: RemoteNotification, modifier: Modifier, onOpen: () -> Unit, onDismiss: () -> Unit) {
+    Surface(
+        modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shadowElevation = 6.dp,
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(notification.title(), style = MaterialTheme.typography.labelLarge)
+                Text(notification.message, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            }
+            TextButton(onClick = onOpen) { Text("보기") }
+            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "알림 닫기") }
+        }
+    }
+}

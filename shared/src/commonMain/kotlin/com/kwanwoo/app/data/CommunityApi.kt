@@ -1,11 +1,8 @@
 package com.kwanwoo.app.data
 
 import io.ktor.client.call.body
-import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.Serializable
 
@@ -41,9 +38,8 @@ internal suspend fun KwanwooApi.followsMember(viewer: String, target: String): B
     while (true) {
         val page = loadFollowing(viewer, FollowListType.FOLLOWING, cursor, limit = 100)
         if (page.following.any { it.following.email.equals(target, ignoreCase = true) }) return true
-        val next = page.nextCursor - 1
-        if (next <= cursor || page.following.isEmpty()) return false
-        cursor = next
+        if (page.following.isEmpty()) return false
+        cursor = nextPageIndex(cursor, page.nextCursor) ?: return false
     }
 }
 
@@ -87,6 +83,7 @@ internal data class RemoteReport(
     val description: String = "",
     val snapshot: String? = null,
     val reportMemo: String? = null,
+    val action: String? = null,
     val registerTime: String = "",
 )
 
@@ -112,6 +109,9 @@ internal data class AppealSanction(
     val sanctionReason: String? = null,
     val startedAt: String = "",
     val expiredAt: String? = null,
+    val targetType: ReportTargetType? = null,
+    val reportReason: ReportReason? = null,
+    val reportDescription: String? = null,
 )
 
 @Serializable
@@ -137,36 +137,30 @@ private data class AppealEmailRequest(val email: String, val code: String? = nul
 @Serializable
 private data class AppealVerification(val verificationToken: String)
 
+@Serializable
+internal data class AppealCodeReceipt(
+    val result: Long,
+    val message: String? = null,
+    val expiresInSeconds: Long = 300,
+)
+
 internal suspend fun KwanwooApi.loadAppealContext(): AppealContext = authorizedGet("/api/appeal/context").body()
 
 internal suspend fun KwanwooApi.submitAppeal(draft: AppealDraft) {
     authorizedPost("/api/appeal", draft)
 }
 
-internal class GuestAppeal(private val api: KwanwooApi) {
-    private var sessionCookie: String? = null
+internal class GuestAppeal(api: KwanwooApi) {
+    private val verification = EmailVerificationSession(api)
 
-    suspend fun sendCode(email: String): ResultResponse =
-        verificationRequest("send", AppealEmailRequest(email)).body()
+    suspend fun sendCode(email: String): AppealCodeReceipt =
+        verification.post("/api/appeal/verification/send") { setBody(AppealEmailRequest(email)) }.body()
 
     suspend fun verify(email: String, code: String): String =
-        verificationRequest("verify", AppealEmailRequest(email, code)).body<AppealVerification>().verificationToken
+        verification.post("/api/appeal/verification/verify") { setBody(AppealEmailRequest(email, code)) }
+            .body<AppealVerification>().verificationToken
 
     suspend fun submit(draft: AppealDraft) {
-        api.publicRequest("/api/appeal", HttpMethod.Post) {
-            sessionCookie?.let { header(HttpHeaders.Cookie, it) }
-            setBody(draft)
-        }
-    }
-
-    private suspend fun verificationRequest(action: String, request: AppealEmailRequest): HttpResponse {
-        val response = api.publicRequest("/api/appeal/verification/$action", HttpMethod.Post) {
-            sessionCookie?.let { header(HttpHeaders.Cookie, it) }
-            setBody(request)
-        }
-        response.headers.getAll(HttpHeaders.SetCookie)
-            ?.firstOrNull { it.startsWith("JSESSIONID=") }
-            ?.let { sessionCookie = it.substringBefore(';') }
-        return response
+        verification.post("/api/appeal") { setBody(draft) }
     }
 }

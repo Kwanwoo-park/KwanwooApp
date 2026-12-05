@@ -24,9 +24,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleOAuthIntent(intent: Intent?) {
-        val url = intent?.data ?: return
-        if (url.scheme == "kwanwooapp" && url.host == "oauth" && url.path == "/callback") {
-            handleOAuthCallback(url.toString())
-        }
+        intent?.dataString?.let(::handleOAuthCallback)
     }
 }

@@ -77,7 +77,14 @@ internal data class RemoteMemoSummary(
 )
 
 @Serializable
-internal data class MemoPage(val content: List<RemoteMemoSummary>, val page: Int, val totalPages: Int)
+internal data class MemoPage(
+    val content: List<RemoteMemoSummary>,
+    val page: Int,
+    val totalPages: Int,
+    val matchedCount: Long? = null,
+    val totalCount: Long? = null,
+    val pinnedCount: Long? = null,
+)
 
 @Serializable
 internal data class RemoteMemo(
@@ -193,6 +200,9 @@ internal enum class NotificationPeriod { DAY, WEEK, MONTH, ALL }
 
 internal enum class NotificationGroup { FAVORITE, CHAT, COMMENT, FOLLOW, REPLY, ADMIN, TRAN, CALL }
 
+internal fun RemoteNotification.isTodoReminder(): Boolean =
+    notiGroup == "ADMIN" && url?.let(::secureStudyUrl)?.encodedPath == "/todo"
+
 @Serializable
 internal data class NotificationHistoryPage(
     val list: List<RemoteNotification>,
@@ -205,6 +215,23 @@ internal data class NotificationHistoryPage(
 
 @Serializable
 internal data class NotificationGroupCount(val group: String, val count: Long)
+
+@Serializable
+internal data class NotificationReadEvent(
+    val notificationId: Long? = null,
+    val notiGroup: String? = null,
+    val url: String? = null,
+    val readBefore: String,
+) {
+    fun covers(notification: RemoteNotification): Boolean {
+        if (notificationId != null && notificationId != notification.id) return false
+        if (notiGroup != null && (notiGroup != notification.notiGroup || url != notification.url)) return false
+        val revision = notification.updateTime ?: notification.registerTime
+        if (revision.isBlank()) return true
+        val watermark = serverLocalTime(readBefore) ?: return false
+        return serverLocalTime(revision)?.let { it <= watermark } == true
+    }
+}
 
 @Serializable
 private data class UnreadNotificationCount(val count: Long)

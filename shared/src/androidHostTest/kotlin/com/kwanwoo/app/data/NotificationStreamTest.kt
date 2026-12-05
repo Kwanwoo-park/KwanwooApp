@@ -9,6 +9,8 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class NotificationStreamTest {
     @Test
@@ -22,8 +24,11 @@ class NotificationStreamTest {
             exchange.responseBody.bufferedWriter().use { writer ->
                 writer.write("retry: 3000\nevent: connect\ndata: connected\n\n")
                 writer.write("event: unrelated\ndata: ignored\n\n")
-                writer.write("id: local-1\nevent: notification\ndata: {}\n\n")
-                writer.write("event: notification-read\ndata: {}\n\n")
+                writer.write("id: local-1\nevent: notification\ndata: ")
+                writer.write("""{"id":17,"message":"할 일 마감 임박","readStatus":"UNREAD","notiGroup":"ADMIN","url":"/todo","registerTime":"2026-12-05T12:00:00.100"}""")
+                writer.write("\n\nevent: notification-read\ndata: ")
+                writer.write("""{"memberId":3,"notiGroup":"ADMIN","url":"/todo","readBefore":"2026-12-05T12:00:00.1"}""")
+                writer.write("\n\n")
             }
         }
         server.start()
@@ -48,9 +53,21 @@ class NotificationStreamTest {
         try {
             val api = KwanwooApi(tokens, transport)
             var invalidations = 0
-            withTimeout(5_000) { api.watchNotificationChanges { invalidations++ } }
+            val notifications = mutableListOf<RemoteNotification>()
+            val reads = mutableListOf<NotificationReadEvent>()
+            withTimeout(5_000) {
+                api.watchNotificationChanges(onNotification = notifications::add, onRead = reads::add) { invalidations++ }
+            }
             assertEquals("Bearer local-access", authorization.get())
             assertEquals(3, invalidations)
+            val notification = notifications.single()
+            val read = reads.single()
+            assertEquals("/todo", notification.url)
+            assertTrue(notification.isTodoReminder())
+            assertFalse(notification.copy(url = "https://example.invalid/todo").isTodoReminder())
+            assertTrue(read.covers(notification))
+            assertFalse(read.covers(notification.copy(updateTime = "2026-12-05T12:00:00.101")))
+            assertFalse(read.covers(notification.copy(url = "/admin/report")))
         } finally {
             transport.close()
             server.stop(0)

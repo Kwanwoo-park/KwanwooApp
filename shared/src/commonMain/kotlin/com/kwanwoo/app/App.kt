@@ -2,8 +2,10 @@ package com.kwanwoo.app
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -11,58 +13,65 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kwanwoo.app.data.ApiException
-import com.kwanwoo.app.data.BoardDetailResponse
-import com.kwanwoo.app.data.BoardLoadResponse
+import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.FollowListType
 import com.kwanwoo.app.data.IncomingCall
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.RemoteAccount
-import com.kwanwoo.app.data.RemoteBoard
 import com.kwanwoo.app.data.RemoteMember
-import com.kwanwoo.app.data.RemoteChatRoom
 import com.kwanwoo.app.data.RemoteNotification
-import com.kwanwoo.app.data.RemoteComment
-import com.kwanwoo.app.data.RemoteReply
 import com.kwanwoo.app.data.ReportTarget
 import com.kwanwoo.app.data.ReportTargetType
 import com.kwanwoo.app.data.absoluteServerUrl
 import com.kwanwoo.app.data.countUnreadNotifications
 import com.kwanwoo.app.data.createDirectChat
-import com.kwanwoo.app.data.groupedDigits
+import com.kwanwoo.app.data.isTodoReminder
 import com.kwanwoo.app.data.loadIncomingCall
+import com.kwanwoo.app.data.markNotificationRead
+import com.kwanwoo.app.data.nextPageIndex
+import com.kwanwoo.app.data.rememberEditorDraftStore
 import com.kwanwoo.app.data.rememberTokenStore
 import com.kwanwoo.app.data.oauthCallbacks
 import com.kwanwoo.app.data.rememberExternalUrlOpener
 import com.kwanwoo.app.data.rememberThemePreference
+import com.kwanwoo.app.data.secureStudyUrl
+import com.kwanwoo.app.data.withdrawMembership
 import com.kwanwoo.app.ui.AccountScreen
 import com.kwanwoo.app.ui.AccountManagementScreen
 import com.kwanwoo.app.ui.AppealScreen
+import com.kwanwoo.app.ui.AudioCallSetting
 import com.kwanwoo.app.ui.BookReviewsScreen
 import com.kwanwoo.app.ui.BottomNavigation
 import com.kwanwoo.app.ui.ChatListScreen
 import com.kwanwoo.app.ui.ChatRoomScreen
 import com.kwanwoo.app.ui.CommentBottomSheet
 import com.kwanwoo.app.ui.CollectionScreen
+import com.kwanwoo.app.ui.ConfirmFeatureAction
+import com.kwanwoo.app.ui.ContactInformationScreen
 import com.kwanwoo.app.ui.DiaryScreen
+import com.kwanwoo.app.ui.EmbeddedStudyScreen
 import com.kwanwoo.app.ui.FavoriteBottomSheet
 import com.kwanwoo.app.ui.FeedScreen
 import com.kwanwoo.app.ui.FollowProfileActions
 import com.kwanwoo.app.ui.FollowScreen
+import com.kwanwoo.app.ui.ForbiddenWordsScreen
 import com.kwanwoo.app.ui.IncomingCallDialog
 import com.kwanwoo.app.ui.KwanwooTheme
 import com.kwanwoo.app.ui.LoginScreen
@@ -70,8 +79,13 @@ import com.kwanwoo.app.ui.MemberSearchScreen
 import com.kwanwoo.app.ui.MemberDetailScreen
 import com.kwanwoo.app.ui.MemoScreen
 import com.kwanwoo.app.ui.NotificationScreen
+import com.kwanwoo.app.ui.PasswordScreen
 import com.kwanwoo.app.ui.PostDetailScreen
 import com.kwanwoo.app.ui.ProfileScreen
+import com.kwanwoo.app.ui.ProfilePhotoDialog
+import com.kwanwoo.app.ui.ProfileTransferScreen
+import com.kwanwoo.app.ui.PublicDemoScreen
+import com.kwanwoo.app.ui.RealtimeNotificationBanner
 import com.kwanwoo.app.ui.ReportDialog
 import com.kwanwoo.app.ui.ReportsScreen
 import com.kwanwoo.app.ui.RoomMembershipDialog
@@ -85,26 +99,30 @@ import com.kwanwoo.app.ui.VoiceCallWindow
 import com.kwanwoo.app.ui.WeekReviewScreen
 import com.kwanwoo.app.ui.WriteScreen
 import com.kwanwoo.app.ui.requestError
+import com.kwanwoo.app.ui.rememberCallAlerts
 import com.kwanwoo.app.ui.rememberShareLink
 import com.kwanwoo.app.ui.model.ChatRoom
 import com.kwanwoo.app.ui.model.Account
-import com.kwanwoo.app.ui.model.AppImage
-import com.kwanwoo.app.ui.model.Member
 import com.kwanwoo.app.ui.model.Post
-import com.kwanwoo.app.ui.model.PostComment
-import com.kwanwoo.app.ui.model.PostReply
 import com.kwanwoo.app.ui.model.Screen
+import com.kwanwoo.app.ui.model.toUiPosts
+import com.kwanwoo.app.ui.model.toUiMember
+import com.kwanwoo.app.ui.model.toUiDetail
+import com.kwanwoo.app.ui.model.toUiChatRoom
+import com.kwanwoo.app.ui.model.toUiAccount
+import com.kwanwoo.app.ui.model.toAuthor
+import com.kwanwoo.app.ui.model.PostDetail
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import io.ktor.http.URLProtocol
-import io.ktor.http.Url
 
 @Composable
 fun App() {
     val systemDarkMode = isSystemInDarkTheme()
     val tokenStore = rememberTokenStore()
+    val editorDrafts = rememberEditorDraftStore()
+    val callAlerts = rememberCallAlerts()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val appInForeground = lifecycle.isAtLeast(Lifecycle.State.STARTED)
     val themePreference = rememberThemePreference()
@@ -119,20 +137,24 @@ fun App() {
     val features = remember { mutableStateListOf<FeatureRoute>() }
     var weekOffset by remember { mutableIntStateOf(0) }
     var postReturn by remember { mutableStateOf(emptyList<FeatureRoute>()) }
+    var chatReturn by remember { mutableStateOf(emptyList<FeatureRoute>()) }
     var memberReturn by remember { mutableStateOf(emptyList<FeatureRoute>()) }
     var chatMembershipJoin by remember { mutableStateOf<Boolean?>(null) }
     var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
     var voiceCall by remember { mutableStateOf<VoiceCall?>(null) }
     var incomingCall by remember { mutableStateOf<IncomingCall?>(null) }
     var dismissedCallId by remember { mutableStateOf<String?>(null) }
+    var callEventRevision by remember { mutableIntStateOf(0) }
+    var banner by remember { mutableStateOf<RemoteNotification?>(null) }
+    var editingProfilePhoto by remember { mutableStateOf(false) }
+    var confirmingWithdrawal by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var loadingVisibility by remember { mutableStateOf(false) }
     var savingVisibility by remember { mutableStateOf(false) }
     var visibilityError by remember { mutableStateOf<String?>(null) }
     val posts = remember { mutableStateListOf<Post>() }
-    val pendingLikes = remember { mutableStateMapOf<Long, Boolean>() }
-    val pendingBookmarks = remember { mutableStateMapOf<Long, Boolean>() }
-    val comments = remember { mutableStateListOf<PostComment>() }
-    val favoriteMembers = remember { mutableStateListOf<Member>() }
+    val pendingLikes = remember { mutableSetOf<Long>() }
+    val pendingBookmarks = remember { mutableSetOf<Long>() }
     val memberDetailPosts = remember { mutableStateListOf<Post>() }
     val accounts = remember { mutableStateListOf<Account>() }
     val chatRooms = remember { mutableStateListOf<ChatRoom>() }
@@ -144,6 +166,8 @@ fun App() {
     var memberDetailLoading by remember { mutableStateOf(false) }
     var memberDetailError by remember { mutableStateOf<String?>(null) }
     var memberPostCount by remember { mutableStateOf<Long?>(null) }
+    var memberPostPage by remember { mutableStateOf<Int?>(null) }
+    var memberPageGeneration by remember { mutableIntStateOf(0) }
     var openingDirectChat by remember { mutableStateOf(false) }
     var postDetailBackScreen by remember { mutableStateOf(Screen.Feed) }
     var selectedPostId by remember { mutableStateOf<Long?>(null) }
@@ -158,13 +182,8 @@ fun App() {
     var feedLoading by remember { mutableStateOf(false) }
     var feedError by remember { mutableStateOf<String?>(null) }
     var nextFeedPage by remember { mutableStateOf<Int?>(null) }
-    var commentsOpen by remember { mutableStateOf(false) }
-    var commentsLoading by remember { mutableStateOf(false) }
-    var commentsError by remember { mutableStateOf<String?>(null) }
-    var selectedCommentPostId by remember { mutableStateOf<Long?>(null) }
-    var favoritesOpen by remember { mutableStateOf(false) }
-    var favoritesLoading by remember { mutableStateOf(false) }
-    var favoritesError by remember { mutableStateOf<String?>(null) }
+    var discussionPostId by remember { mutableStateOf<Long?>(null) }
+    var favoritesPostId by remember { mutableStateOf<Long?>(null) }
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var accountBackScreen by remember { mutableStateOf(Screen.Profile) }
@@ -193,16 +212,21 @@ fun App() {
         memberReturn = emptyList()
     }
 
+    fun backFromChat() {
+        screen = chatBackScreen
+        features.addAll(chatReturn)
+        chatReturn = emptyList()
+    }
+
     fun showError(exception: Exception, fallback: String) {
         val message = exception.requestError(fallback, ::sessionExpired)
         scope.launch { snackbar.showSnackbar(message) }
     }
 
     LaunchedEffect(api) {
-        oauthCallbacks.collect { callbackUrl ->
-            val parameters = runCatching { Url(callbackUrl).parameters }.getOrNull()
-            val code = parameters?.get("code")
-            if (code.isNullOrBlank()) {
+        oauthCallbacks.collect { callback ->
+            val code = callback.code
+            if (code == null) {
                 loginError = "소셜 로그인을 완료하지 못했습니다. 다시 시도해주세요."
                 loginLoading = false
                 return@collect
@@ -228,11 +252,12 @@ fun App() {
         feedLoading = true
         feedError = null
         try {
+            if (currentMember == null) currentMember = api.me()
             val response = api.loadPosts(cursor = page)
             if (!append) posts.clear()
             val existing = posts.mapTo(mutableSetOf()) { it.id }
             posts.addAll(response.toUiPosts().filter { existing.add(it.id) })
-            nextFeedPage = response.nextCursor?.takeIf { it > 0 }?.minus(1)
+            nextFeedPage = nextPageIndex(page, response.nextCursor)
         } catch (exception: Exception) {
             feedError = exception.requestError("게시글을 불러오지 못했습니다", ::sessionExpired)
         } finally {
@@ -252,8 +277,7 @@ fun App() {
 
     fun toggleLike(id: Long) {
         val post = findPost(id) ?: return
-        if (pendingLikes[id] == true) return
-        pendingLikes[id] = true
+        if (!pendingLikes.add(id)) return
         val liked = !post.liked
         updatePost(id) { it.copy(liked = liked, likeCount = (it.likeCount + if (liked) 1 else -1).coerceAtLeast(0)) }
         scope.launch {
@@ -270,8 +294,7 @@ fun App() {
 
     fun toggleBookmark(id: Long) {
         val post = findPost(id) ?: return
-        if (pendingBookmarks[id] == true) return
-        pendingBookmarks[id] = true
+        if (!pendingBookmarks.add(id)) return
         scope.launch {
             try {
                 val bookmarked = api.setBookmark(id, !post.bookmarked)
@@ -296,191 +319,41 @@ fun App() {
         screen = Screen.PostDetail
     }
 
-    suspend fun refreshComments(postId: Long) {
-        val response = api.loadComments(postId)
-        if (selectedCommentPostId == postId) {
-            val previous = comments.associateBy { it.id }
-            val refreshed = response.list.map { item ->
-                val comment = item.toUiPostComment()
-                val loaded = previous[item.id]
-                if (loaded != null && loaded.replyCount == comment.replyCount) {
-                    comment.copy(replies = loaded.replies, repliesExpanded = loaded.repliesExpanded, repliesLoading = loaded.repliesLoading, repliesError = loaded.repliesError)
-                } else comment
-            }
-            comments.clear()
-            comments.addAll(refreshed)
-        }
-        updatePost(postId) { it.copy(commentCount = response.totalCount.toInt()) }
-    }
-
-    suspend fun openComments(postId: Long) {
-        if (selectedCommentPostId != postId) comments.clear()
-        selectedCommentPostId = postId
-        commentsOpen = true
-        commentsLoading = true
-        commentsError = null
-        try {
-            refreshComments(postId)
-        } catch (exception: Exception) {
-            val message = exception.requestError("댓글을 불러오지 못했습니다", ::sessionExpired)
-            if (selectedCommentPostId == postId) commentsError = message
-        } finally {
-            if (selectedCommentPostId == postId) commentsLoading = false
-        }
-    }
-
-    suspend fun addComment(text: String): Boolean {
-        val postId = selectedCommentPostId ?: return false
-        if (text.isBlank()) return false
-        commentsError = null
-        try {
-            api.addComment(postId, text)
-        } catch (exception: Exception) {
-            commentsError = exception.requestError("댓글을 등록하지 못했습니다", ::sessionExpired)
-            return false
-        }
-        try {
-            refreshComments(postId)
-        } catch (exception: Exception) {
-            exception.requestError("댓글을 불러오지 못했습니다", ::sessionExpired)
-            if (selectedCommentPostId == postId) commentsError = "댓글을 등록했습니다. 새로고침 후 목록에서 확인해 주세요."
-        }
-        return true
-    }
-
-    suspend fun loadReplies(commentId: Long) {
-        val index = comments.indexOfFirst { it.id == commentId }
-        if (index < 0) return
-        val current = comments[index]
-        if (current.repliesExpanded) {
-            comments[index] = current.copy(repliesExpanded = false)
-            return
-        }
-        if (current.replies.isNotEmpty()) {
-            comments[index] = current.copy(repliesExpanded = true, repliesError = null)
-            return
-        }
-
-        comments[index] = current.copy(repliesExpanded = true, repliesLoading = true, repliesError = null)
-        try {
-            val response = api.loadReplies(commentId)
-            val refreshedIndex = comments.indexOfFirst { it.id == commentId }
-            if (refreshedIndex >= 0) {
-                comments[refreshedIndex] = comments[refreshedIndex].copy(
-                    replies = response.list.map(RemoteReply::toUiPostReply),
-                    replyCount = response.totalCount.toInt(),
-                    repliesLoading = false,
-                    repliesError = null,
-                )
-            }
-        } catch (exception: Exception) {
-            val refreshedIndex = comments.indexOfFirst { it.id == commentId }
-            if (refreshedIndex >= 0) {
-                comments[refreshedIndex] = comments[refreshedIndex].copy(
-                    repliesLoading = false,
-                    repliesError = exception.message ?: "답글을 불러오지 못했습니다",
-                )
-            }
-            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
-        }
-    }
-
-    suspend fun addReply(commentId: Long, text: String): Boolean {
-        if (text.isBlank()) return false
-        commentsError = null
-        try {
-            api.addReply(commentId, text)
-        } catch (exception: Exception) {
-            commentsError = exception.requestError("답글을 등록하지 못했습니다", ::sessionExpired)
-            return false
-        }
-        try {
-            val response = api.loadReplies(commentId)
-            val index = comments.indexOfFirst { it.id == commentId }
-            if (index >= 0) {
-                comments[index] = comments[index].copy(
-                    replies = response.list.map(RemoteReply::toUiPostReply),
-                    replyCount = response.totalCount.toInt(),
-                    repliesExpanded = true,
-                    repliesLoading = false,
-                    repliesError = null,
-                )
-            }
-        } catch (exception: Exception) {
-            exception.requestError("답글을 불러오지 못했습니다", ::sessionExpired)
-            val index = comments.indexOfFirst { it.id == commentId }
-            if (index >= 0) {
-                val comment = comments[index]
-                comments[index] = comment.copy(replyCount = comment.replyCount + 1, replies = emptyList(), repliesExpanded = false)
-                commentsError = "답글을 등록했습니다. 답글 목록을 다시 열어 주세요."
-            }
-        }
-        return true
-    }
-
-    suspend fun changeDiscussionItem(commentId: Long, replyId: Long?, newContent: String?): String? {
-        val postId = selectedCommentPostId ?: return "댓글 목록을 다시 열어 주세요"
-        val content = newContent?.trim()
-        return try {
-            when {
-                replyId == null && content == null -> {
-                    api.deleteComment(postId, commentId)
-                    updatePost(postId) { it.copy(commentCount = (it.commentCount - 1).coerceAtLeast(0)) }
-                }
-                replyId == null -> api.updateComment(commentId, requireNotNull(content))
-                content == null -> api.deleteReply(replyId)
-                else -> api.updateReply(replyId, content)
-            }
-            if (selectedCommentPostId == postId) {
-                val index = comments.indexOfFirst { it.id == commentId }
-                if (index >= 0) {
-                    val comment = comments[index]
-                    when {
-                        replyId == null && content == null -> comments.removeAt(index)
-                        replyId == null -> comments[index] = comment.copy(body = requireNotNull(content))
-                        content == null -> comments[index] = comment.copy(
-                            replies = comment.replies.filterNot { it.id == replyId },
-                            replyCount = (comment.replyCount - 1).coerceAtLeast(0),
-                        )
-                        else -> comments[index] = comment.copy(replies = comment.replies.map { reply ->
-                            if (reply.id == replyId) reply.copy(body = content) else reply
-                        })
-                    }
-                }
-            }
-            null
-        } catch (exception: Exception) {
-            exception.requestError("댓글을 변경하지 못했습니다", ::sessionExpired)
-        }
-    }
-
-    suspend fun openFavorites(postId: Long) {
-        favoritesOpen = true
-        favoritesLoading = true
-        favoritesError = null
-        favoriteMembers.clear()
-        try {
-            favoriteMembers.addAll(api.loadFavorites(postId).list.map { it.member.toUiMember() })
-        } catch (exception: Exception) {
-            favoritesError = exception.message ?: "좋아요 목록을 불러오지 못했습니다"
-            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
-        } finally {
-            favoritesLoading = false
-        }
-    }
-
     suspend fun loadAccounts() {
         accountLoading = true
         accountError = null
         try {
             val response = api.loadAccounts()
             accounts.clear()
-            accounts.addAll(response.list.map(RemoteAccount::toUiAccount))
+            accounts.addAll(response.list.map { it.toUiAccount() })
         } catch (exception: Exception) {
             accountError = exception.message ?: "계좌를 불러오지 못했습니다"
             if (exception is ApiException && exception.statusCode == 401) loggedIn = false
         } finally {
             accountLoading = false
+        }
+    }
+
+    suspend fun loadMemberPostPage() {
+        val member = memberDetail ?: return
+        val page = memberPostPage ?: return
+        val generation = memberPageGeneration
+        if (memberDetailLoading) return
+        memberDetailLoading = true
+        memberDetailError = null
+        try {
+            val response = api.loadMemberPosts(member.email, cursor = page, limit = 30)
+            if (memberPageGeneration == generation) {
+                val ids = memberDetailPosts.mapTo(mutableSetOf()) { it.id }
+                memberDetailPosts.addAll(response.toUiPosts().filter { ids.add(it.id) })
+                memberPostCount = response.totalCount
+                memberPostPage = nextPageIndex(page, response.nextCursor)?.takeIf { response.boards.isNotEmpty() }
+            }
+        } catch (exception: Exception) {
+            val error = exception.requestError("회원 게시글을 불러오지 못했습니다", ::sessionExpired)
+            if (memberPageGeneration == generation) memberDetailError = error
+        } finally {
+            if (memberPageGeneration == generation) memberDetailLoading = false
         }
     }
 
@@ -493,23 +366,14 @@ fun App() {
         memberReturn = features.toList()
         features.clear()
         memberDetail = member
+        memberPageGeneration++
         memberDetailPosts.clear()
         memberPostCount = null
-        memberDetailLoading = true
+        memberPostPage = 0
+        memberDetailLoading = false
         memberDetailError = null
         screen = Screen.MemberDetail
-        try {
-            val response = api.loadMemberPosts(member.email)
-            if (memberDetail?.email == member.email) {
-                memberDetailPosts.addAll(response.toUiPosts())
-                memberPostCount = response.totalCount
-            }
-        } catch (exception: Exception) {
-            memberDetailError = exception.message ?: "회원 정보를 불러오지 못했습니다"
-            if (exception is ApiException && exception.statusCode == 401) loggedIn = false
-        } finally {
-            memberDetailLoading = false
-        }
+        loadMemberPostPage()
     }
 
     suspend fun loadChatRooms() {
@@ -517,7 +381,7 @@ fun App() {
         chatLoading = true
         chatError = null
         try {
-            val rooms = api.loadChatRooms().map(RemoteChatRoom::toUiChatRoom)
+            val rooms = api.loadChatRooms().map { it.toUiChatRoom() }
             chatRooms.clear()
             chatRooms.addAll(rooms)
         } catch (exception: Exception) {
@@ -528,7 +392,11 @@ fun App() {
     }
 
     fun openChatRoom(room: ChatRoom) {
-        chatBackScreen = screen
+        if (screen != Screen.ChatRoom) chatBackScreen = if (screen == Screen.MemberDetail && memberDetailBackScreen == Screen.ChatRoom) Screen.Chats else screen
+        if (features.isNotEmpty()) {
+            chatReturn = features.toList()
+            features.clear()
+        }
         currentRoom = room
         screen = Screen.ChatRoom
     }
@@ -542,6 +410,10 @@ fun App() {
     }
 
     fun openAccountHistory(number: String, name: String? = null) {
+        if (features.isNotEmpty()) {
+            features.add(FeatureRoute.Transaction(number, name.orEmpty()))
+            return
+        }
         accountHistory = AccountHistory(number, name, screen)
         screen = Screen.AccountTransactions
     }
@@ -555,22 +427,22 @@ fun App() {
         when (notification.notiGroup) {
             "FAVORITE", "COMMENT", "REPLY" -> {
                 val id = target.toLongOrNull()
-                    ?: notificationUrl(target)?.takeIf { it.encodedPath in setOf("/board/view", "/comment") }
+                    ?: secureStudyUrl(target)?.takeIf { it.encodedPath in setOf("/board/view", "/comment") }
                         ?.parameters?.get("id")?.toLongOrNull()
                     ?: return
                 if (id <= 0) return
                 openPost(id)
-                if (notification.notiGroup != "FAVORITE") scope.launch { openComments(id) }
+                if (notification.notiGroup != "FAVORITE") discussionPostId = id
             }
             "CHAT", "CALL" -> {
                 val roomId = target.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,128}")) }
-                    ?: notificationUrl(target)?.takeIf { it.encodedPath == "/chat/chatRoom" }?.parameters?.get("roomId")
+                    ?: secureStudyUrl(target)?.takeIf { it.encodedPath == "/chat/chatRoom" }?.parameters?.get("roomId")
                     ?: return
                 scope.launch {
                     try {
                         val room = chatRooms.firstOrNull { it.roomId == roomId }
                             ?: api.loadChatRooms().firstOrNull { it.roomId == roomId }?.toUiChatRoom()
-                        if (screen == Screen.Notifications) {
+                        if (loggedIn) {
                             if (room != null) openChatRoom(room) else snackbar.showSnackbar("참여 중인 채팅방을 찾을 수 없습니다")
                         }
                     } catch (exception: Exception) {
@@ -581,38 +453,44 @@ fun App() {
             "TRAN" -> {
                 if (target.isNotBlank()) openAccountHistory(target, accounts.firstOrNull { it.number == target }?.name)
             }
+            "ADMIN" -> {
+                if (notification.isTodoReminder()) {
+                    features.add(FeatureRoute.TodoReminder)
+                    return
+                }
+                val url = secureStudyUrl(target) ?: return
+                val path = url.encodedPath
+                if (currentMember?.role == "ADMIN" && (path in setOf("/admin/report", "/admin/appeal") ||
+                    path.startsWith("/admin/report/") || path.startsWith("/admin/appeal/"))
+                ) {
+                    val query = url.encodedQuery.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+                    features.add(FeatureRoute.Web(EmbeddedPage.ADMIN, path + query))
+                }
+            }
         }
     }
 
     LaunchedEffect(loggedIn) {
-        if (loggedIn) {
-            try {
-                currentMember = api.me()
-                loadFeed()
-            } catch (exception: Exception) {
-                if (exception is ApiException && exception.statusCode == 401) loggedIn = false
-                else feedError = exception.message ?: "서버에 연결하지 못했습니다"
-            }
-        }
-        else {
-            features.removeAll { it != FeatureRoute.Appeal }
+        if (loggedIn) loadFeed() else {
+            features.removeAll { !it.guestAccessible() }
             postReturn = emptyList()
             memberReturn = emptyList()
+            chatReturn = emptyList()
             chatMembershipJoin = null
             reportTarget = null
             voiceCall = null
             incomingCall = null
             dismissedCallId = null
+            banner = null
+            editingProfilePhoto = false
+            confirmingWithdrawal = false
             posts.clear()
             accounts.clear()
             chatRooms.clear()
             unreadNotifications = 0
-            comments.clear()
             memberDetailPosts.clear()
-            favoriteMembers.clear()
-            commentsOpen = false
-            favoritesOpen = false
-            selectedCommentPostId = null
+            discussionPostId = null
+            favoritesPostId = null
             selectedPostId = null
             postDetail = null
             nextFeedPage = null
@@ -621,6 +499,8 @@ fun App() {
             currentRoom = null
             accountHistory = null
             memberDetail = null
+            memberPageGeneration++
+            memberPostPage = null
             currentMember = null
             settingsOpen = false
         }
@@ -635,8 +515,22 @@ fun App() {
         if (loggedIn) updateUnreadNotifications()
     }
 
-    LaunchedEffect(loggedIn, appInForeground, voiceCall, notificationRevision) {
-        if (!loggedIn || !appInForeground || voiceCall != null) return@LaunchedEffect
+    LaunchedEffect(loggedIn, settingsOpen) {
+        if (!loggedIn || !settingsOpen) return@LaunchedEffect
+        loadingVisibility = true
+        visibilityError = null
+        try {
+            currentMember = api.me()
+        } catch (exception: Exception) {
+            visibilityError = exception.requestError("프로필 공개 설정을 불러오지 못했습니다", ::sessionExpired)
+        } finally {
+            loadingVisibility = false
+        }
+    }
+
+    val foreground by rememberUpdatedState(appInForeground)
+    LaunchedEffect(loggedIn, appInForeground, voiceCall, callEventRevision) {
+        if (!loggedIn || voiceCall != null) return@LaunchedEffect
         while (loggedIn) {
             try {
                 incomingCall = api.loadIncomingCall()?.takeUnless { it.callId == dismissedCallId }
@@ -644,14 +538,29 @@ fun App() {
                 exception.requestError("수신 통화를 확인하지 못했습니다", ::sessionExpired)
                 if (exception is ApiException && exception.statusCode in setOf(401, 403, 404)) break
             }
+            if (!appInForeground) break
             delay(8_000)
         }
     }
 
-    LaunchedEffect(loggedIn, appInForeground) {
-        if (!loggedIn || !appInForeground) return@LaunchedEffect
+    val callToAlert = incomingCall
+    DisposableEffect(callAlerts, callToAlert?.callId, loggedIn) {
+        if (loggedIn && callToAlert != null) callAlerts.show(callToAlert)
+        onDispose { callToAlert?.let { callAlerts.dismiss(it.callId) } }
+    }
+
+    LaunchedEffect(banner) {
+        if (banner != null) {
+            delay(5_000)
+            banner = null
+        }
+    }
+
+    LaunchedEffect(loggedIn) {
+        if (!loggedIn) return@LaunchedEffect
         coroutineScope {
             val changes = Channel<Unit>(Channel.CONFLATED)
+            val seenNotifications = linkedMapOf<Long, String?>()
             launch {
                 for (change in changes) {
                     delay(300)
@@ -664,7 +573,18 @@ fun App() {
                 while (loggedIn) {
                     try {
                         unreadNotifications = api.countUnreadNotifications().coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
-                        api.watchNotificationChanges {
+                        api.watchNotificationChanges(onNotification = { event ->
+                            if (event.notiGroup == "CALL") callEventRevision++
+                            val revision = event.updateTime ?: event.registerTime
+                            if (!seenNotifications.containsKey(event.id) || seenNotifications[event.id] != revision) {
+                                seenNotifications[event.id] = revision
+                                if (seenNotifications.size > 100) seenNotifications.remove(seenNotifications.keys.first())
+                                if (foreground && event.readStatus == "UNREAD" && event.notiGroup != "CALL") banner = event
+                            }
+                        }, onRead = { event ->
+                            if (banner?.let(event::covers) == true) banner = null
+                            if (event.notiGroup == "CALL") callEventRevision++
+                        }) {
                             backoff = 1_000L
                             changes.trySend(Unit)
                         }
@@ -705,22 +625,22 @@ fun App() {
             Screen.MemberDetail -> memberDetailBackScreen
             Screen.Account -> accountBackScreen
             Screen.AccountTransactions -> accountHistory?.backScreen
-            Screen.Todos -> Screen.Profile
             else -> null
         }
-        if (loggedIn && feature == null && previousScreen != null && !settingsOpen && !commentsOpen && !favoritesOpen) {
+        if (loggedIn && feature == null && previousScreen != null && !settingsOpen && discussionPostId == null && favoritesPostId == null) {
             SystemBackHandler {
                 when (screen) {
                     Screen.PostDetail -> backFromPost()
                     Screen.MemberDetail -> backFromMember()
+                    Screen.ChatRoom -> backFromChat()
                     else -> screen = previousScreen
                 }
             }
         }
         Box(modifier = Modifier.fillMaxSize()) {
-            if (feature != null && (loggedIn || feature == FeatureRoute.Appeal)) key(feature) {
+            if (feature != null && (loggedIn || feature.guestAccessible())) key(feature) {
                 when (feature) {
-                    is FeatureRoute.Diary -> DiaryScreen(api, feature.id, ::closeFeature, ::sessionExpired)
+                    is FeatureRoute.Diary -> DiaryScreen(api, currentMember?.id ?: 0, feature.id, ::closeFeature, ::sessionExpired)
                     FeatureRoute.Collection -> CollectionScreen(api, openExternalUrl, ::closeFeature, ::sessionExpired)
                     FeatureRoute.BookReviews -> BookReviewsScreen(api, currentMember?.role == "ADMIN", ::closeFeature, ::sessionExpired)
                     FeatureRoute.Week -> WeekReviewScreen(api, weekOffset, { weekOffset = it }, ::closeFeature, { features.add(FeatureRoute.Diary(it)) }, ::sessionExpired)
@@ -734,6 +654,25 @@ fun App() {
                     )
                     FeatureRoute.Reports -> ReportsScreen(api, ::closeFeature, { features.add(FeatureRoute.Appeal) }, ::sessionExpired)
                     FeatureRoute.Appeal -> AppealScreen(api, loggedIn, ::closeFeature, ::sessionExpired)
+                    FeatureRoute.Forbidden -> ForbiddenWordsScreen(api, ::closeFeature, ::sessionExpired)
+                    FeatureRoute.Contact -> ContactInformationScreen(api, ::closeFeature, {
+                        closeFeature()
+                        scope.launch { snackbar.showSnackbar("회원 정보를 저장했습니다") }
+                    }, ::sessionExpired)
+                    FeatureRoute.Password, FeatureRoute.Recover -> PasswordScreen(
+                        api, currentMember.takeIf { feature == FeatureRoute.Password }, ::closeFeature, {
+                            closeFeature()
+                            if (loggedIn) sessionExpired()
+                            screen = Screen.Feed
+                            loginError = null
+                        }, ::sessionExpired,
+                    )
+                    FeatureRoute.Demo -> PublicDemoScreen(::closeFeature)
+                    is FeatureRoute.Web -> EmbeddedStudyScreen(api, feature.page, feature.path, ::closeFeature, openExternalUrl, ::sessionExpired)
+                    FeatureRoute.TodoReminder -> TodoScreen(api, ::closeFeature, ::openWeekReview, ::sessionExpired)
+                    is FeatureRoute.Transfer -> ProfileTransferScreen(
+                        api, feature.email, feature.name, ::closeFeature, { scope.launch { loadAccounts() } }, ::sessionExpired,
+                    )
                     FeatureRoute.AccountManagement -> AccountManagementScreen(
                         api, ::closeFeature,
                         onHistory = { account -> features.add(FeatureRoute.Transaction(account.account, account.name)) },
@@ -753,7 +692,7 @@ fun App() {
                             loginLoading = true
                             loginError = null
                             try {
-                                api.login(email, password)
+                                currentMember = api.login(email, password)
                                 loggedIn = true
                                 screen = Screen.Feed
                             } catch (exception: Exception) {
@@ -767,9 +706,11 @@ fun App() {
                         loginError = null
                         openExternalUrl(api.oauthStartUrl(provider))
                     },
-                    onRegister = { openExternalUrl("${KwanwooApi.BASE_URL}/member/register") },
-                    onRecoverAccount = { openExternalUrl("${KwanwooApi.BASE_URL}/member/find") },
+                    onRegister = { features.add(FeatureRoute.Web(EmbeddedPage.SIGN_UP)) },
+                    onRecoverAccount = { features.add(FeatureRoute.Recover) },
                     onAppeal = { features.add(FeatureRoute.Appeal) },
+                    onDemo = { features.add(FeatureRoute.Demo) },
+                    onPortfolio = { features.add(FeatureRoute.Web(EmbeddedPage.PORTFOLIO)) },
                 )
             } else {
                 Scaffold(
@@ -797,8 +738,8 @@ fun App() {
                             onLoadMore = { scope.launch { loadFeed(append = true) } },
                             onLike = ::toggleLike,
                             onBookmark = ::toggleBookmark,
-                            onComments = { id -> scope.launch { openComments(id) } },
-                            onLikes = { id -> scope.launch { openFavorites(id) } },
+                            onComments = { id -> discussionPostId = id },
+                            onLikes = { id -> favoritesPostId = id },
                             onOpen = ::openPost,
                             onAuthorClick = { post ->
                                 scope.launch {
@@ -818,8 +759,8 @@ fun App() {
                                 onRetry = { postDetailReload++ },
                                 onLike = { post?.let { toggleLike(it.id) } },
                                 onBookmark = { post?.let { toggleBookmark(it.id) } },
-                                onComments = { post?.let { scope.launch { openComments(it.id) } } },
-                                onLikes = { post?.let { scope.launch { openFavorites(it.id) } } },
+                                onComments = { post?.let { discussionPostId = it.id } },
+                                onLikes = { post?.let { favoritesPostId = it.id } },
                                 onAuthorClick = {
                                     if (postDetailBackScreen == Screen.MemberDetail && post?.memberEmail == memberDetail?.email) {
                                         screen = Screen.MemberDetail
@@ -875,6 +816,7 @@ fun App() {
                             name = currentMember?.name.orEmpty(),
                             profileUrl = currentMember?.profile?.absoluteServerUrl().orEmpty(),
                             api = api,
+                            memberId = currentMember?.id ?: 0,
                             onPublished = { id ->
                                 screen = Screen.Feed
                                 openPost(id)
@@ -899,15 +841,17 @@ fun App() {
                                 email = currentMember?.email,
                                 isAdmin = currentMember?.role == "ADMIN",
                                 appInForeground = appInForeground && voiceCall == null,
-                                onBack = { screen = chatBackScreen },
+                                onBack = ::backFromChat,
                                 onLeave = {
                                     chatRooms.removeAll { it.roomId == room.roomId }
                                     currentRoom = null
                                     screen = Screen.Chats
+                                    chatReturn = emptyList()
                                 },
                                 onShare = shareLink,
                                 onVoiceCall = { voiceCall = VoiceCall(room.roomId) },
                                 onReport = { reportTarget = it },
+                                onMember = { member -> scope.launch { openMemberDetail(member) } },
                                 onUnauthorized = ::sessionExpired,
                             )
                         }
@@ -933,12 +877,18 @@ fun App() {
                                 val pages = listOf(
                                     "일기" to FeatureRoute.Diary(), "컬렉션" to FeatureRoute.Collection,
                                     "독후감" to FeatureRoute.BookReviews, "내 신고·이의제기" to FeatureRoute.Reports,
+                                    "금지어" to FeatureRoute.Forbidden, "개발 포트폴리오" to FeatureRoute.Web(EmbeddedPage.PORTFOLIO),
                                 )
                                 pages.forEach { (label, destination) ->
-                                    OutlinedButton(onClick = { features.add(destination) }, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                                    OutlinedButton(
+                                        enabled = destination !is FeatureRoute.Diary || currentMember != null,
+                                        onClick = { features.add(destination) }, modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(label) }
                                 }
                                 OutlinedButton(onClick = ::openWeekReview, modifier = Modifier.fillMaxWidth()) { Text("주간 회고") }
                                 currentMember?.let { member ->
+                                    OutlinedButton(onClick = { editingProfilePhoto = true }, modifier = Modifier.fillMaxWidth()) { Text("프로필 사진 변경") }
+                                    OutlinedButton(onClick = { features.add(FeatureRoute.Contact) }, modifier = Modifier.fillMaxWidth()) { Text("전화번호·생년월일") }
                                     OutlinedButton(onClick = { features.add(FeatureRoute.Follow(member, FollowListType.FOLLOWERS)) }, modifier = Modifier.fillMaxWidth()) {
                                         Text("팔로워·팔로잉")
                                     }
@@ -972,6 +922,7 @@ fun App() {
                                 }
                             },
                             isOpeningChat = openingDirectChat,
+                            onLoadMore = if (memberPostPage != null) ({ scope.launch { loadMemberPostPage() } }) else null,
                             additionalActions = {
                                 val profile = memberDetail
                                 val viewer = currentMember
@@ -983,6 +934,9 @@ fun App() {
                                         }) else null,
                                         onUnauthorized = ::sessionExpired,
                                     )
+                                    if (profile.email != viewer.email && memberDetailError == null && !memberDetailLoading) {
+                                        OutlinedButton(onClick = { features.add(FeatureRoute.Transfer(profile.email, profile.name)) }) { Text("계좌이체") }
+                                    }
                                 }
                             },
                         )
@@ -1003,37 +957,85 @@ fun App() {
                         Screen.Memos -> MemoScreen(api, onBack = { screen = Screen.Profile }, onUnauthorized = ::sessionExpired)
                     }
                 }
-                if (commentsOpen) {
-                    CommentBottomSheet(
-                        comments = comments,
-                        isLoading = commentsLoading,
-                        errorMessage = commentsError,
-                        memberEmail = currentMember?.email,
-                        isAdmin = currentMember?.role == "ADMIN",
-                        onDismiss = { commentsOpen = false; selectedCommentPostId = null },
-                        onReload = { selectedCommentPostId?.let { id -> scope.launch { openComments(id) } } },
-                        onAddComment = ::addComment,
-                        onAddReply = ::addReply,
-                        onToggleReplies = { id -> scope.launch { loadReplies(id) } },
-                        onChangeItem = ::changeDiscussionItem,
-                        onReport = { comment -> reportTarget = ReportTarget(ReportTargetType.COMMENT, comment.id.toString(), comment.body) },
-                    )
+                discussionPostId?.let { id ->
+                    key(id) {
+                        CommentBottomSheet(
+                            postId = id,
+                            api = api,
+                            memberEmail = currentMember?.email,
+                            isAdmin = currentMember?.role == "ADMIN",
+                            onDismiss = { discussionPostId = null },
+                            onCommentCountChanged = { change -> updatePost(id) { it.copy(commentCount = change(it.commentCount)) } },
+                            onUnauthorized = ::sessionExpired,
+                            onReport = { comment -> reportTarget = ReportTarget(ReportTargetType.COMMENT, comment.id.toString(), comment.body) },
+                        )
+                    }
                 }
-                if (favoritesOpen) {
+                favoritesPostId?.let { id ->
                     FavoriteBottomSheet(
-                        members = favoriteMembers,
-                        isLoading = favoritesLoading,
-                        errorMessage = favoritesError,
-                        onDismiss = { favoritesOpen = false },
+                        postId = id,
+                        viewerEmail = currentMember?.email,
+                        api = api,
+                        onDismiss = { favoritesPostId = null },
                         onMemberClick = { member ->
-                            favoritesOpen = false
+                            favoritesPostId = null
                             scope.launch { openMemberDetail(RemoteMember(email = member.email, name = member.name, profile = member.profileUrl)) }
                         },
+                        onUnauthorized = ::sessionExpired,
                     )
                 }
             }
 
             if (loggedIn) {
+                val currentBanner = banner
+                if (currentBanner != null && appInForeground && feature !is FeatureRoute.Web && voiceCall == null &&
+                    !settingsOpen && discussionPostId == null && favoritesPostId == null && incomingCall == null
+                ) {
+                    RealtimeNotificationBanner(
+                        currentBanner, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(12.dp),
+                        onOpen = {
+                            banner = null
+                            scope.launch {
+                                try {
+                                    api.markNotificationRead(currentBanner.id)
+                                    updateUnreadNotifications()
+                                } catch (exception: Exception) {
+                                    showError(exception, "알림을 읽음 처리하지 못했습니다")
+                                }
+                            }
+                            openNotification(currentBanner)
+                        },
+                        onDismiss = { banner = null },
+                    )
+                }
+                if (editingProfilePhoto) currentMember?.let { member ->
+                    ProfilePhotoDialog(api, member, { editingProfilePhoto = false }, {
+                        editingProfilePhoto = false
+                        scope.launch {
+                            try {
+                                val updated = api.me()
+                                currentMember = updated
+                                if (memberDetail?.id == updated.id) memberDetail = updated
+                                loadFeed()
+                                snackbar.showSnackbar("프로필 사진을 변경했습니다")
+                            } catch (exception: Exception) {
+                                showError(exception, "사진은 변경했지만 프로필을 다시 불러오지 못했습니다")
+                            }
+                        }
+                    }, ::sessionExpired)
+                }
+                if (confirmingWithdrawal) currentMember?.let { member ->
+                    ConfirmFeatureAction(
+                        "회원에서 탈퇴할까요?", "회원 정보와 작성한 콘텐츠가 삭제됩니다.", "탈퇴",
+                        onDismiss = { confirmingWithdrawal = false }, onUnauthorized = ::sessionExpired,
+                        action = { api.withdrawMembership() }, onSuccess = {
+                            editorDrafts.clearMember(member.id)
+                            confirmingWithdrawal = false
+                            screen = Screen.Feed
+                            sessionExpired()
+                        },
+                    )
+                }
                 chatMembershipJoin?.let { joining ->
                     RoomMembershipDialog(api, joining, { chatMembershipJoin = null }, onComplete = { room ->
                         chatMembershipJoin = null
@@ -1051,7 +1053,9 @@ fun App() {
                 val activeVoiceCall = voiceCall
                 if (activeVoiceCall != null) {
                     VoiceCallWindow(api, activeVoiceCall, onClose = { voiceCall = null }, onUnauthorized = ::sessionExpired)
-                } else if (appInForeground && reportTarget == null && chatMembershipJoin == null && !settingsOpen && !commentsOpen) {
+                } else if (appInForeground && feature !is FeatureRoute.Web && reportTarget == null && chatMembershipJoin == null &&
+                    !settingsOpen && discussionPostId == null && !editingProfilePhoto && !confirmingWithdrawal
+                ) {
                     incomingCall?.let { call ->
                         fun clearCall() {
                             dismissedCallId = call.callId
@@ -1070,10 +1074,10 @@ fun App() {
                     themeMode = themeMode,
                     onThemeChange = { mode -> themePreference.save(mode); themeMode = mode },
                     profilePublic = currentMember?.let { it.visibility == "PUBLIC" },
-                    savingVisibility = savingVisibility,
+                    savingVisibility = savingVisibility || loadingVisibility,
                     errorMessage = visibilityError,
                     onVisibilityChange = { isPublic ->
-                        if (!savingVisibility) scope.launch {
+                        if (!savingVisibility && !loadingVisibility) scope.launch {
                             savingVisibility = true
                             visibilityError = null
                             try {
@@ -1086,9 +1090,10 @@ fun App() {
                             }
                         }
                     },
-                    onPassword = { openExternalUrl("${KwanwooApi.BASE_URL}/member/updatePassword") },
-                    onAdmin = if (currentMember?.role == "ADMIN") ({ openExternalUrl("${KwanwooApi.BASE_URL}/admin/administrator") }) else null,
-                    onWithdrawal = { openExternalUrl("${KwanwooApi.BASE_URL}/member/withdrawal") },
+                    audioSettings = { AudioCallSetting(api, ::sessionExpired, callAlerts::requestPermission) },
+                    onPassword = { settingsOpen = false; features.add(FeatureRoute.Password) },
+                    onAdmin = if (currentMember?.role == "ADMIN") ({ settingsOpen = false; features.add(FeatureRoute.Web(EmbeddedPage.ADMIN)) }) else null,
+                    onWithdrawal = { settingsOpen = false; confirmingWithdrawal = true },
                     onDismiss = { settingsOpen = false },
                     onLogout = {
                         settingsOpen = false
@@ -1115,91 +1120,18 @@ private sealed interface FeatureRoute {
     data object Appeal : FeatureRoute
     data object AccountManagement : FeatureRoute
     data class Transaction(val account: String, val name: String) : FeatureRoute
+    data object Forbidden : FeatureRoute
+    data object Contact : FeatureRoute
+    data object Password : FeatureRoute
+    data object Recover : FeatureRoute
+    data object Demo : FeatureRoute
+    data object TodoReminder : FeatureRoute
+    data class Web(val page: EmbeddedPage, val path: String = page.path) : FeatureRoute
+    data class Transfer(val email: String, val name: String) : FeatureRoute
 }
 
-private data class PostDetail(val post: Post, val previous: Long, val next: Long)
+private fun FeatureRoute.guestAccessible(): Boolean =
+    this == FeatureRoute.Appeal || this == FeatureRoute.Recover || this == FeatureRoute.Demo ||
+        (this is FeatureRoute.Web && !page.authenticated)
 
 private data class AccountHistory(val number: String, val name: String?, val backScreen: Screen)
-
-private fun BoardLoadResponse.toUiPosts(): List<Post> = boards.map { board ->
-    val key = board.id.toString()
-    board.toUiPost(like[key] == true, like_count[key] ?: 0, comment_count[key] ?: 0, board.id in bookmarkedIds)
-}
-
-private fun BoardDetailResponse.toUiDetail(): PostDetail =
-    PostDetail(board.toUiPost(like, like_count, comment_count, bookmarked), previous, next)
-
-private fun RemoteBoard.toUiPost(liked: Boolean, likeCount: Long, commentCount: Long, bookmarked: Boolean): Post = Post(
-    id = id,
-    author = member.name,
-    handle = member.email.substringBefore('@'),
-    content = content,
-    images = img.filter { it.imgSrc.isNotBlank() }.map { AppImage(remoteUrl = it.imgSrc.absoluteServerUrl()) },
-    likeCount = likeCount.toInt(),
-    commentCount = commentCount.toInt(),
-    date = registerTime.replace('T', ' ').take(16),
-    liked = liked,
-    profileUrl = member.profile.absoluteServerUrl(),
-    memberEmail = member.email,
-    bookmarked = bookmarked,
-    visibility = visibility,
-)
-
-private fun Post.toAuthor() = RemoteMember(email = memberEmail, name = author, profile = profileUrl)
-
-private fun RemoteMember.toUiMember(): Member = Member(
-    name = name,
-    handle = email.substringBefore('@'),
-    color = 0xFF2563EB,
-    description = email,
-    profileUrl = profile.absoluteServerUrl(),
-    email = email,
-)
-
-private fun RemoteComment.toUiPostComment(): PostComment = PostComment(
-    id = id,
-    author = member.name,
-    handle = member.email.substringBefore('@'),
-    body = comments,
-    replyCount = replyCount,
-    profileUrl = member.profile.absoluteServerUrl(),
-    authorEmail = member.email,
-)
-
-private fun RemoteReply.toUiPostReply(): PostReply = PostReply(
-    id = id,
-    author = member.name,
-    handle = member.email.substringBefore('@'),
-    body = reply.removePrefix("@${commentMember.name} "),
-    targetAuthor = commentMember.name,
-    profileUrl = member.profile.absoluteServerUrl(),
-    authorEmail = member.email,
-)
-
-private fun RemoteAccount.toUiAccount(): Account = Account(
-    name = name,
-    type = accountTypeName,
-    number = account,
-    amount = "${amount.groupedDigits()}원",
-    detail = when (accountType) {
-        "INSTALLMENT_SAVINGS" -> "연 ${annualInterestRatePercent}% · 매월 ${monthlySavingsDay ?: 1}일 납입"
-        "TIME_DEPOSIT" -> "연 ${annualInterestRatePercent}% · 만기 ${maturityAt?.take(10) ?: "-"}"
-        else -> "자유로운 입출금과 송금"
-    },
-)
-
-private fun RemoteChatRoom.toUiChatRoom(): ChatRoom = ChatRoom(
-    roomId = roomId,
-    name = name,
-    message = lastMessage ?: "아직 메시지가 없습니다",
-    time = lastChatTime?.replace('T', ' ')?.take(16) ?: "",
-    unread = unreadCount.toInt(),
-    color = 0xFF2563EB,
-    profileUrl = participants.firstOrNull()?.profile?.absoluteServerUrl() ?: "",
-)
-
-private fun notificationUrl(value: String): Url? {
-    val site = Url(KwanwooApi.BASE_URL)
-    val url = runCatching { Url(if (value.startsWith('/')) KwanwooApi.BASE_URL + value else value) }.getOrNull()
-    return url?.takeIf { it.protocol == URLProtocol.HTTPS && it.host == site.host && it.port == site.port }
-}

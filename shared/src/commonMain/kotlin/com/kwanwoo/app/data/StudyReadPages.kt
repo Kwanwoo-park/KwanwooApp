@@ -1,9 +1,13 @@
 package com.kwanwoo.app.data
 
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.accept
 import io.ktor.client.request.parameter
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
 
 internal data class SavedBoard(val id: Long, val author: String, val preview: String, val thumbnail: String?)
 internal data class SavedBoardPage(val entries: List<SavedBoard>, val hasNext: Boolean)
@@ -17,26 +21,42 @@ internal data class WeekReview(
     val diaries: List<WeekDiary>,
 )
 
-// These two server views expose same-account data through HTML. Keep the template parsing at the API boundary.
+// These server views expose data through HTML. Keep the template parsing at the API boundary.
 internal suspend fun KwanwooApi.loadSavedBoards(page: Int): SavedBoardPage =
-    parseSavedBoards(loadAccountPage("/board/bookmarks", "page", page), page)
+    parseSavedBoards(loadMemberPage("/board/bookmarks") { parameter("page", page) }.bodyAsText(), page)
 
 internal suspend fun KwanwooApi.loadWeekReview(weeksAgo: Int): WeekReview =
-    parseWeekReview(loadAccountPage("/todo/week", "weeksAgo", weeksAgo))
+    parseWeekReview(loadMemberPage("/todo/week") { parameter("weeksAgo", weeksAgo) }.bodyAsText())
 
-private suspend fun KwanwooApi.loadAccountPage(path: String, key: String, value: Int): String {
-    suspend fun request() = authorizedRequest(path) {
+internal data class MemberContact(val phone: String, val birth: String?)
+
+internal suspend fun KwanwooApi.loadMemberContact(): MemberContact =
+    parseMemberContact(loadMemberPage("/member/updatePhone").bodyAsText())
+
+internal data class TransferRecipient(val account: String, val name: String, val type: String)
+
+internal suspend fun KwanwooApi.loadTransferRecipients(email: String): List<TransferRecipient> {
+    val response = loadMemberPage("/account/transfer") { parameter("email", email) }
+    return response.secureRedirect()?.let(::transferRecipientFromRedirect)?.let(::listOf)
+        ?: parseTransferRecipients(response.bodyAsText())
+}
+
+private suspend fun KwanwooApi.loadMemberPage(path: String, configure: HttpRequestBuilder.() -> Unit = {}): HttpResponse {
+    suspend fun request() = readMemberPage(path) {
         accept(ContentType.Text.Html)
-        parameter(key, value)
+        configure()
     }
     val response = request()
     // The HTML routes redirect an expired access token to login. The mobile account endpoint can rotate it.
-    if (response.call.request.url.encodedPath == "/member/login") {
+    if (response.secureRedirect()?.encodedPath == "/member/login") {
         me()
-        return request().bodyAsText()
+        return request()
     }
-    return response.bodyAsText()
+    return response
 }
+
+private fun HttpResponse.secureRedirect(): Url? = headers[HttpHeaders.Location]
+    ?.takeIf { status.value in 300..399 }?.let(::secureStudyUrl)
 
 private val htmlOptions = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 private val savedCard = Regex("""<article\b[^>]*\bclass="[^"]*\bboard-bookmark-card\b[^"]*"[^>]*>(.*?)</article>""", htmlOptions)
@@ -44,6 +64,39 @@ private val savedId = Regex("""\bdata-board-bookmark="(\d+)"""")
 private val savedAuthor = Regex("""<strong\b[^>]*>(.*?)</strong>""", htmlOptions)
 private val savedPreview = Regex("""<p\b[^>]*\bclass="[^"]*\bboard-bookmark-preview\b[^"]*"[^>]*>(.*?)</p>""", htmlOptions)
 private val savedThumbnail = Regex("""<img\b[^>]*\bsrc="([^"]+)"""", htmlOptions)
+
+internal fun parseMemberContact(html: String): MemberContact {
+    fun readValue(id: String): String {
+        val input = Regex("""<input\s[^>]*\bid="$id"[^>]*>""", htmlOptions).find(html)?.value
+            ?: throw ApiException("회원 정보를 불러오지 못했습니다")
+        return Regex("""\bvalue="([^"]*)"""").textFrom(input)
+    }
+    val phone = readValue("phone").filter { it in '0'..'9' }
+    val birth = readValue("birth").takeIf { it.isNotBlank() && it != "1900-01-01" }
+    return MemberContact(phone, birth)
+}
+
+internal fun transferRecipientFromRedirect(url: Url): TransferRecipient? {
+    if (url.encodedPath != "/account") return null
+    val account = url.parameters["tranAccount"]?.takeIf(::validRecipientAccount) ?: return null
+    return TransferRecipient(account, url.parameters["tranName"].orEmpty(), "")
+}
+
+private val transferRow = Regex("""<form\s+class="account-page-row"[^>]*>(.*?)</form>""", htmlOptions)
+private val transferNumber = Regex("""<input\b[^>]*\bname="tranAccount"\s+value="([^"]+)"[^>]*>""", htmlOptions)
+private val transferName = Regex("""<div\s+class="account-page-name"[^>]*>(.*?)</div>""", htmlOptions)
+private val transferType = Regex("""<div\s+class="account-type-badge"[^>]*>(.*?)</div>""", htmlOptions)
+
+internal fun parseTransferRecipients(html: String): List<TransferRecipient> {
+    if (!html.contains("이체할 상대 계좌를 선택해주세요")) throw ApiException("받는 계좌를 불러오지 못했습니다")
+    return transferRow.findAll(html).mapNotNull { match ->
+        val row = match.groupValues[1]
+        val number = transferNumber.find(row)?.groupValues?.get(1)?.takeIf(::validRecipientAccount) ?: return@mapNotNull null
+        TransferRecipient(number, transferName.textFrom(row), transferType.textFrom(row))
+    }.distinctBy { it.account }.toList()
+}
+
+private fun validRecipientAccount(value: String): Boolean = value.length in 1..32 && value.all { it in '0'..'9' }
 
 internal fun parseSavedBoards(html: String, page: Int): SavedBoardPage {
     if (!html.contains("저장 게시글 페이지")) throw ApiException("저장 게시글을 불러오지 못했습니다")

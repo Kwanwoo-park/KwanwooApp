@@ -1,6 +1,7 @@
 package com.kwanwoo.app.data
 
 import kotlinx.serialization.Serializable
+import kotlin.time.Instant
 
 @Serializable
 data class LoginRequest(val email: String, val password: String)
@@ -93,11 +94,12 @@ data class RemoteComment(
 )
 
 @Serializable
-data class CommentListResponse(
+internal data class BoardInteractionPage<T>(
     val result: Long,
-    val list: List<RemoteComment> = emptyList(),
+    val list: List<T> = emptyList(),
     val totalCount: Long = 0,
     val nextCursor: Int = 0,
+    val following: Map<String, Boolean> = emptyMap(),
 )
 
 @Serializable
@@ -112,14 +114,6 @@ data class RemoteReply(
     val reply: String = "",
     val member: RemoteMember,
     val commentMember: RemoteMember,
-)
-
-@Serializable
-data class ReplyListResponse(
-    val result: Long,
-    val list: List<RemoteReply> = emptyList(),
-    val totalCount: Long = 0,
-    val nextCursor: Int = 0,
 )
 
 @Serializable
@@ -138,14 +132,6 @@ data class RemoteFavorite(
 )
 
 @Serializable
-data class FavoriteListResponse(
-    val result: Long,
-    val list: List<RemoteFavorite> = emptyList(),
-    val totalCount: Long = 0,
-    val nextCursor: Int = 0,
-)
-
-@Serializable
 data class RemoteAccount(
     val account: String,
     val amount: Long = 0,
@@ -156,6 +142,11 @@ data class RemoteAccount(
     val annualInterestRatePercent: Double = 0.0,
     val maturityAt: String? = null,
     val monthlySavingsDay: Int? = null,
+    val monthlySavingsAmount: Long? = null,
+    val savingsSourceAccount: String? = null,
+    val nextSavingsPaymentDate: String? = null,
+    val maturityMonths: Int? = null,
+    val estimatedInterest: Long? = null,
 )
 
 @Serializable
@@ -237,3 +228,14 @@ data class RemoteNotification(
     val registerTime: String = "",
     val updateTime: String? = null,
 )
+
+internal fun serverLocalTime(timestamp: String): Instant? {
+    if (timestamp.isBlank()) return null
+    val localTimestamp = if (timestamp.length == 16) "$timestamp:00" else timestamp
+    // Compare server-local timestamps on the same clock, including fractional seconds.
+    return runCatching { Instant.parse("${localTimestamp}Z") }.getOrNull()
+}
+
+// The server returns a one-based next cursor, with zero marking the last page.
+internal fun nextPageIndex(currentPage: Int, nextCursor: Int?): Int? =
+    nextCursor?.takeIf { it > 0 }?.minus(1)?.takeIf { it > currentPage }

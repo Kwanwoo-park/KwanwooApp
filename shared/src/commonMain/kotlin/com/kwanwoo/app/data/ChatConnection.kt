@@ -4,7 +4,6 @@ import io.ktor.client.call.body
 import io.ktor.client.request.parameter
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
-import io.ktor.http.Url
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
@@ -81,7 +80,7 @@ internal suspend fun KwanwooApi.observeChat(
     // Spring's SockJS endpoint also exposes a raw WebSocket transport.
     withChatSocket {
         val frames = StompReader(incoming)
-        send(stompFrame("CONNECT", mapOf("accept-version" to "1.2", "host" to Url(KwanwooApi.BASE_URL).host)))
+        send(stompFrame("CONNECT", mapOf("accept-version" to "1.2", "host" to studyHost)))
         if (withTimeoutOrNull(10_000) { frames.nextFrame()?.command } != "CONNECTED") {
             throw ApiException("채팅 연결을 시작하지 못했습니다")
         }

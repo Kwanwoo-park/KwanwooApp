@@ -1,5 +1,6 @@
 package com.kwanwoo.app.data
 
+import com.kwanwoo.app.ui.model.PostDiscussionState
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -27,6 +28,83 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class StudyApiTest {
+    @Test
+    fun mobileOAuthOnlyAcceptsTheAppCallback() {
+        assertEquals(OAuthCallback("one+time"), parseOAuthCallback("kwanwooapp://oauth/callback?code=one%2Btime"))
+        assertEquals(OAuthCallback(null), parseOAuthCallback("kwanwooapp://oauth/callback?error=denied"))
+        assertNull(parseOAuthCallback("https://www.kwanwoo.site/oauth/callback?code=unrelated"))
+        assertNull(parseOAuthCallback("kwanwooapp://oauth/other?code=unrelated"))
+    }
+
+    @Test
+    fun favoritePaginationRetainsUniqueMembersAndTheirLatestFollowState() = runTest {
+        val requested = mutableListOf<Int>()
+        val pages = listOf(listOf(1, 2), listOf(2, 3), listOf(4))
+        MockEngine { request ->
+            assertEquals("/api/favorite/list", request.url.encodedPath)
+            assertEquals("19", request.url.parameters["id"])
+            assertEquals("2", request.url.parameters["limit"])
+            val page = requireNotNull(request.url.parameters["cursor"]).toInt().also(requested::add)
+            val list = pages[page].joinToString(",") { id -> """{"id":$id,"member":{"email":"member$id@example.invalid"}}""" }
+            val cursor = if (page < pages.lastIndex) page + 2 else 0
+            respond("""{"result":1,"totalCount":4,"nextCursor":$cursor,"list":[$list],"following":{"2":${page > 0}}}""", headers = jsonHeaders)
+        }.use { engine ->
+            val favorites = KwanwooApi(MemoryTokens(), HttpClient(engine)).loadFavorites(19, limit = 2)
+            assertEquals(listOf(1L, 2L, 3L, 4L), favorites.list.map { it.id })
+            assertEquals(true, favorites.following["2"])
+        }
+        assertEquals(listOf(0, 1, 2), requested)
+        assertNull(nextPageIndex(2, 3))
+        assertNull(nextPageIndex(0, Int.MIN_VALUE))
+    }
+
+    @Test
+    fun discussionReloadPreservesOpenedRepliesAndUpdatesTheParentCountOnDeletion() = runTest {
+        var count = 0
+        var replyRequests = 0
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/comment/list" -> {
+                    assertEquals("19", request.url.parameters["id"])
+                    respond("""{"result":1,"totalCount":1,"list":[{"id":10,"comments":"댓글","replyCount":1,"member":{"name":"작성자"}}]}""", headers = jsonHeaders)
+                }
+                "/api/reply/list" -> {
+                    replyRequests++
+                    assertEquals("10", request.url.parameters["id"])
+                    respond("""{"result":1,"totalCount":1,"list":[{"id":30,"reply":"@작성자 답글","member":{"name":"답글 작성자"},"commentMember":{"name":"작성자"}}]}""", headers = jsonHeaders)
+                }
+                "/api/reply/30" -> {
+                    assertEquals(HttpMethod.Patch, request.method)
+                    respond("""{"result":30}""", headers = jsonHeaders)
+                }
+                "/api/comment/delete" -> {
+                    assertEquals(HttpMethod.Delete, request.method)
+                    assertEquals("19", request.url.parameters["id"])
+                    respond("""{"result":10}""", headers = jsonHeaders)
+                }
+                else -> error("Unexpected discussion request")
+            }
+        }.use { engine ->
+            val discussion = PostDiscussionState(KwanwooApi(MemoryTokens(), HttpClient(engine)), 19, { change -> count = change(count) }) {
+                error("Unexpected logout")
+            }
+            discussion.reload()
+            assertEquals(1, count)
+            discussion.toggleReplies(10)
+            discussion.reload()
+            assertTrue(discussion.comments.single().repliesExpanded)
+            assertEquals("답글", discussion.comments.single().replies.single().body)
+            discussion.toggleReplies(10)
+            discussion.toggleReplies(10)
+            assertEquals(1, replyRequests)
+            assertNull(discussion.changeItem(10, 30, "수정한 답글"))
+            assertEquals("수정한 답글", discussion.comments.single().replies.single().body)
+            assertNull(discussion.changeItem(10, null, null))
+            assertTrue(discussion.comments.isEmpty())
+            assertEquals(0, count)
+        }
+    }
+
     @Test
     fun concurrentUnauthorizedRequestsRotateTheTokenOnce() = runTest {
         val store = MemoryTokens()

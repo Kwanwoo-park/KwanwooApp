@@ -6,19 +6,14 @@ import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
-import io.ktor.http.Url
 import kotlinx.serialization.Serializable
 
 private val roomIdentifier = Regex("[a-zA-Z0-9_-]{1,128}")
-private val serverUrl = Url(KwanwooApi.BASE_URL)
 
 internal fun roomIdFromInvitation(text: String): String? {
     val value = text.trim()
     if (roomIdentifier.matches(value)) return value
-    val url = runCatching { Url(value) }.getOrNull() ?: return null
-    if (url.protocol != serverUrl.protocol || url.host != serverUrl.host || url.port != serverUrl.port || url.user != null ||
-        url.encodedPath != "/chat/chatRoom"
-    ) return null
+    val url = studyUrl(value)?.takeIf { it.encodedPath == "/chat/chatRoom" } ?: return null
     return url.parameters["roomId"]?.takeIf(roomIdentifier::matches)
 }
 

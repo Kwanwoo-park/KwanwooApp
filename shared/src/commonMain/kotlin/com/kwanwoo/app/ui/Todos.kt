@@ -78,6 +78,7 @@ internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () ->
     var changeDate by remember { mutableStateOf<RemoteTodo?>(null) }
     var deleteItem by remember { mutableStateOf<RemoteTodo?>(null) }
 
+    SystemBackHandler(onBack)
     LaunchedEffect(filter, page, refresh) {
         loading = true
         listError = null
@@ -224,7 +225,10 @@ private fun TodoEditorDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(content, { if (it.length <= 255) content = it }, label = { Text("내용") }, enabled = !busy)
-                if (todo == null) TextButton(enabled = !busy, onClick = { showDate = true }) { Text(dueDate ?: "마감일 선택") }
+                if (todo == null) {
+                    TextButton(enabled = !busy, onClick = { showDate = true }) { Text(dueDate ?: "마감일 선택") }
+                    if (dueDate != null) Text("마감일에 미완료 상태면 알림을 받습니다", style = MaterialTheme.typography.bodySmall)
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },

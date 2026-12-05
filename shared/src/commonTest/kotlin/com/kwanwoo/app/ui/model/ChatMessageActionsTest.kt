@@ -1,5 +1,6 @@
 package com.kwanwoo.app.ui.model
 
+import com.kwanwoo.app.data.serverLocalTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -25,10 +26,10 @@ class ChatMessageActionsTest {
     @Test
     fun adminCanDeleteOlderMessagesAndEditRecentMessagesFromOthers() {
         val otherMessage = message.copy(mine = false)
-        val recent = parseChatTime("2026-12-02T19:29:59")
+        val recent = serverLocalTime("2026-12-02T19:29:59")
         assertEquals(ChatMessageActions(false, false), otherMessage.availableActions(isAdmin = false, serverNow = recent))
         assertEquals(ChatMessageActions(true, true), otherMessage.availableActions(isAdmin = true, serverNow = recent))
-        val old = parseChatTime("2026-12-03T19:00")
+        val old = serverLocalTime("2026-12-03T19:00")
         assertEquals(ChatMessageActions(false, true), otherMessage.availableActions(isAdmin = true, serverNow = old))
     }
 
@@ -43,8 +44,8 @@ class ChatMessageActionsTest {
 
     @Test
     fun serverReadTimestampCanOmitZeroSeconds() {
-        assertEquals(Instant.parse("2026-12-02T19:00:00Z"), parseChatTime("2026-12-02T19:00"))
+        assertEquals(Instant.parse("2026-12-02T19:00:00Z"), serverLocalTime("2026-12-02T19:00"))
     }
 
-    private fun actionsAt(timestamp: String) = message.availableActions(isAdmin = false, serverNow = parseChatTime(timestamp))
+    private fun actionsAt(timestamp: String) = message.availableActions(isAdmin = false, serverNow = serverLocalTime(timestamp))
 }

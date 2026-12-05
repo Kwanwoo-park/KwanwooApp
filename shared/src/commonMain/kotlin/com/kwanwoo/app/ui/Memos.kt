@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -50,11 +51,13 @@ import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MemoColor
+import com.kwanwoo.app.data.MemoPage
 import com.kwanwoo.app.data.MemoRequest
 import com.kwanwoo.app.data.RemoteMemo
 import com.kwanwoo.app.data.RemoteMemoSummary
 import com.kwanwoo.app.data.createMemo
 import com.kwanwoo.app.data.deleteMemo
+import com.kwanwoo.app.data.groupedDigits
 import com.kwanwoo.app.data.loadMemo
 import com.kwanwoo.app.data.loadMemoStatus
 import com.kwanwoo.app.data.loadMemos
@@ -77,7 +80,7 @@ internal fun MemoScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () 
     var color by remember { mutableStateOf<MemoColor?>(null) }
     var page by remember(query, pinnedOnly, color) { mutableIntStateOf(0) }
     var memoList by remember(query, pinnedOnly, color) { mutableStateOf(emptyList<RemoteMemoSummary>()) }
-    var hasNext by remember(query, pinnedOnly, color) { mutableStateOf(false) }
+    var lastPage by remember(query, pinnedOnly, color) { mutableStateOf<MemoPage?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var opening by remember { mutableStateOf(false) }
@@ -103,7 +106,7 @@ internal fun MemoScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () 
             if (page == 0 && query.isNotBlank()) delay(250)
             val result = api.loadMemos(query.trim(), pinnedOnly, color, page)
             memoList = if (page == 0) result.content else (memoList + result.content).distinctBy { it.id }
-            hasNext = result.page + 1 < result.totalPages
+            lastPage = result
         } catch (exception: Exception) {
             error = exception.requestError("메모를 불러오지 못했습니다", onUnauthorized)
         } finally {
@@ -115,10 +118,15 @@ internal fun MemoScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () 
         AppHeader(
             title = "개인 메모",
             leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
-            trailing = { TextButton(enabled = !opening, onClick = { editorOpen = true }) { Text("새 메모") } },
+            trailing = {
+                IconButton(enabled = !loading && !opening, onClick = { page = 0; refresh++ }) {
+                    Icon(Icons.Outlined.Refresh, "메모 목록 새로고침")
+                }
+                TextButton(enabled = !opening, onClick = { editorOpen = true }) { Text("새 메모") }
+            },
         )
         OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true,
+            value = query, onValueChange = { if (it.length <= 200) query = it }, singleLine = true,
             label = { Text("메모 검색") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,6 +134,14 @@ internal fun MemoScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () 
             items(MemoColor.entries) { option ->
                 MemoColorChip(option, color == option) { color = if (color == option) null else option }
             }
+        }
+        lastPage?.let { result ->
+            val counts = listOfNotNull(
+                result.totalCount?.let { "전체 ${it.groupedDigits()}개" },
+                result.pinnedCount?.let { "고정 ${it.groupedDigits()}개" },
+                result.matchedCount?.takeIf { query.isNotBlank() || pinnedOnly || color != null }?.let { "검색 결과 ${it.groupedDigits()}개" },
+            )
+            if (counts.isNotEmpty()) Text(counts.joinToString(" · "), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium)
         }
         if (loading || opening) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let {
@@ -164,7 +180,7 @@ internal fun MemoScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () 
                     }
                 }
             }
-            if (hasNext && !loading && error == null) item {
+            if (lastPage?.let { it.page + 1 < it.totalPages } == true && !loading && error == null) item {
                 TextButton(onClick = { page++ }, modifier = Modifier.fillMaxWidth()) { Text("더 보기") }
             }
         }
@@ -333,7 +349,11 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
                 Text("저장됨", style = MaterialTheme.typography.labelMedium)
             }
             OutlinedTextField(fields.title, { if (it.length <= 120) fields = fields.copy(title = it) }, label = { Text("제목") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(fields.content, { if (it.length <= 20_000) fields = fields.copy(content = it) }, label = { Text("본문") }, modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp))
+            OutlinedTextField(
+                fields.content, { if (it.length <= 20_000) fields = fields.copy(content = it) },
+                label = { Text("본문") }, supportingText = { Text("${fields.content.length.toLong().groupedDigits()} / 20,000자") },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp),
+            )
             val canChangeSettings = !writeInProgress && !conflict
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { FilterChip(fields.pinned, { changeSettings(fields.copy(pinned = !fields.pinned)) }, enabled = canChangeSettings, label = { Text("고정") }) }
