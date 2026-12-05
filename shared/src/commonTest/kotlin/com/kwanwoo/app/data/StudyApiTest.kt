@@ -1,6 +1,7 @@
 package com.kwanwoo.app.data
 
 import com.kwanwoo.app.ui.model.PostDiscussionState
+import com.kwanwoo.app.ui.model.toUiPostComment
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -13,6 +14,8 @@ import io.ktor.http.headersOf
 import io.ktor.websocket.Frame
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,6 +26,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -56,6 +60,30 @@ class StudyApiTest {
         assertEquals(listOf(0, 1, 2), requested)
         assertNull(nextPageIndex(2, 3))
         assertNull(nextPageIndex(0, Int.MIN_VALUE))
+    }
+
+    @Test
+    fun commentsDecodeProjectedAuthorsAndReplyCountsWhenAnAuthorIsMissing() = runTest {
+        MockEngine { request ->
+            assertEquals("/api/comment/list", request.url.encodedPath)
+            assertEquals("19", request.url.parameters["id"])
+            assertEquals("0", request.url.parameters["cursor"])
+            respond(
+                """{"result":2,"totalCount":2,"nextCursor":0,"list":[
+                    {"id":10,"comments":"첫 댓글","member":{"name":"작성자","email":"member@example.invalid"},"replyCount":3},
+                    {"id":11,"comments":"둘째 댓글","member":null,"replyCount":1}
+                ]}""",
+                headers = jsonHeaders,
+            )
+        }.use { engine ->
+            val comments = KwanwooApi(MemoryTokens(), HttpClient(engine)).loadComments(19).list.map { it.toUiPostComment() }
+            assertEquals(listOf(3, 1), comments.map { it.replyCount })
+            assertEquals("작성자", comments.first().author)
+            assertEquals("member@example.invalid", comments.first().authorEmail)
+            assertEquals("알 수 없는 회원", comments.last().author)
+            assertEquals("", comments.last().authorEmail)
+            assertEquals("둘째 댓글", comments.last().body)
+        }
     }
 
     @Test
@@ -102,6 +130,43 @@ class StudyApiTest {
             assertNull(discussion.changeItem(10, null, null))
             assertTrue(discussion.comments.isEmpty())
             assertEquals(0, count)
+        }
+    }
+
+    @Test
+    fun returningToDiscussionCanRetryAnInterruptedReplyLoad() = runTest {
+        val replyStarted = CompletableDeferred<Unit>()
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/comment/list" -> respond(
+                    """{"result":1,"totalCount":1,"list":[{"id":10,"comments":"댓글","replyCount":1,"member":{"name":"작성자"}}]}""",
+                    headers = jsonHeaders,
+                )
+                "/api/reply/list" -> {
+                    if (replyStarted.complete(Unit)) awaitCancellation()
+                    respond(
+                        """{"result":1,"totalCount":1,"list":[{"id":30,"reply":"답글","member":{"name":"답글 작성자","email":"reply@example.invalid"},"commentMember":{"name":"작성자"}}]}""",
+                        headers = jsonHeaders,
+                    )
+                }
+                else -> error("Unexpected discussion request")
+            }
+        }.use { engine ->
+            val discussion = PostDiscussionState(KwanwooApi(MemoryTokens(), HttpClient(engine)), 19, {}) {
+                error("Unexpected logout")
+            }
+            discussion.reload()
+            val firstLoad = async { discussion.toggleReplies(10) }
+            replyStarted.await()
+            assertTrue(discussion.comments.single().repliesLoading)
+            firstLoad.cancelAndJoin()
+            assertFalse(discussion.comments.single().repliesLoading)
+            assertFalse(discussion.comments.single().repliesExpanded)
+            discussion.reload()
+            discussion.toggleReplies(10)
+            val reply = discussion.comments.single().replies.single()
+            assertEquals("reply@example.invalid", reply.authorEmail)
+            assertEquals("답글 작성자", reply.author)
         }
     }
 

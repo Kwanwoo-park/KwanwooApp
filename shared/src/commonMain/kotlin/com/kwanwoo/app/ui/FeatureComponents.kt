@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,7 +29,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.ApiException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -100,9 +102,62 @@ internal fun FeatureField(
 
 internal data class FeatureItems<T>(val entries: List<T>, val nextPage: Int?)
 
+internal class FeaturePagerState<T>(
+    val listState: LazyListState = LazyListState(),
+    initialItems: FeatureItems<T> = FeatureItems(emptyList(), 0),
+    loadImmediately: Boolean = true,
+) {
+    class Request(val page: Int)
+
+    private val records = mutableStateListOf<T>().apply { addAll(initialItems.entries) }
+    val entries: List<T> get() = records
+    var nextPage by mutableStateOf(initialItems.nextPage.takeUnless { loadImmediately })
+        private set
+    var request by mutableStateOf(initialItems.nextPage?.takeIf { loadImmediately }?.let(::Request))
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    val loading: Boolean get() = request != null && error == null
+
+    fun loadMore() {
+        if (request == null) request = nextPage?.let(::Request)
+    }
+
+    fun retry() {
+        val failedRequest = request ?: return
+        if (error == null) return
+        error = null
+        request = Request(failedRequest.page)
+    }
+
+    suspend fun load(
+        pending: Request,
+        key: (T) -> Any,
+        onUnauthorized: () -> Unit,
+        fetch: suspend (Int) -> FeatureItems<T>,
+    ): Boolean {
+        if (request !== pending) return false
+        error = null
+        val result = try {
+            fetch(pending.page)
+        } catch (exception: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (request === pending) error = exception.requestError("목록을 불러오지 못했습니다", onUnauthorized)
+            return false
+        }
+        currentCoroutineContext().ensureActive()
+        if (request !== pending) return false
+        val loadedKeys = records.mapTo(mutableSetOf(), key)
+        records.addAll(result.entries.filter { loadedKeys.add(key(it)) })
+        nextPage = result.nextPage?.takeIf { it > pending.page }
+        request = null
+        return true
+    }
+}
+
 @Composable
 internal fun <T> FeaturePager(
-    source: Any?,
+    state: FeaturePagerState<T>,
     emptyMessage: String,
     onUnauthorized: () -> Unit,
     key: (T) -> Any,
@@ -110,38 +165,24 @@ internal fun <T> FeaturePager(
     onLoaded: ((List<T>) -> Unit)? = null,
     itemContent: @Composable (T) -> Unit,
 ) {
-    val entries = remember(source) { mutableStateListOf<T>() }
-    var page by remember(source) { mutableIntStateOf(0) }
-    var retry by remember(source) { mutableIntStateOf(0) }
-    var next by remember(source) { mutableStateOf<Int?>(null) }
-    var loading by remember(source) { mutableStateOf(true) }
-    var error by remember(source) { mutableStateOf<String?>(null) }
-    LaunchedEffect(source, page, retry) {
-        loading = true
-        error = null
-        try {
-            val result = load(page)
-            val loadedKeys = entries.mapTo(mutableSetOf(), key)
-            entries.addAll(result.entries.filter { loadedKeys.add(key(it)) })
-            onLoaded?.invoke(entries.toList())
-            next = result.nextPage?.takeIf { it > page }
-        } catch (exception: Exception) {
-            error = exception.requestError("목록을 불러오지 못했습니다", onUnauthorized)
-        } finally {
-            loading = false
+    val pending = state.request
+    LaunchedEffect(state, pending) {
+        if (pending != null && state.load(pending, key, onUnauthorized, load)) {
+            onLoaded?.invoke(state.entries.toList())
         }
     }
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = state.listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(entries, key = key) { itemContent(it) }
-        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (error != null) item { FeatureError(error) { retry++ } }
-        if (!loading && error == null && entries.isEmpty()) item { Text(emptyMessage) }
-        if (!loading && error == null && next != null) item {
-            TextButton(onClick = { next?.let { page = it } }) { Text("더 보기") }
+        items(state.entries, key = key) { itemContent(it) }
+        if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (state.error != null) item { FeatureError(state.error, state::retry) }
+        if (!state.loading && state.error == null && state.entries.isEmpty()) item { Text(emptyMessage) }
+        if (!state.loading && state.error == null && state.nextPage != null) item {
+            TextButton(onClick = state::loadMore) { Text("더 보기") }
         }
     }
 }
@@ -156,6 +197,7 @@ internal fun ConfirmFeatureAction(
     action: suspend () -> Unit,
     onSuccess: () -> Unit,
     onUnconfirmed: (() -> Unit)? = null,
+    content: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -165,6 +207,7 @@ internal fun ConfirmFeatureAction(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                content?.invoke()
                 message?.let { Text(it) }
                 FeatureError(error)
             }

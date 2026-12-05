@@ -39,7 +39,7 @@ internal fun SavedBoardsScreen(api: KwanwooApi, onBack: () -> Unit, onOpen: (Lon
     var revision by remember { mutableIntStateOf(0) }
     var removing by remember { mutableStateOf<SavedBoard?>(null) }
     FeaturePage("저장한 게시글", onBack) {
-        FeaturePager(revision, "저장한 게시글이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
+        FeaturePager(remember(revision) { FeaturePagerState() }, "저장한 게시글이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
             val result = api.loadSavedBoards(page)
             FeatureItems(result.entries, (page + 1).takeIf { result.hasNext })
         }) { item ->

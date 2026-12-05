@@ -89,7 +89,7 @@ data class BookmarkResponse(val saved: Boolean)
 data class RemoteComment(
     val id: Long,
     val comments: String = "",
-    val member: RemoteMember,
+    val member: RemoteMember? = null,
     val replyCount: Int = 0,
 )
 

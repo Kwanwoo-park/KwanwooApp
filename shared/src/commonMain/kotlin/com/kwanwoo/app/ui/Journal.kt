@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -13,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.data.BoardVisibility
 import com.kwanwoo.app.data.BookReviewDraft
+import com.kwanwoo.app.data.COLLECTION_PAGE_SIZE
 import com.kwanwoo.app.data.CollectionDraft
 import com.kwanwoo.app.data.DiaryDraft
 import com.kwanwoo.app.data.DiaryImage
@@ -54,6 +57,7 @@ import com.kwanwoo.app.data.safeHttpLink
 import com.kwanwoo.app.data.MAX_ATTACHMENTS
 import com.kwanwoo.app.data.PhotoAttachment
 import com.kwanwoo.app.data.RemoteBookReview
+import com.kwanwoo.app.data.RemoteCollection
 import com.kwanwoo.app.data.RemoteDiary
 import com.kwanwoo.app.data.absoluteServerUrl
 import com.kwanwoo.app.data.deleteBookReview
@@ -79,23 +83,48 @@ internal fun DiaryScreen(api: KwanwooApi, memberId: Long, initialId: Long?, onBa
     var creating by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
+    var revision by remember { mutableIntStateOf(0) }
+    val pager = remember(query, revision) { FeaturePagerState<RemoteDiary>() }
+    var totalCount by remember(pager) { mutableStateOf<Long?>(null) }
+
+    fun closeEditor() {
+        if (initialId != null) onBack()
+        else {
+            creating = false
+            selected = null
+        }
+    }
     if (creating || selected != null) {
-        DiaryEditor(api, memberId, selected, onBack = {
-            if (initialId != null) onBack()
-            else {
-                creating = false
-                selected = null
-            }
-        }, onUnauthorized)
+        DiaryEditor(api, memberId, selected, onBack = ::closeEditor, onChanged = {
+            revision++
+            closeEditor()
+        }, onUnauthorized = onUnauthorized)
         return
     }
 
     FeaturePage("일기", onBack, trailing = { TextButton(onClick = { creating = true }) { Text("일기 쓰기") } }) {
-        FeatureSearch(searchText, { searchText = it }, "제목 검색") { query = searchText.trim() }
-        FeaturePager(query, "작성한 일기가 없습니다", onUnauthorized, key = { it.id }, load = { page ->
-            val result = api.loadDiaries(query, page)
-            FeatureItems(result.diaries, result.nextPage.takeIf { result.hasNext })
-        }) { entry ->
+        FeatureSearch(searchText, { searchText = it }, "제목 검색", onClear = {
+            searchText = ""
+            query = ""
+        }) { query = searchText.trim() }
+        totalCount?.let { count ->
+            Text(
+                if (query.isEmpty()) "일기 ${count}개" else "검색 결과 ${count}개",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        FeaturePager(
+            pager,
+            if (query.isEmpty()) "작성한 일기가 없습니다" else "제목이 일치하는 일기가 없습니다",
+            onUnauthorized,
+            key = { it.id },
+            load = { page ->
+                val result = api.loadDiaries(query, page)
+                totalCount = result.totalCount
+                FeatureItems(result.diaries, result.nextPage.takeIf { result.hasNext })
+            },
+        ) { entry ->
             JournalRow(entry.title, "${entry.registerTime.take(10)} · ${if (entry.visibility == BoardVisibility.PRIVATE) "비공개" else "공개"}") {
                 selected = entry.id
             }
@@ -104,7 +133,14 @@ internal fun DiaryScreen(api: KwanwooApi, memberId: Long, initialId: Long?, onBa
 }
 
 @Composable
-private fun DiaryEditor(api: KwanwooApi, memberId: Long, id: Long?, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+private fun DiaryEditor(
+    api: KwanwooApi,
+    memberId: Long,
+    id: Long?,
+    onBack: () -> Unit,
+    onChanged: () -> Unit,
+    onUnauthorized: () -> Unit,
+) {
     var diary by remember(id) { mutableStateOf<RemoteDiary?>(null) }
     var retry by remember(id) { mutableIntStateOf(0) }
     var error by remember(id) { mutableStateOf<String?>(null) }
@@ -207,7 +243,7 @@ private fun DiaryEditor(api: KwanwooApi, memberId: Long, id: Long?, onBack: () -
                         }
                         api.saveDiary(DiaryDraft(id, title.trim(), body, visibility, images.toList()))
                         draft.clear()
-                        onBack()
+                        onChanged()
                     } catch (exception: Exception) {
                         error = exception.requestError("일기를 저장하지 못했습니다", onUnauthorized)
                     } finally {
@@ -227,7 +263,10 @@ private fun DiaryEditor(api: KwanwooApi, memberId: Long, id: Long?, onBack: () -
     if (confirmDelete && id != null) ConfirmFeatureAction(
         "이 일기를 삭제할까요?", confirmLabel = "삭제",
         onDismiss = { confirmDelete = false }, onUnauthorized = onUnauthorized, action = { api.deleteDiary(id) },
-        onSuccess = { draft.clear(); onBack() },
+        onSuccess = {
+            draft.clear()
+            onChanged()
+        },
     )
     preview?.let { ImagePreview(it) { preview = null } }
 }
@@ -237,49 +276,107 @@ internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, o
     var creating by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<Long>()) }
-    var deleting by remember { mutableStateOf(false) }
-    var revision by remember { mutableIntStateOf(0) }
+    var deletion by remember { mutableStateOf<List<RemoteCollection>?>(null) }
+    var pager by remember { mutableStateOf(FeaturePagerState<RemoteCollection>()) }
     if (creating) {
-        CollectionEditor(api, { creating = false }, { revision++; creating = false }, onUnauthorized)
+        CollectionEditor(api, { creating = false }, {
+            pager = FeaturePagerState()
+            creating = false
+            selecting = false
+            selected = emptySet()
+        }, onUnauthorized)
         return
     }
-    FeaturePage("컬렉션", onBack, trailing = { TextButton(onClick = { creating = true }) { Text("추가") } }) {
+    val count = if (pager.loading && pager.entries.isEmpty()) null
+        else if (pager.nextPage != null || pager.error != null) "불러온 소장본 ${pager.entries.size}개"
+        else "소장본 ${pager.entries.size}개"
+    FeaturePage("컬렉션", onBack, subtitle = count, trailing = {
+        TextButton(onClick = { creating = true }) { Text("추가") }
+    }) {
         Row(Modifier.padding(horizontal = 16.dp)) {
             TextButton(onClick = { selecting = !selecting; selected = emptySet() }) { Text(if (selecting) "선택 취소" else "선택") }
-            if (selecting) TextButton(enabled = selected.isNotEmpty(), onClick = { deleting = true }) {
-                Text("${selected.size}개 삭제")
+            if (selecting) {
+                TextButton(enabled = selected.isNotEmpty() && !pager.loading, onClick = {
+                    if (!pager.loading) {
+                        deletion = pager.entries.filter { it.id in selected }.takeIf { it.isNotEmpty() }
+                    }
+                }) { Text("${selected.size}개 삭제") }
             }
         }
-        FeaturePager(revision, "저장한 컬렉션이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
+        FeaturePager(pager, "아직 소장본이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
             val result = api.loadCollection(page)
-            FeatureItems(result.collection, nextPageIndex(page, result.nextCursor))
+            FeatureItems(result.collection, result.nextPage(page))
         }) { item ->
             val link = item.url?.let(::safeHttpLink)
+            val title = item.description.ifBlank { "소장본" }
             val toggle = { selected = if (item.id in selected) selected - item.id else selected + item.id }
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(
-                    Modifier.fillMaxWidth().clickable(enabled = selecting || link != null) {
-                        if (selecting) toggle() else link?.let(openExternal)
-                    }.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (selecting) Checkbox(item.id in selected, onCheckedChange = { toggle() })
-                    item.imgSrc?.takeIf { it.isNotBlank() }?.let {
-                        AsyncImage(it.absoluteServerUrl(), "컬렉션 사진", Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f).clickable(enabled = selecting || link != null) {
+                            if (selecting) toggle() else link?.let(openExternal)
+                        }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (selecting) Checkbox(item.id in selected, onCheckedChange = { toggle() })
+                        item.imgSrc?.takeIf { it.isNotBlank() }?.let {
+                            AsyncImage(it.absoluteServerUrl(), "컬렉션 사진", Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(title, style = MaterialTheme.typography.titleMedium)
+                            if (link != null) Text(link, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(item.description, style = MaterialTheme.typography.titleMedium)
-                        if (link != null) Text(link, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    if (!selecting) {
+                        IconButton(enabled = !pager.loading, onClick = {
+                            if (!pager.loading) deletion = listOf(item)
+                        }) {
+                            Icon(Icons.Outlined.DeleteOutline, "$title 삭제", tint = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
         }
     }
-    if (deleting) ConfirmFeatureAction(
-        "선택한 컬렉션을 삭제할까요?", confirmLabel = "삭제", onDismiss = { deleting = false },
-        onUnauthorized = onUnauthorized, action = { api.deleteCollections(selected.toList()) },
-        onSuccess = { deleting = false; selected = emptySet(); selecting = false; revision++ },
+    deletion?.let { items ->
+        val item = items.singleOrNull()
+        val ids = items.mapTo(linkedSetOf()) { it.id }
+        ConfirmFeatureAction(
+            title = if (item != null) "이 소장본을 삭제할까요?" else "소장본 ${ids.size}개를 삭제할까요?",
+            message = item?.description?.trim()?.ifEmpty { "선택한 소장본" },
+            confirmLabel = "삭제",
+            onDismiss = { deletion = null },
+            onUnauthorized = onUnauthorized,
+            action = { api.deleteCollections(ids.toList()) },
+            onSuccess = {
+                pager = pager.afterCollectionDeletion(ids)
+                selected = emptySet()
+                selecting = false
+                deletion = null
+            },
+            content = {
+                item?.imgSrc?.takeIf { it.isNotBlank() }?.let {
+                    AsyncImage(
+                        it.absoluteServerUrl(), "삭제할 소장본 미리보기",
+                        Modifier.fillMaxWidth().height(144.dp), contentScale = ContentScale.Fit,
+                    )
+                }
+            },
+        )
+    }
+}
+
+internal fun FeaturePagerState<RemoteCollection>.afterCollectionDeletion(
+    ids: Set<Long>,
+): FeaturePagerState<RemoteCollection> {
+    val remaining = entries.filterNot { it.id in ids }
+    // Deletions shift rows into the last partly loaded page.
+    val resumePage = nextPage?.let { remaining.size / COLLECTION_PAGE_SIZE }
+    return FeaturePagerState(
+        listState = listState,
+        initialItems = FeatureItems(remaining, resumePage),
+        loadImmediately = remaining.isEmpty(),
     )
 }
 
@@ -351,7 +448,7 @@ internal fun BookReviewsScreen(api: KwanwooApi, isAdmin: Boolean, onBack: () -> 
             TextButton(onClick = { creating = true }) { Text("작성") }
         }) else null) {
             FeatureSearch(searchText, { searchText = it }, "독후감·책 검색") { query = searchText.trim() }
-            FeaturePager(query to revision, "표시할 독후감이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
+            FeaturePager(remember(query, revision) { FeaturePagerState() }, "표시할 독후감이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
                 val result = api.loadBookReviews(query, page)
                 FeatureItems(result.reviews, (result.page + 1).takeIf { result.hasNext })
             }) { review ->
@@ -468,10 +565,19 @@ private fun BookReviewEditor(
 }
 
 @Composable
-private fun FeatureSearch(value: String, onChange: (String) -> Unit, label: String, onSearch: () -> Unit) {
+private fun FeatureSearch(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    onClear: (() -> Unit)? = null,
+    onSearch: () -> Unit,
+) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         FeatureField(value, onChange, label, 200)
-        TextButton(onClick = onSearch, modifier = Modifier.align(Alignment.End)) { Text("검색") }
+        Row(Modifier.align(Alignment.End)) {
+            if (onClear != null) TextButton(onClick = onClear) { Text("초기화") }
+            TextButton(onClick = onSearch) { Text("검색") }
+        }
     }
 }
 

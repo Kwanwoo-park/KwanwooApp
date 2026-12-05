@@ -54,11 +54,11 @@ internal fun RemoteMember.toUiMember(): Member = Member(
 
 internal fun RemoteComment.toUiPostComment(): PostComment = PostComment(
     id = id,
-    author = member.name,
+    author = member?.name.orEmpty().ifBlank { "알 수 없는 회원" },
     body = comments,
     replyCount = replyCount,
-    profileUrl = member.profile.absoluteServerUrl(),
-    authorEmail = member.email,
+    profileUrl = member?.profile?.absoluteServerUrl().orEmpty(),
+    authorEmail = member?.email.orEmpty(),
 )
 
 internal fun RemoteReply.toUiPostReply(): PostReply = PostReply(

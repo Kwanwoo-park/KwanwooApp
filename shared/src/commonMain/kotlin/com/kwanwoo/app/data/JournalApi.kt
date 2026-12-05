@@ -20,7 +20,12 @@ internal data class RemoteDiary(
 )
 
 @Serializable
-internal data class DiaryPage(val diaries: List<RemoteDiary>, val hasNext: Boolean, val nextPage: Int)
+internal data class DiaryPage(
+    val diaries: List<RemoteDiary>,
+    val hasNext: Boolean,
+    val nextPage: Int,
+    val totalCount: Long? = null,
+)
 
 @Serializable
 private data class DiaryDetail(val diary: RemoteDiary)
@@ -63,7 +68,17 @@ internal suspend fun KwanwooApi.uploadDiaryPhotos(photos: List<PhotoAttachment>)
 internal data class RemoteCollection(val id: Long, val description: String = "", val imgSrc: String? = null, val url: String? = null)
 
 @Serializable
-internal data class CollectionPage(val collection: List<RemoteCollection>, val nextCursor: Int)
+internal data class CollectionPage(
+    val collection: List<RemoteCollection> = emptyList(),
+    val nextCursor: Int = 0,
+    val result: Long,
+    val message: String? = null,
+) {
+    fun nextPage(currentPage: Int): Int? =
+        nextPageIndex(currentPage, nextCursor)?.takeIf { collection.size >= COLLECTION_PAGE_SIZE }
+}
+
+internal const val COLLECTION_PAGE_SIZE = 30
 
 @Serializable
 internal data class CollectionDraft(val description: String, val imgSrc: String, val url: String)
@@ -71,8 +86,15 @@ internal data class CollectionDraft(val description: String, val imgSrc: String,
 @Serializable
 private data class CollectionUpload(val imgSrc: String)
 
-internal suspend fun KwanwooApi.loadCollection(page: Int): CollectionPage =
-    authorizedRequest("/api/collection/load") { parameter("cursor", page) }.body()
+internal suspend fun KwanwooApi.loadCollection(page: Int): CollectionPage {
+    val response = authorizedRequest("/api/collection/load") {
+        parameter("cursor", page)
+        parameter("limit", COLLECTION_PAGE_SIZE)
+    }
+    val data = response.body<CollectionPage>()
+    if (data.result <= 0) throw ApiException(data.message ?: "소장본을 불러오지 못했습니다", response.status.value)
+    return data
+}
 
 internal suspend fun KwanwooApi.saveCollection(draft: CollectionDraft) {
     authorizedPost("/api/collection/save/collection", draft)
@@ -82,7 +104,9 @@ internal suspend fun KwanwooApi.uploadCollectionPhoto(photo: PhotoAttachment): S
     uploadPhotos("/api/collection/save/img", listOf(photo)).body<CollectionUpload>().imgSrc
 
 internal suspend fun KwanwooApi.deleteCollections(ids: List<Long>) {
-    authorizedRequest("/api/collection/delete", HttpMethod.Delete) { setBody(ids) }
+    val response = authorizedRequest("/api/collection/delete", HttpMethod.Delete) { setBody(ids) }
+    val result = response.body<ResultResponse>()
+    if (result.result <= 0) throw ApiException(result.message ?: "소장본을 삭제하지 못했습니다", response.status.value)
 }
 
 @Serializable

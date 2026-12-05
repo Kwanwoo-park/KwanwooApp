@@ -1,5 +1,8 @@
 package com.kwanwoo.app.data
 
+import com.kwanwoo.app.ui.FeatureItems
+import com.kwanwoo.app.ui.FeaturePagerState
+import com.kwanwoo.app.ui.afterCollectionDeletion
 import com.kwanwoo.app.ui.isVoicePage
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -20,6 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class StudyFeaturesApiTest {
@@ -87,6 +91,15 @@ class StudyFeaturesApiTest {
     }
 
     @Test
+    fun appealEmailValidationAcceptsAliasesAndRejectsMalformedAddresses() {
+        assertTrue(isValidAppealEmail("First.Last+appeal@sub.example.invalid"))
+        listOf("", "@", "member@", "@example.invalid", "member@@example.invalid", "mem ber@example.invalid",
+            "member..name@example.invalid", "member@example..invalid", "member@-example.invalid",
+            "${"a".repeat(65)}@example.invalid",
+        ).forEach { address -> assertFalse(isValidAppealEmail(address), address) }
+    }
+
+    @Test
     fun guestAppealRetainsTheVerificationSessionWithoutAnAccessToken() = runTest {
         val email = "member@example.invalid"
         MockEngine { request ->
@@ -97,7 +110,7 @@ class StudyFeaturesApiTest {
             when (request.url.encodedPath) {
                 "/api/appeal/verification/send" -> {
                     assertNull(request.headers[HttpHeaders.Cookie])
-                    respond("""{"result":1}""", headers = headersOf(
+                    respond("""{"result":1,"expiresInSeconds":300,"message":"차단된 계정의 이메일이라면 인증번호가 발송됩니다"}""", headers = headersOf(
                         HttpHeaders.ContentType to listOf("application/json"),
                         HttpHeaders.SetCookie to listOf("JSESSIONID=verification-session; Path=/; HttpOnly"),
                     ))
@@ -105,20 +118,144 @@ class StudyFeaturesApiTest {
                 "/api/appeal/verification/verify" -> {
                     assertEquals("JSESSIONID=verification-session", request.headers[HttpHeaders.Cookie])
                     assertEquals("012345", body.getValue("code").jsonPrimitive.content)
-                    respond("""{"result":1,"verificationToken":"verified"}""", headers = jsonHeaders)
+                    respond("""{"result":1,"verificationToken":"verified","message":"이메일 인증이 완료되었습니다"}""", headers = jsonHeaders)
                 }
                 "/api/appeal" -> {
                     assertEquals("verified", body.getValue("verificationToken").jsonPrimitive.content)
                     assertEquals("정정 요청", body.getValue("title").jsonPrimitive.content)
-                    respond("""{"result":8}""", headers = jsonHeaders)
+                    assertEquals("검토를 요청합니다", body.getValue("content").jsonPrimitive.content)
+                    assertFalse("sanctionId" in body)
+                    respond("""{"result":8,"message":"상소문이 접수되었습니다","appeal":{"id":8}}""", headers = jsonHeaders)
                 }
                 else -> error("Unexpected appeal request")
             }
         }.use { engine ->
             val guest = GuestAppeal(KwanwooApi(tokenStore, HttpClient(engine)))
-            assertEquals(1L, guest.sendCode(email).result)
-            val token = guest.verify(email, "012345")
-            guest.submit(AppealDraft("정정 요청", "검토를 요청합니다", email = email, verificationToken = token))
+            val receipt = guest.sendCode(email)
+            assertEquals(300L, receipt.expiresInSeconds)
+            assertEquals("차단된 계정의 이메일이라면 인증번호가 발송됩니다", receipt.message)
+            val proof = guest.verify(email, "012345")
+            assertEquals("이메일 인증이 완료되었습니다", proof.message)
+            val result = guest.submit(AppealDraft("정정 요청", "검토를 요청합니다", email, proof.verificationToken))
+            assertEquals(8L, result.result)
+            assertEquals("상소문이 접수되었습니다", result.message)
+        }
+    }
+
+    @Test
+    fun signedInMembersCanReadTheirAppealHistory() = runTest {
+        MockEngine { request ->
+            assertEquals(HttpMethod.Get, request.method)
+            assertEquals("/api/appeal/context", request.url.encodedPath)
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            respond(
+                """{"result":10,"memberEmail":"member@example.invalid","sanctions":[],"appeals":[{"id":8,"title":"정정 요청","content":"검토 요청","status":"PENDING"}]}""",
+                headers = jsonHeaders,
+            )
+        }.use { engine ->
+            val history = KwanwooApi(tokenStore, HttpClient(engine)).loadAppealContext()
+            assertEquals("member@example.invalid", history.memberEmail)
+            assertEquals("PENDING", history.appeals.single().status)
+        }
+    }
+
+    @Test
+    fun diaryListAndTitleSearchFollowTheServersPagination() = runTest {
+        val paths = mutableListOf<Pair<String, String>>()
+        MockEngine { request ->
+            val path = request.url.encodedPath
+            val page = requireNotNull(request.url.parameters["page"])
+            paths.add(path to page)
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            if (path == "/api/diary/list") {
+                assertNull(request.url.parameters["title"])
+                val diaries = (1..30).joinToString(",") { """{"id":$it,"title":"일기 $it"}""" }
+                respond("""{"diaries":[$diaries],"totalCount":31,"hasNext":true,"nextPage":1}""", headers = jsonHeaders)
+            } else {
+                assertEquals("/api/diary/search", path)
+                assertEquals("첫 일기 & 기록", request.url.parameters["title"])
+                val hasNext = page == "0"
+                val ids = if (hasNext) 1..30 else 31..31
+                val diaries = ids.joinToString(",") { """{"id":$it,"title":"검색 결과 $it"}""" }
+                respond(
+                    """{"diaries":[$diaries],"totalCount":31,"hasNext":$hasNext,"nextPage":${if (hasNext) 1 else 0}}""",
+                    headers = jsonHeaders,
+                )
+            }
+        }.use { engine ->
+            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val list = api.loadDiaries("", 0)
+            assertEquals(30, list.diaries.size)
+            assertEquals(31L, list.totalCount)
+            val first = api.loadDiaries("첫 일기 & 기록", 0)
+            assertTrue(first.hasNext)
+            assertEquals(30, first.diaries.size)
+            val last = api.loadDiaries("첫 일기 & 기록", first.nextPage)
+            assertFalse(last.hasNext)
+            assertEquals(31L, last.totalCount)
+            assertEquals(31L, last.diaries.single().id)
+        }
+        assertEquals(listOf("/api/diary/list" to "0", "/api/diary/search" to "0", "/api/diary/search" to "1"), paths)
+    }
+
+    @Test
+    fun deletingOneCollectionResumesAtTheShiftedPageBoundary() = runTest {
+        val ids = (35L downTo 1L).toMutableList()
+        val pages = mutableListOf<Int>()
+        MockEngine { request ->
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            when (request.url.encodedPath) {
+                "/api/collection/load" -> {
+                    assertEquals("30", request.url.parameters["limit"])
+                    val page = requireNotNull(request.url.parameters["cursor"]).toInt()
+                    pages.add(page)
+                    val items = ids.drop(page * 30).take(30).joinToString(",") { """{"id":$it}""" }
+                    respond("""{"result":10,"nextCursor":${page + 2},"collection":[$items]}""", headers = jsonHeaders)
+                }
+                "/api/collection/delete" -> {
+                    assertEquals(HttpMethod.Delete, request.method)
+                    assertEquals("[35]", request.body.toByteArray().decodeToString())
+                    ids.remove(35L)
+                    respond("""{"result":1}""", headers = jsonHeaders)
+                }
+                else -> error("Unexpected collection request")
+            }
+        }.use { engine ->
+            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            suspend fun loadPage(state: FeaturePagerState<RemoteCollection>) {
+                assertTrue(state.load(requireNotNull(state.request), RemoteCollection::id, { error("Unexpected logout") }) { page ->
+                    val result = api.loadCollection(page)
+                    FeatureItems(result.collection, result.nextPage(page))
+                })
+            }
+
+            val pager = FeaturePagerState<RemoteCollection>()
+            loadPage(pager)
+            assertEquals(1, pager.nextPage)
+            api.deleteCollections(listOf(35L))
+            val updated = pager.afterCollectionDeletion(setOf(35L))
+            assertSame(pager.listState, updated.listState)
+            assertEquals((34L downTo 6L).toList(), updated.entries.map { it.id })
+            updated.loadMore()
+            loadPage(updated)
+            assertEquals(5L, updated.entries.last().id)
+            updated.loadMore()
+            loadPage(updated)
+            assertEquals((34L downTo 1L).toList(), updated.entries.map { it.id })
+            assertNull(updated.nextPage)
+        }
+        assertEquals(listOf(0, 0, 1), pages)
+    }
+
+    @Test
+    fun collectionDeletionRequiresAPositiveServerResult() = runTest {
+        MockEngine { request ->
+            assertEquals("/api/collection/delete", request.url.encodedPath)
+            respond("""{"result":-1,"message":"삭제하지 못했습니다"}""", headers = jsonHeaders)
+        }.use { engine ->
+            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val failure = assertFailsWith<ApiException> { api.deleteCollections(listOf(35L)) }
+            assertEquals("삭제하지 못했습니다", failure.message)
         }
     }
 

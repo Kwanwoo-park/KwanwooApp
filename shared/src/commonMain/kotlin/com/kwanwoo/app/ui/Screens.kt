@@ -18,8 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -184,7 +187,7 @@ fun LoginScreen(
                             modifier = Modifier.weight(1f),
                         ) { Text("Naver") }
                     }
-                    TextButton(onClick = onAppeal, enabled = !isLoading) { Text("계정 제재 이의제기") }
+                    TextButton(onClick = onAppeal, enabled = !isLoading) { Text("계정 차단 이의제기") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = onDemo, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("가입 없이 체험") }
                         TextButton(onClick = onPortfolio, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("포트폴리오") }
@@ -209,10 +212,12 @@ fun FeedScreen(
     onComments: (Long) -> Unit,
     onLikes: (Long) -> Unit,
     onOpen: (Long) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     onAuthorClick: (Post) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(contentPadding),
+        state = listState,
         contentPadding = PaddingValues(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -291,9 +296,15 @@ private fun PostCard(
             }
             if (post.images.isNotEmpty()) {
                 val pagerState = rememberPagerState(pageCount = { post.images.size })
-                Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFF0F172A))) {
+                Box(
+                    Modifier.align(Alignment.CenterHorizontally).widthIn(max = 375.dp)
+                        .fillMaxWidth().aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
                     HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                        PostImage(post.images[page], "게시글 이미지 ${page + 1}", Modifier.fillMaxSize())
+                        PostImage(
+                            post.images[page], "게시글 이미지 ${page + 1}", Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Inside,
+                        )
                     }
                     if (post.images.size > 1) {
                         Surface(
@@ -347,6 +358,7 @@ private fun PostCard(
 @Composable
 internal fun PostDetailScreen(
     post: Post?,
+    listState: LazyListState,
     isLoading: Boolean,
     errorMessage: String?,
     canManage: Boolean,
@@ -369,7 +381,7 @@ internal fun PostDetailScreen(
     var saving by remember(post?.id) { mutableStateOf(false) }
     var actionError by remember(post?.id) { mutableStateOf<String?>(null) }
 
-    LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             AppHeader(
                 title = "게시글 상세",
@@ -451,8 +463,13 @@ internal fun PostDetailScreen(
 }
 
 @Composable
-private fun PostImage(imageUrl: String, description: String, modifier: Modifier) {
-    AsyncImage(model = imageUrl, contentDescription = description, modifier = modifier, contentScale = ContentScale.Crop)
+private fun PostImage(
+    imageUrl: String,
+    description: String,
+    modifier: Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    AsyncImage(model = imageUrl, contentDescription = description, modifier = modifier, contentScale = contentScale)
 }
 
 @Composable
@@ -733,10 +750,12 @@ fun MemberDetailScreen(
     onChat: (() -> Unit)?,
     isOpeningChat: Boolean,
     onLoadMore: (() -> Unit)?,
+    listState: LazyListState = rememberLazyListState(),
     additionalActions: @Composable () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        state = listState,
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         item {

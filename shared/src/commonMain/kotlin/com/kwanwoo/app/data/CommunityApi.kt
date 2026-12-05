@@ -127,15 +127,14 @@ internal data class AppealContext(
 
 @Serializable
 internal data class AppealDraft(
-    val title: String, val content: String,
-    val sanctionId: Long? = null, val email: String? = null, val verificationToken: String? = null,
+    val title: String, val content: String, val email: String, val verificationToken: String,
 )
 
 @Serializable
 private data class AppealEmailRequest(val email: String, val code: String? = null)
 
 @Serializable
-private data class AppealVerification(val verificationToken: String)
+internal data class AppealVerification(val verificationToken: String, val message: String? = null)
 
 @Serializable
 internal data class AppealCodeReceipt(
@@ -146,8 +145,16 @@ internal data class AppealCodeReceipt(
 
 internal suspend fun KwanwooApi.loadAppealContext(): AppealContext = authorizedGet("/api/appeal/context").body()
 
-internal suspend fun KwanwooApi.submitAppeal(draft: AppealDraft) {
-    authorizedPost("/api/appeal", draft)
+private const val EMAIL_LOCAL_ATOM = """[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"""
+private const val EMAIL_DOMAIN_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+private val emailLocalPart = Regex("""$EMAIL_LOCAL_ATOM(?:\.$EMAIL_LOCAL_ATOM)*""")
+private val emailDomain = Regex("""$EMAIL_DOMAIN_LABEL(?:\.$EMAIL_DOMAIN_LABEL)*""")
+
+internal fun isValidAppealEmail(email: String): Boolean {
+    val local = email.substringBefore('@')
+    val domain = email.substringAfter('@', "")
+    return email.length <= 254 && local.length <= 64 &&
+        emailLocalPart.matches(local) && emailDomain.matches(domain)
 }
 
 internal class GuestAppeal(api: KwanwooApi) {
@@ -156,11 +163,10 @@ internal class GuestAppeal(api: KwanwooApi) {
     suspend fun sendCode(email: String): AppealCodeReceipt =
         verification.post("/api/appeal/verification/send") { setBody(AppealEmailRequest(email)) }.body()
 
-    suspend fun verify(email: String, code: String): String =
+    suspend fun verify(email: String, code: String): AppealVerification =
         verification.post("/api/appeal/verification/verify") { setBody(AppealEmailRequest(email, code)) }
-            .body<AppealVerification>().verificationToken
+            .body()
 
-    suspend fun submit(draft: AppealDraft) {
-        verification.post("/api/appeal") { setBody(draft) }
-    }
+    suspend fun submit(draft: AppealDraft): ResultResponse =
+        verification.post("/api/appeal") { setBody(draft) }.body()
 }

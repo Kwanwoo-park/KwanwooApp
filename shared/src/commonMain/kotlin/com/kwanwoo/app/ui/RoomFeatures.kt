@@ -238,7 +238,7 @@ private fun RoomPhotos(api: KwanwooApi, roomId: String, onUnauthorized: () -> Un
     var loaded by remember(roomId, revision) { mutableStateOf(emptyList<ChatRoomImage>()) }
     var preview by remember(roomId) { mutableStateOf<ChatPhotoSelection?>(null) }
     TextButton(onClick = { revision++ }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("사진 새로고침") }
-    FeaturePager(roomId to revision, "주고받은 사진이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
+    FeaturePager(remember(roomId, revision) { FeaturePagerState() }, "주고받은 사진이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
         val response = api.loadRoomImages(roomId, cursors[page])
         val next = response.nextCursor?.takeIf { it != cursors[page] }?.let {
             cursors[page + 1] = it

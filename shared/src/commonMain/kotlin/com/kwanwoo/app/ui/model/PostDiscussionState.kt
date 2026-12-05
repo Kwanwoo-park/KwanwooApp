@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.ui.requestError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -64,6 +65,9 @@ internal class PostDiscussionState(
         updateComment(commentId) { it.copy(repliesExpanded = true, repliesLoading = true, repliesError = null) }
         try {
             refreshReplies(commentId)
+        } catch (cancelled: CancellationException) {
+            updateComment(commentId) { it.copy(repliesExpanded = false, repliesLoading = false) }
+            throw cancelled
         } catch (exception: Exception) {
             val message = exception.requestError("답글을 불러오지 못했습니다", onUnauthorized)
             updateComment(commentId) { it.copy(repliesLoading = false, repliesError = message) }

@@ -48,11 +48,11 @@ import com.kwanwoo.app.data.absoluteServerUrl
 import com.kwanwoo.app.data.cancelReport
 import com.kwanwoo.app.data.createReport
 import com.kwanwoo.app.data.followsMember
+import com.kwanwoo.app.data.isValidAppealEmail
 import com.kwanwoo.app.data.loadAppealContext
 import com.kwanwoo.app.data.loadFollowing
 import com.kwanwoo.app.data.loadReports
 import com.kwanwoo.app.data.setFollowing
-import com.kwanwoo.app.data.submitAppeal
 import kotlinx.coroutines.launch
 
 private data class FollowListEntry(val member: RemoteMember, val following: Boolean)
@@ -72,7 +72,7 @@ internal fun FollowScreen(
                 })
             }
         }
-        FeaturePager(member.email to type, "표시할 회원이 없습니다", onUnauthorized, key = { it.member.email }, load = { page ->
+        FeaturePager(remember(member.email, type) { FeaturePagerState() }, "표시할 회원이 없습니다", onUnauthorized, key = { it.member.email }, load = { page ->
             val result = api.loadFollowing(member.email, type, page)
             count = result.totalCount
             val records = if (type == FollowListType.FOLLOWERS) result.follower else result.following
@@ -197,11 +197,11 @@ internal fun ReportDialog(api: KwanwooApi, target: ReportTarget, onDismiss: () -
 }
 
 @Composable
-internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onAppeal: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     var cancel by remember { mutableStateOf<RemoteReport?>(null) }
-    FeaturePage("내 신고", onBack, trailing = { TextButton(onClick = onAppeal) { Text("이의제기") } }) {
-        FeaturePager(revision, "제출한 신고가 없습니다", onUnauthorized, key = { it.id }, load = { page ->
+    FeaturePage("내 신고", onBack) {
+        FeaturePager(remember(revision) { FeaturePagerState() }, "제출한 신고가 없습니다", onUnauthorized, key = { it.id }, load = { page ->
             val response = api.loadReports(page)
             FeatureItems(response.list, (response.page + 1).takeIf { it < response.totalPages })
         }) { report ->
@@ -228,34 +228,69 @@ internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onAppeal: () -> 
 }
 
 @Composable
-internal fun AppealScreen(api: KwanwooApi, loggedIn: Boolean, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun AppealHistoryScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+    var context by remember(api) { mutableStateOf<AppealContext?>(null) }
+    var error by remember(api) { mutableStateOf<String?>(null) }
+    var retry by remember(api) { mutableIntStateOf(0) }
+    LaunchedEffect(api, retry) {
+        error = null
+        try {
+            context = api.loadAppealContext()
+        } catch (exception: Exception) {
+            error = exception.requestError("신고·제재 내역을 불러오지 못했습니다", onUnauthorized)
+        }
+    }
+
+    FeaturePage("제재·이의제기 내역", onBack) {
+        FeatureForm {
+            Text("계정 차단에 대한 이의제기는 로그인 화면에서 이메일을 인증한 뒤 제출할 수 있습니다.")
+            if (context == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            FeatureError(error) { retry++ }
+
+            context?.let { info ->
+                Text("적용된 제재", style = MaterialTheme.typography.titleMedium)
+                if (info.sanctions.isEmpty()) Text("적용된 제재가 없습니다")
+                info.sanctions.forEach { sanction ->
+                    Text(listOfNotNull(sanction.targetType?.label, sanctionLabel(sanction.sanctionType)).joinToString(" · "))
+                    sanction.reportReason?.let { Text("신고 사유 · ${it.label}", style = MaterialTheme.typography.bodySmall) }
+                    sanction.sanctionReason?.let { Text("제재 사유 · $it", style = MaterialTheme.typography.bodySmall) }
+                    sanction.reportDescription?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Text("적용 ${sanction.startedAt.replace('T', ' ').take(16)}", style = MaterialTheme.typography.bodySmall)
+                    sanction.expiredAt?.let { Text("만료 ${it.replace('T', ' ').take(16)}", style = MaterialTheme.typography.bodySmall) }
+                    HorizontalDivider()
+                }
+                Text("제출 내역", style = MaterialTheme.typography.titleMedium)
+                if (info.appeals.isEmpty()) Text("제출한 이의제기가 없습니다")
+                info.appeals.forEach { appeal ->
+                    Text(appeal.title, style = MaterialTheme.typography.titleSmall)
+                    Text("${reportStatus(appeal.status)} · ${appeal.registerTime.take(10)}", style = MaterialTheme.typography.labelMedium)
+                    Text(appeal.content)
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val guest = remember(api) { GuestAppeal(api) }
-    var context by remember(loggedIn) { mutableStateOf<AppealContext?>(null) }
-    var contextError by remember(loggedIn) { mutableStateOf<String?>(null) }
-    var revision by remember(loggedIn) { mutableIntStateOf(0) }
     var email by remember { mutableStateOf("") }
-    var verifiedEmail by remember { mutableStateOf<String?>(null) }
-    var sentEmail by remember { mutableStateOf<String?>(null) }
     var codeWindow by remember { mutableStateOf<VerificationWindow?>(null) }
     var resendWindow by remember { mutableStateOf<VerificationWindow?>(null) }
     var code by remember { mutableStateOf("") }
     var token by remember { mutableStateOf<String?>(null) }
-    var sanctionId by remember { mutableStateOf<Long?>(null) }
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(loggedIn, revision) {
-        if (!loggedIn) return@LaunchedEffect
-        contextError = null
-        try {
-            context = api.loadAppealContext()
-        } catch (exception: Exception) {
-            contextError = exception.requestError("이의제기 정보를 불러오지 못했습니다", onUnauthorized)
-        }
+    fun clearVerification() {
+        token = null
+        code = ""
+        codeWindow = null
     }
 
     fun submitStep(fallback: String, action: suspend () -> Unit) {
@@ -267,112 +302,75 @@ internal fun AppealScreen(api: KwanwooApi, loggedIn: Boolean, onBack: () -> Unit
             try {
                 action()
             } catch (exception: Exception) {
-                error = exception.requestError(fallback, if (loggedIn) onUnauthorized else ({}))
+                error = exception.requestError(fallback) {}
             } finally {
                 busy = false
             }
         }
     }
 
-    val info = context
     val normalizedEmail = email.trim()
-    val verified = verifiedEmail == normalizedEmail && token != null
+    val validEmail = isValidAppealEmail(normalizedEmail)
+    val proof = token
     val codeSeconds = remainingVerificationSeconds(codeWindow)
     val resendSeconds = remainingVerificationSeconds(resendWindow)
-    FeaturePage("이의제기", { if (!busy) onBack() }) {
+    FeaturePage("계정 차단 이의제기", { if (!busy) onBack() }) {
         FeatureForm {
-            if (loggedIn) {
-                if (info == null && contextError == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                FeatureError(contextError) { revision++ }
-                val sanctions = info?.sanctions.orEmpty()
-                if (sanctions.isNotEmpty()) {
-                    Text("적용된 제재", style = MaterialTheme.typography.titleMedium)
-                    sanctions.forEach { sanction ->
-                        Text(listOfNotNull(sanction.targetType?.label, sanctionLabel(sanction.sanctionType)).joinToString(" · "))
-                        sanction.reportReason?.let { Text("신고 사유 · ${it.label}", style = MaterialTheme.typography.bodySmall) }
-                        sanction.sanctionReason?.let { Text("제재 사유 · $it", style = MaterialTheme.typography.bodySmall) }
-                        sanction.reportDescription?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        Text("적용 ${sanction.startedAt.replace('T', ' ').take(16)}", style = MaterialTheme.typography.bodySmall)
-                        sanction.expiredAt?.let { Text("만료 ${it.replace('T', ' ').take(16)}", style = MaterialTheme.typography.bodySmall) }
-                        HorizontalDivider()
+            Text("차단된 계정의 가입 이메일을 인증하면 이의제기를 제출할 수 있습니다.")
+            FeatureField(email, { next ->
+                if (next.trim() != normalizedEmail) {
+                    clearVerification()
+                    notice = null
+                    error = null
+                }
+                email = next
+            }, "가입 이메일", 254, !busy && proof == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+            if (proof == null) {
+                Text(
+                    "인증번호는 5분 동안 유효합니다. 5회 잘못 입력하면 이 이메일 주소의 인증이 영구 차단됩니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (normalizedEmail.isNotEmpty() && !validEmail) FeatureError("이메일 형식을 확인해 주세요")
+                TextButton(enabled = !busy && validEmail && resendSeconds == 0L, onClick = {
+                    submitStep("인증번호를 보내지 못했습니다") {
+                        val result = guest.sendCode(normalizedEmail)
+                        code = ""
+                        codeWindow = VerificationWindow(result.expiresInSeconds)
+                        resendWindow = VerificationWindow(60)
+                        notice = result.message ?: "차단된 계정의 이메일이라면 인증번호가 발송됩니다"
                     }
-                    val chosen = sanctions.firstOrNull { it.sanctionId == sanctionId }
-                    FeatureChoice(chosen?.let { sanctionLabel(it.sanctionType) } ?: "제재 선택 (선택)", listOf(null) + sanctions, {
-                        it?.let { value -> "${sanctionLabel(value.sanctionType)} · ${value.startedAt.take(10)}" } ?: "관련 제재 없음"
-                    }, !busy) { sanctionId = it?.sanctionId }
+                }) { Text(if (resendSeconds > 0) "${resendSeconds}초 후 다시 받기" else "인증번호 보내기") }
+                if (codeWindow != null) {
+                    Text(if (codeSeconds > 0) "남은 시간 ${verificationTime(codeSeconds)}" else "인증번호가 만료되었습니다")
+                    FeatureField(code, { code = it.filter { character -> character in '0'..'9' } }, "인증번호 6자리", 6,
+                        !busy && codeSeconds > 0, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    TextButton(enabled = !busy && validEmail && codeSeconds > 0 && code.length == 6, onClick = {
+                        submitStep("이메일 인증에 실패했습니다") {
+                            val verification = guest.verify(normalizedEmail, code)
+                            token = verification.verificationToken
+                            notice = verification.message ?: "이메일 인증을 완료했습니다"
+                        }
+                    }) { Text("이메일 인증") }
                 }
             } else {
-                FeatureField(email, { next ->
-                    if (next.trim() != normalizedEmail) {
-                        verifiedEmail = null
-                        sentEmail = null
-                        token = null
-                        codeWindow = null
-                        resendWindow = null
-                        notice = null
-                        code = ""
-                    }
-                    email = next
-                }, "가입 이메일", 254, !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                if (!verified) {
-                    TextButton(enabled = !busy && '@' in normalizedEmail && resendSeconds == 0L, onClick = {
-                        submitStep("인증번호를 보내지 못했습니다") {
-                            val result = guest.sendCode(normalizedEmail)
-                            sentEmail = normalizedEmail
-                            code = ""
-                            codeWindow = VerificationWindow(result.expiresInSeconds)
-                            resendWindow = VerificationWindow(60)
-                            notice = result.message ?: "인증번호를 보냈습니다"
-                        }
-                    }) { Text(if (resendSeconds > 0) "${resendSeconds}초 후 다시 받기" else "인증번호 보내기") }
-                    if (sentEmail == normalizedEmail) {
-                        Text(if (codeSeconds > 0) "남은 시간 ${verificationTime(codeSeconds)}" else "인증번호가 만료되었습니다")
-                        FeatureField(code, { code = it.filter { character -> character in '0'..'9' } }, "인증번호 6자리", 6, !busy && codeSeconds > 0,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        TextButton(enabled = !busy && codeSeconds > 0 && code.length == 6, onClick = {
-                            submitStep("이메일 인증에 실패했습니다") {
-                                token = guest.verify(normalizedEmail, code)
-                                verifiedEmail = normalizedEmail
-                                notice = "이메일 인증을 완료했습니다"
-                            }
-                        }) { Text("이메일 인증") }
-                    }
-                }
-            }
-            if (loggedIn && info != null || !loggedIn && verified) {
                 FeatureField(title, { title = it }, "제목", 100, !busy)
-                FeatureField(content, { content = it }, "이의제기 내용", 4000, !busy, multiline = true)
+                FeatureField(content, { content = it }, "이의제기 내용", 4_000, !busy, multiline = true)
+                Text("${content.length} / 4,000자", style = MaterialTheme.typography.labelMedium)
                 Button(enabled = !busy && title.isNotBlank() && content.isNotBlank(), onClick = {
                     submitStep("이의제기를 제출하지 못했습니다") {
-                        if (loggedIn) {
-                            api.submitAppeal(AppealDraft(title.trim(), content.trim(), sanctionId = sanctionId))
-                            revision++
-                        } else {
-                            guest.submit(AppealDraft(title.trim(), content.trim(), email = normalizedEmail, verificationToken = token))
-                            token = null
-                            sentEmail = null
-                            verifiedEmail = null
-                            codeWindow = null
+                        try {
+                            val result = guest.submit(AppealDraft(title.trim(), content.trim(), normalizedEmail, proof))
+                            title = ""
+                            content = ""
+                            notice = result.message ?: "이의제기가 접수되었습니다"
+                        } finally {
+                            clearVerification()
                         }
-                        title = ""
-                        content = ""
-                        notice = "이의제기가 접수되었습니다"
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "처리 중…" else "제출") }
             }
             FeatureError(error)
             notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-            if (info != null) {
-                HorizontalDivider()
-                Text("제출 내역", style = MaterialTheme.typography.titleMedium)
-                if (info.appeals.isEmpty()) Text("제출한 이의제기가 없습니다")
-                info.appeals.forEach { appeal ->
-                    Text(appeal.title, style = MaterialTheme.typography.titleSmall)
-                    Text("${reportStatus(appeal.status)} · ${appeal.registerTime.take(10)}", style = MaterialTheme.typography.labelMedium)
-                    Text(appeal.content)
-                    HorizontalDivider()
-                }
-            }
         }
     }
 }

@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -37,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,10 +48,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.ui.model.Member
 import com.kwanwoo.app.ui.model.PostComment
 import com.kwanwoo.app.ui.model.PostDiscussionState
@@ -56,10 +64,17 @@ import kotlinx.coroutines.launch
 
 private data class FavoriteMember(val member: Member, val following: Boolean)
 
+internal class CommentSheetState(val discussion: PostDiscussionState) {
+    val listState = LazyListState()
+    var input by mutableStateOf("")
+    var replyTargetId by mutableStateOf<Long?>(null)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FavoriteBottomSheet(
     postId: Long,
+    listState: LazyListState,
     viewerEmail: String?,
     api: KwanwooApi,
     onDismiss: () -> Unit,
@@ -69,7 +84,10 @@ internal fun FavoriteBottomSheet(
     var members by remember(postId) { mutableStateOf<List<FavoriteMember>>(emptyList()) }
     var isLoading by remember(postId) { mutableStateOf(true) }
     var errorMessage by remember(postId) { mutableStateOf<String?>(null) }
-    LaunchedEffect(api, postId) {
+    var retry by remember(postId) { mutableIntStateOf(0) }
+    LaunchedEffect(api, postId, retry) {
+        isLoading = true
+        errorMessage = null
         try {
             val result = api.loadFavorites(postId)
             members = result.list.map { favorite ->
@@ -84,12 +102,10 @@ internal fun FavoriteBottomSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.65f)) {
-            Text(
-                "좋아요",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("좋아요", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "좋아요 닫기") }
+            }
             HorizontalDivider()
             when {
                 isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -98,13 +114,11 @@ internal fun FavoriteBottomSheet(
                 errorMessage != null -> Box(
                     Modifier.fillMaxSize().padding(24.dp),
                     contentAlignment = Alignment.Center,
-                ) {
-                    Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-                }
+                ) { Column(horizontalAlignment = Alignment.CenterHorizontally) { FeatureError(errorMessage) { retry++ } } }
                 members.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("아직 좋아요를 누른 회원이 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(members, key = { it.member.email }) { favorite ->
                         val member = favorite.member
                         Row(
@@ -112,7 +126,15 @@ internal fun FavoriteBottomSheet(
                                 .padding(horizontal = 18.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(Modifier.weight(1f).clickable { onMemberClick(member) }, verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f).clickable(
+                                    enabled = member.email.isNotBlank(),
+                                    onClickLabel = "프로필 열기",
+                                    role = Role.Button,
+                                    onClick = { onMemberClick(member) },
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Avatar(member.name, Modifier.size(46.dp), Color(member.color), member.profileUrl)
                                 Text(member.name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
                             }
@@ -131,24 +153,20 @@ internal fun FavoriteBottomSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CommentBottomSheet(
-    postId: Long,
-    api: KwanwooApi,
+    state: CommentSheetState,
     memberEmail: String?,
     isAdmin: Boolean,
     onDismiss: () -> Unit,
-    onCommentCountChanged: ((Int) -> Int) -> Unit,
-    onUnauthorized: () -> Unit,
+    onMemberClick: (RemoteMember) -> Unit,
     onReport: (PostComment) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val discussion = remember(api, postId) { PostDiscussionState(api, postId, onCommentCountChanged, onUnauthorized) }
+    val discussion = state.discussion
     val comments = discussion.comments
     val isLoading = discussion.loading
     val errorMessage = discussion.error
     LaunchedEffect(discussion) { discussion.reload() }
-    var input by remember { mutableStateOf("") }
-    var replyTargetId by remember { mutableStateOf<Long?>(null) }
-    var replyTargetName by remember { mutableStateOf<String?>(null) }
+    val replyTarget = comments.firstOrNull { it.id == state.replyTargetId }
     var isSubmitting by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf<CommentAction?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -158,6 +176,9 @@ internal fun CommentBottomSheet(
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("댓글", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(enabled = !isLoading && !isSubmitting, onClick = { scope.launch { discussion.reload() } }) { Text("새로고침") }
+                IconButton(enabled = !isSubmitting && action == null, onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, "댓글 닫기")
+                }
             }
             HorizontalDivider()
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -172,7 +193,7 @@ internal fun CommentBottomSheet(
                             textAlign = TextAlign.Center,
                         )
                     }
-                    else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                    else -> LazyColumn(state = state.listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                         if (errorMessage != null) {
                             item {
                                 Text(
@@ -192,8 +213,15 @@ internal fun CommentBottomSheet(
                                 Avatar(comment.author, Modifier.size(42.dp), imageUrl = comment.profileUrl)
                                 Column(modifier = Modifier.padding(start = 11.dp).weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(comment.author, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                        if (isAdmin || comment.authorEmail == memberEmail) {
+                                        DiscussionAuthor(
+                                            name = comment.author,
+                                            email = comment.authorEmail,
+                                            profileUrl = comment.profileUrl,
+                                            enabled = !isSubmitting && action == null,
+                                            modifier = Modifier.weight(1f),
+                                            onMemberClick = onMemberClick,
+                                        )
+                                        if (isAdmin || (comment.authorEmail.isNotBlank() && comment.authorEmail == memberEmail)) {
                                             CommentActions(enabled = !isSubmitting, onSelect = { deleting ->
                                                 actionError = null
                                                 action = CommentAction(comment.id, null, comment.body, deleting)
@@ -206,10 +234,7 @@ internal fun CommentBottomSheet(
                                     Text(comment.body, modifier = Modifier.padding(top = 3.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         TextButton(
-                                            onClick = {
-                                                replyTargetId = comment.id
-                                                replyTargetName = comment.author
-                                            },
+                                            onClick = { state.replyTargetId = comment.id },
                                             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
                                         ) { Text("답글 달기", style = MaterialTheme.typography.labelMedium) }
                                         if (comment.replyCount > 0) {
@@ -239,7 +264,15 @@ internal fun CommentBottomSheet(
                                                 Avatar(reply.author, Modifier.size(32.dp), imageUrl = reply.profileUrl)
                                                 Column(modifier = Modifier.padding(start = 8.dp).weight(1f)) {
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Text(reply.author, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                                        DiscussionAuthor(
+                                                            name = reply.author,
+                                                            email = reply.authorEmail,
+                                                            profileUrl = reply.profileUrl,
+                                                            enabled = !isSubmitting && action == null,
+                                                            modifier = Modifier.weight(1f),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            onMemberClick = onMemberClick,
+                                                        )
                                                         if (isAdmin || reply.authorEmail == memberEmail) {
                                                             CommentActions(enabled = !isSubmitting, onSelect = { deleting ->
                                                                 actionError = null
@@ -264,21 +297,18 @@ internal fun CommentBottomSheet(
                 }
             }
 
-            if (replyTargetId != null) {
+            if (replyTarget != null) {
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "${replyTargetName.orEmpty()}님에게 답글 작성 중",
+                            "${replyTarget.author}님에게 답글 작성 중",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = {
-                            replyTargetId = null
-                            replyTargetName = null
-                        }) { Text("취소") }
+                        TextButton(onClick = { state.replyTargetId = null }) { Text("취소") }
                     }
                 }
             }
@@ -287,9 +317,9 @@ internal fun CommentBottomSheet(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text(if (replyTargetId == null) "댓글을 입력하세요" else "답글을 입력하세요") },
+                    value = state.input,
+                    onValueChange = { state.input = it },
+                    placeholder = { Text(if (replyTarget == null) "댓글을 입력하세요" else "답글을 입력하세요") },
                     enabled = !isSubmitting,
                     minLines = 1,
                     maxLines = 4,
@@ -297,18 +327,17 @@ internal fun CommentBottomSheet(
                 )
                 Spacer(Modifier.width(6.dp))
                 IconButton(
-                    enabled = input.isNotBlank() && !isSubmitting && !isLoading,
+                    enabled = state.input.isNotBlank() && !isSubmitting && !isLoading,
                     onClick = {
-                        val text = input
-                        val targetId = replyTargetId
+                        val text = state.input
+                        val targetId = replyTarget?.id
                         if (!isSubmitting) scope.launch {
                             isSubmitting = true
                             try {
                                 val success = if (targetId == null) discussion.addComment(text) else discussion.addReply(targetId, text)
                                 if (success) {
-                                    input = ""
-                                    replyTargetId = null
-                                    replyTargetName = null
+                                    state.input = ""
+                                    state.replyTargetId = null
                                 }
                             } finally {
                                 isSubmitting = false
@@ -344,9 +373,8 @@ internal fun CommentBottomSheet(
                         try {
                             actionError = discussion.changeItem(target.commentId, target.replyId, content.takeUnless { target.deleting })
                             if (actionError == null) {
-                                if (target.deleting && target.replyId == null && replyTargetId == target.commentId) {
-                                    replyTargetId = null
-                                    replyTargetName = null
+                                if (target.deleting && target.replyId == null && state.replyTargetId == target.commentId) {
+                                    state.replyTargetId = null
                                 }
                                 action = null
                             }
@@ -358,6 +386,32 @@ internal fun CommentBottomSheet(
             },
         )
     }
+}
+
+@Composable
+private fun DiscussionAuthor(
+    name: String,
+    email: String,
+    profileUrl: String,
+    enabled: Boolean,
+    modifier: Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyMedium,
+    onMemberClick: (RemoteMember) -> Unit,
+) {
+    val hasProfile = email.isNotBlank()
+    Text(
+        name,
+        modifier = if (hasProfile) modifier.clickable(
+            enabled = enabled,
+            onClickLabel = "프로필 열기",
+            role = Role.Button,
+            onClick = { onMemberClick(RemoteMember(email = email, name = name, profile = profileUrl)) },
+        ) else modifier,
+        fontWeight = FontWeight.SemiBold,
+        color = if (hasProfile) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+        textDecoration = if (hasProfile) TextDecoration.Underline else null,
+        style = style,
+    )
 }
 
 private data class CommentAction(val commentId: Long, val replyId: Long?, val body: String, val deleting: Boolean)
