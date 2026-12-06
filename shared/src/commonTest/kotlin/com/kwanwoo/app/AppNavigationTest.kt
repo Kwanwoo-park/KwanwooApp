@@ -1,13 +1,26 @@
 package com.kwanwoo.app
 
+import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.ui.model.Screen
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class AppNavigationTest {
+    @Test
+    fun incomingCallsCanOpenOverTheGameAndKeepItOnTheNavigationStack() {
+        val navigation = AppNavigation()
+        val game = FeatureRoute.Web(EmbeddedPage.GAMES)
+        navigation.features.add(game)
+        assertTrue(navigation.features.lastOrNull().canShowIncomingCall())
+        assertSame(game, navigation.features.single())
+        assertFalse(FeatureRoute.Web(EmbeddedPage.ADMIN).canShowIncomingCall())
+    }
+
     @Test
     fun returningFromAMembersPostsRestoresTheOriginalPostAndSheetInOrder() {
         val navigation = AppNavigation()

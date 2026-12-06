@@ -3,6 +3,7 @@ package com.kwanwoo.app.data
 import io.ktor.http.URLBuilder
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
+import io.ktor.http.takeFrom
 
 internal val studyHost = Url(KwanwooApi.BASE_URL).host
 
@@ -34,6 +35,17 @@ internal fun safeHttpLink(value: String): String? {
     if (!input.startsWith("https://", ignoreCase = true) && !input.startsWith("http://", ignoreCase = true)) return null
     val parsed = runCatching { Url(input) }.getOrNull() ?: return null
     return input.takeIf { parsed.host.isNotBlank() && parsed.user == null && parsed.protocol in setOf(URLProtocol.HTTP, URLProtocol.HTTPS) }
+}
+
+internal const val COLLECTION_PAGE_PATH = "/collection"
+
+internal fun collectionLink(value: String): String? {
+    val address = value.trim()
+    if (address.isEmpty() || address.any { it.isISOControl() || it == '\\' }) return null
+    val resolved = runCatching {
+        URLBuilder(KwanwooApi.BASE_URL + COLLECTION_PAGE_PATH).takeFrom(address).buildString()
+    }.getOrNull() ?: return null
+    return safeHttpLink(resolved)
 }
 
 private const val STUDY_COOKIE_ATTRIBUTES = "Path=/; Secure; HttpOnly; SameSite=Strict"

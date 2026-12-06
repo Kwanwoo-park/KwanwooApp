@@ -28,6 +28,9 @@ internal suspend fun KwanwooApi.loadSavedBoards(page: Int): SavedBoardPage =
 internal suspend fun KwanwooApi.loadWeekReview(weeksAgo: Int): WeekReview =
     parseWeekReview(loadMemberPage("/todo/week") { parameter("weeksAgo", weeksAgo) }.bodyAsText())
 
+internal suspend fun KwanwooApi.loadCollectionTotal(): Long =
+    parseCollectionTotal(loadMemberPage(COLLECTION_PAGE_PATH).bodyAsText())
+
 internal data class MemberContact(val phone: String, val birth: String?)
 
 internal suspend fun KwanwooApi.loadMemberContact(): MemberContact =
@@ -59,6 +62,15 @@ private fun HttpResponse.secureRedirect(): Url? = headers[HttpHeaders.Location]
     ?.takeIf { status.value in 300..399 }?.let(::secureStudyUrl)
 
 private val htmlOptions = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+private val collectionCount = Regex(
+    """<label\b[^>]*\bid\s*=\s*["']collection-count["'][^>]*>\s*([0-9]+)\s*</label>""",
+    htmlOptions,
+)
+
+internal fun parseCollectionTotal(html: String): Long =
+    collectionCount.find(html)?.groupValues?.get(1)?.toLongOrNull()
+        ?: throw ApiException("전체 소장본 개수를 불러오지 못했습니다")
+
 private val savedCard = Regex("""<article\b[^>]*\bclass="[^"]*\bboard-bookmark-card\b[^"]*"[^>]*>(.*?)</article>""", htmlOptions)
 private val savedId = Regex("""\bdata-board-bookmark="(\d+)"""")
 private val savedAuthor = Regex("""<strong\b[^>]*>(.*?)</strong>""", htmlOptions)

@@ -38,7 +38,7 @@ internal actual fun rememberCallAlerts(): CallAlerts {
                 if (!permitted()) return
                 val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 if (Build.VERSION.SDK_INT >= 26) {
-                    manager.createNotificationChannel(NotificationChannel(callChannel, "수신 음성 통화", NotificationManager.IMPORTANCE_HIGH).apply {
+                    manager.createNotificationChannel(NotificationChannel(callChannel, "수신 통화", NotificationManager.IMPORTANCE_HIGH).apply {
                         setSound(sound, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
                         enableVibration(true)
                         lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -53,10 +53,9 @@ internal actual fun rememberCallAlerts(): CallAlerts {
                 @Suppress("DEPRECATION")
                 val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, callChannel)
                 else Notification.Builder(context).setSound(sound).setPriority(Notification.PRIORITY_HIGH)
-                val caller = call.senderName?.takeIf(String::isNotBlank) ?: call.senderEmail ?: "채팅방 참여자"
                 builder.setSmallIcon(android.R.drawable.sym_call_incoming)
-                    .setContentTitle("수신 음성 통화")
-                    .setContentText("${caller}님이 음성 통화를 요청했어요")
+                    .setContentTitle("수신 ${call.mediaLabel}")
+                    .setContentText(call.invitationMessage)
                     .setCategory(Notification.CATEGORY_CALL)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setAutoCancel(true)

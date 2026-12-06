@@ -2,8 +2,10 @@ package com.kwanwoo.app.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
 import com.kwanwoo.app.data.DownloadedStudyFile
@@ -39,22 +41,39 @@ internal actual fun EmbeddedStudyContent(
 ) {
     val actions by rememberUpdatedState(callbacks)
     val delegate = remember(page, address) { StudyNavigationDelegate(page) { actions } }
+    var requestedToken by remember { mutableStateOf(token) }
     UIKitView(
         modifier = modifier,
         factory = {
-            val configuration = WKWebViewConfiguration().apply { websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore() }
+            val configuration = WKWebViewConfiguration().apply {
+                websiteDataStore = if (page == EmbeddedPage.GAMES && token == null) {
+                    WKWebsiteDataStore.defaultDataStore()
+                } else WKWebsiteDataStore.nonPersistentDataStore()
+            }
             WKWebView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0), configuration = configuration).apply {
                 navigationDelegate = delegate
                 UIDelegate = delegate
                 val url = NSURL.URLWithString(address)
                 if (url != null && page.permits(address)) {
                     if (token == null) loadRequest(NSURLRequest.requestWithURL(url))
-                    else {
-                        val cookie = NSHTTPCookie.cookiesWithResponseHeaderFields(mapOf("Set-Cookie" to studyAccessCookie(token)), url)
-                            .filterIsInstance<NSHTTPCookie>().singleOrNull()
-                        if (cookie == null) actions.onError("로그인 세션을 열지 못했습니다")
-                        else configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
-                            if (navigationDelegate != null) loadRequest(NSURLRequest.requestWithURL(url))
+                    else installStudyAccessCookie(url, token) { installed ->
+                        if (navigationDelegate != null) {
+                            if (installed) loadRequest(NSURLRequest.requestWithURL(url))
+                            else actions.onError("로그인 세션을 열지 못했습니다")
+                        }
+                    }
+                }
+            }
+        },
+        update = { view ->
+            if (page == EmbeddedPage.GAMES && token != null && token != requestedToken) {
+                requestedToken = token
+                val url = NSURL.URLWithString(address)
+                if (url != null) view.installStudyAccessCookie(url, token) { installed ->
+                    if (view.navigationDelegate != null && requestedToken == token) {
+                        if (!installed) actions.onSessionError("게임 로그인 세션을 갱신하지 못했습니다")
+                        else if (view.URL?.absoluteString?.let(page::permits) == true) {
+                            view.evaluateJavaScript(retryGameRecordScript, completionHandler = null)
                         }
                     }
                 }
@@ -66,6 +85,14 @@ internal actual fun EmbeddedStudyContent(
             it.UIDelegate = null
         },
     )
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun WKWebView.installStudyAccessCookie(url: NSURL, token: String, completed: (Boolean) -> Unit) {
+    val cookie = NSHTTPCookie.cookiesWithResponseHeaderFields(mapOf("Set-Cookie" to studyAccessCookie(token)), url)
+        .filterIsInstance<NSHTTPCookie>().singleOrNull()
+    if (cookie == null) completed(false)
+    else configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { completed(true) }
 }
 
 @OptIn(ExperimentalForeignApi::class)

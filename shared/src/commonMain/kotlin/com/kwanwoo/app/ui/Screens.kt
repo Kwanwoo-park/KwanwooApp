@@ -111,6 +111,7 @@ fun LoginScreen(
     onAppeal: () -> Unit,
     onDemo: () -> Unit,
     onPortfolio: () -> Unit,
+    onGames: () -> Unit,
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -192,6 +193,7 @@ fun LoginScreen(
                         TextButton(onClick = onDemo, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("가입 없이 체험") }
                         TextButton(onClick = onPortfolio, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("포트폴리오") }
                     }
+                    TextButton(onClick = onGames, enabled = !isLoading) { Text("미니게임") }
                 }
             }
         }
@@ -212,6 +214,7 @@ fun FeedScreen(
     onComments: (Long) -> Unit,
     onLikes: (Long) -> Unit,
     onOpen: (Long) -> Unit,
+    onGames: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
     onAuthorClick: (Post) -> Unit,
 ) {
@@ -221,7 +224,14 @@ fun FeedScreen(
         contentPadding = PaddingValues(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item { AppHeader("게시글", trailing = { TextButton(enabled = !isLoading, onClick = onRefresh) { Text("새로고침") } }) }
+        item {
+            AppHeader("게시글", trailing = {
+                Row {
+                    TextButton(onClick = onGames) { Text("미니게임") }
+                    TextButton(enabled = !isLoading, onClick = onRefresh) { Text("새로고침") }
+                }
+            })
+        }
         if (isLoading && posts.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
         }

@@ -273,6 +273,21 @@ class KwanwooApi(
         return accessAuthorization().token
     }
 
+    internal suspend fun openMemberWebSession(): MemberWebSession {
+        val initial = accessAuthorization()
+        me()
+        val authorized = accessAuthorization()
+        if (initial.version != authorized.version) throw ApiException("로그인 세션이 변경되었습니다", 401)
+        return MemberWebSession(authorized.token, authorized.version)
+    }
+
+    internal suspend fun renewMemberWebSession(session: MemberWebSession): MemberWebSession {
+        if (accessAuthorization().version != session.version) throw ApiException("로그인 세션이 변경되었습니다", 401)
+        val renewed = refreshAuthorization(Authorization(session.token, session.version))
+            ?: throw ApiException("기록을 저장하려면 다시 로그인해 주세요", 401)
+        return MemberWebSession(renewed.token, renewed.version)
+    }
+
     internal suspend fun downloadStudyFile(file: StudyFile): DownloadedStudyFile {
         val token = if (file.admin) administratorWebAccessToken() else null
         return directClient.prepareGet(BASE_URL + file.path) {

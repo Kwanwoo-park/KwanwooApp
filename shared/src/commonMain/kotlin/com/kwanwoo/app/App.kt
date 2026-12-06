@@ -574,7 +574,10 @@ fun App() {
                         }, ::sessionExpired,
                     )
                     FeatureRoute.Demo -> PublicDemoScreen(navigation::closeFeature)
-                    is FeatureRoute.Web -> EmbeddedStudyScreen(api, feature.page, feature.path, navigation::closeFeature, openExternalUrl, ::sessionExpired)
+                    is FeatureRoute.Web -> EmbeddedStudyScreen(
+                        api, feature.page, feature.path, navigation::closeFeature, openExternalUrl, ::sessionExpired,
+                        signedIn = loggedIn,
+                    )
                     FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired)
                     is FeatureRoute.Transfer -> ProfileTransferScreen(
                         api, feature.email, feature.name, navigation::closeFeature, { scope.launch { loadAccounts() } }, ::sessionExpired,
@@ -617,6 +620,7 @@ fun App() {
                     onAppeal = { features.add(FeatureRoute.Appeal) },
                     onDemo = { features.add(FeatureRoute.Demo) },
                     onPortfolio = { features.add(FeatureRoute.Web(EmbeddedPage.PORTFOLIO)) },
+                    onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
                 )
             } else {
                 Scaffold(
@@ -648,6 +652,7 @@ fun App() {
                             onComments = ::openComments,
                             onLikes = { id -> navigation.openPostSheet(PostSheet.Favorites(id)) },
                             onOpen = navigation::openPost,
+                            onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
                             onAuthorClick = { post ->
                                 scope.launch {
                                     openMemberDetail(post.toAuthor())
@@ -969,8 +974,11 @@ fun App() {
                 }
                 val activeVoiceCall = voiceCall
                 if (activeVoiceCall != null) {
-                    VoiceCallWindow(api, activeVoiceCall, onClose = { voiceCall = null }, onUnauthorized = ::sessionExpired)
-                } else if (appInForeground && feature !is FeatureRoute.Web && reportTarget == null && chatMembershipJoin == null &&
+                    VoiceCallWindow(
+                        api, activeVoiceCall, onClose = { voiceCall = null }, onUnauthorized = ::sessionExpired,
+                        keepGameSession = (feature as? FeatureRoute.Web)?.page == EmbeddedPage.GAMES,
+                    )
+                } else if (appInForeground && feature.canShowIncomingCall() && reportTarget == null && chatMembershipJoin == null &&
                     !settingsOpen && navigation.postSheet == null && !editingProfilePhoto && !confirmingWithdrawal
                 ) {
                     incomingCall?.let { call ->
@@ -979,7 +987,7 @@ fun App() {
                             incomingCall = null
                         }
                         IncomingCallDialog(
-                            api, call, onAccept = { clearCall(); voiceCall = VoiceCall(call.roomId, call.callId) },
+                            api, call, onAccept = { clearCall(); voiceCall = VoiceCall(call.roomId, call.callId, call.video) },
                             onDismiss = ::clearCall, onUnauthorized = ::sessionExpired,
                         )
                     }

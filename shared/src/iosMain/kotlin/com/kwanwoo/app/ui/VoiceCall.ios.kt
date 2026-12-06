@@ -34,7 +34,10 @@ import platform.darwin.NSObject
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
-internal actual fun CallWebContent(url: String, token: String, modifier: Modifier, onReady: () -> Unit, onError: (String) -> Unit) {
+internal actual fun CallWebContent(
+    url: String, token: String, modifier: Modifier, onReady: () -> Unit, onError: (String) -> Unit,
+    keepGameSession: Boolean,
+) {
     val ready by rememberUpdatedState(onReady)
     val failed by rememberUpdatedState(onError)
     val delegate = remember(url) { VoicePageDelegate(url, { ready() }, { failed(it) }) }
@@ -58,7 +61,7 @@ internal actual fun CallWebContent(url: String, token: String, modifier: Modifie
                     configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
                         if (navigationDelegate != null) loadRequest(NSURLRequest.requestWithURL(address))
                     }
-                } else failed("음성 통화 인증을 준비하지 못했습니다")
+                } else failed("통화 인증을 준비하지 못했습니다")
             }
         },
         onRelease = { view ->
@@ -89,7 +92,7 @@ private class VoicePageDelegate(
     }
 
     override fun webView(webView: WKWebView, didFailProvisionalNavigation: WKNavigation?, withError: NSError) {
-        if (withError.code != -999L) failed("음성 통화 화면을 불러오지 못했습니다")
+        if (withError.code != -999L) failed("통화 화면을 불러오지 못했습니다")
     }
 
     override fun webView(
@@ -97,7 +100,12 @@ private class VoicePageDelegate(
         initiatedByFrame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: (WKPermissionDecision) -> Unit,
     ) {
         val origin = requestMediaCapturePermissionForOrigin
-        val allowed = initiatedByFrame.mainFrame && type == WKMediaCaptureType.WKMediaCaptureTypeMicrophone &&
+        val callMedia = type in setOf(
+            WKMediaCaptureType.WKMediaCaptureTypeCamera,
+            WKMediaCaptureType.WKMediaCaptureTypeMicrophone,
+            WKMediaCaptureType.WKMediaCaptureTypeCameraAndMicrophone,
+        )
+        val allowed = initiatedByFrame.mainFrame && callMedia &&
             origin.protocol == "https" && origin.host == studyHost && origin.port in listOf(0L, 443L) &&
             isVoicePage(webView.URL?.absoluteString, intendedUrl)
         decisionHandler(if (allowed) WKPermissionDecision.WKPermissionDecisionPrompt else WKPermissionDecision.WKPermissionDecisionDeny)

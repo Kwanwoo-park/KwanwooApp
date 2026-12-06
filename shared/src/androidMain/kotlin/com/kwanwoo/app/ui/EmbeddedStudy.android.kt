@@ -42,6 +42,7 @@ internal actual fun EmbeddedStudyContent(
 ) {
     val actions by rememberUpdatedState(callbacks)
     var released by remember { mutableStateOf(false) }
+    var requestedToken by remember { mutableStateOf(token) }
     var chooser by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         chooser?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
@@ -122,6 +123,17 @@ internal actual fun EmbeddedStudyContent(
                     if (!released && page.permits(address)) {
                         if (installed || token == null) loadUrl(address)
                         else actions.onError("로그인 세션을 열지 못했습니다")
+                    }
+                }
+            }
+        },
+        update = { view ->
+            if (page == EmbeddedPage.GAMES && token != null && token != requestedToken) {
+                requestedToken = token
+                CookieManager.getInstance().setCookie(KwanwooApi.BASE_URL, studyAccessCookie(token)) { installed ->
+                    if (!released && requestedToken == token) {
+                        if (!installed) actions.onSessionError("게임 로그인 세션을 갱신하지 못했습니다")
+                        else if (view.url?.let(page::permits) == true) view.evaluateJavascript(retryGameRecordScript, null)
                     }
                 }
             }

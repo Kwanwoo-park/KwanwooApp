@@ -49,9 +49,8 @@ internal actual fun rememberCallAlerts(): CallAlerts {
 
             override fun show(call: IncomingCall) {
                 val content = UNMutableNotificationContent()
-                val caller = call.senderName?.takeIf(String::isNotBlank) ?: call.senderEmail ?: "채팅방 참여자"
-                content.setTitle("수신 음성 통화")
-                content.setBody("${caller}님이 음성 통화를 요청했어요")
+                content.setTitle("수신 ${call.mediaLabel}")
+                content.setBody(call.invitationMessage)
                 content.setSound(UNNotificationSound.defaultSound)
                 center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(callIdPrefix + call.callId, content, null)) { }
             }

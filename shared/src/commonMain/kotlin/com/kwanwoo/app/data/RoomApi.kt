@@ -89,7 +89,13 @@ internal suspend fun KwanwooApi.voteInRoomPoll(roomId: String, pollId: Long, ind
 }
 
 @Serializable
-internal data class IncomingCall(val callId: String, val roomId: String, val senderName: String? = null, val senderEmail: String? = null)
+internal data class IncomingCall(
+    val callId: String,
+    val roomId: String,
+    val senderName: String? = null,
+    val senderEmail: String? = null,
+    val video: Boolean = false,
+)
 
 @Serializable
 internal data class AudioCallPreference(val enabled: Boolean)

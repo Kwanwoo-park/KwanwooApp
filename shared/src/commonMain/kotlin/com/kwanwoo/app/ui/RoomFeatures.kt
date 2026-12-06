@@ -172,7 +172,7 @@ private fun RoomDetails(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val directRoom = Regex("""[^\s@]+@[^\s@]+ [^\s@]+@[^\s@]+""").matches(room.name)
                 if (!directRoom) TextButton(onClick = { onShare(chatRoomWebUrl(roomId)) }) { Text("초대 링크 공유") }
-                if (room.participants.size >= 2) TextButton(onClick = onCall) { Text("음성 통화") }
+                if (room.participants.size >= 2) TextButton(onClick = onCall) { Text("음성·영상 통화") }
             }
             Text("참여자 ${room.participants.size}명", style = MaterialTheme.typography.titleMedium)
             room.participants.forEach { member ->
@@ -209,7 +209,7 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNot
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("음성 통화 알림", Modifier.weight(1f))
+        Text("음성·영상 통화 알림", Modifier.weight(1f))
         Switch(checked = enabled == true, enabled = enabled != null && !busy, onCheckedChange = { value ->
             if (!busy) scope.launch {
                 busy = true

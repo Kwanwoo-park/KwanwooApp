@@ -27,19 +27,34 @@ import com.kwanwoo.app.data.expiredStudyCookie
 import com.kwanwoo.app.data.studyAccessCookie
 import com.kwanwoo.app.data.studyHost
 
+private val callMediaPermissions = mapOf(
+    PermissionRequest.RESOURCE_AUDIO_CAPTURE to Manifest.permission.RECORD_AUDIO,
+    PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA,
+)
+
 @Composable
-internal actual fun CallWebContent(url: String, token: String, modifier: Modifier, onReady: () -> Unit, onError: (String) -> Unit) {
+internal actual fun CallWebContent(
+    url: String, token: String, modifier: Modifier, onReady: () -> Unit, onError: (String) -> Unit,
+    keepGameSession: Boolean,
+) {
     val context = LocalContext.current
     val ready by rememberUpdatedState(onReady)
     val failed by rememberUpdatedState(onError)
+    val keepSession by rememberUpdatedState(keepGameSession)
     var released by remember(url) { mutableStateOf(false) }
-    var microphoneRequest by remember(url) { mutableStateOf<PermissionRequest?>(null) }
-    val launchPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        microphoneRequest?.let { request ->
-            if (allowed && !released) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+    var mediaRequest by remember(url) { mutableStateOf<PermissionRequest?>(null) }
+    var requestingPermissions by remember(url) { mutableStateOf(false) }
+    fun hasPermission(permission: String): Boolean =
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    val launchPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        mediaRequest?.let { request ->
+            val allowed = request.resources.all { resource -> callMediaPermissions[resource]?.let(::hasPermission) == true }
+            if (allowed && !released) request.grant(request.resources)
             else request.deny()
         }
-        microphoneRequest = null
+        mediaRequest = null
+        requestingPermissions = false
     }
     AndroidView(
         modifier = modifier,
@@ -67,31 +82,34 @@ internal actual fun CallWebContent(url: String, token: String, modifier: Modifie
                     }
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame && !released) failed("음성 통화 화면을 불러오지 못했습니다")
+                        if (request.isForMainFrame && !released) failed("통화 화면을 불러오지 못했습니다")
                     }
 
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                        if (request.isForMainFrame && !released) failed("음성 통화 서버에 연결하지 못했습니다")
+                        if (request.isForMainFrame && !released) failed("통화 서버에 연결하지 못했습니다")
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
                     override fun onPermissionRequest(request: PermissionRequest) {
                         val origin = request.origin
                         val authorized = !released && isVoicePage(this@apply.url, url) &&
-                            origin.scheme == "https" && origin.host == studyHost && origin.port in listOf(-1, 443) &&
-                            PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
-                        if (!authorized || microphoneRequest != null) {
+                            origin.scheme == "https" && origin.host == studyHost && origin.port in listOf(-1, 443)
+                        val permissions = request.resources.mapNotNull(callMediaPermissions::get)
+                        if (!authorized || requestingPermissions || permissions.isEmpty() || permissions.size != request.resources.size) {
                             request.deny()
-                        } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
                         } else {
-                            microphoneRequest = request
-                            launchPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            val missing = permissions.distinct().filterNot(::hasPermission)
+                            if (missing.isEmpty()) request.grant(request.resources)
+                            else {
+                                mediaRequest = request
+                                requestingPermissions = true
+                                launchPermission.launch(missing.toTypedArray())
+                            }
                         }
                     }
 
                     override fun onPermissionRequestCanceled(request: PermissionRequest) {
-                        if (microphoneRequest == request) microphoneRequest = null
+                        if (mediaRequest === request) mediaRequest = null
                     }
                 }
                 val cookies = CookieManager.getInstance()
@@ -99,16 +117,19 @@ internal actual fun CallWebContent(url: String, token: String, modifier: Modifie
                 cookies.setCookie(KwanwooApi.BASE_URL, studyAccessCookie(token)) { installed ->
                     if (!released) {
                         if (installed) loadUrl(url)
-                        else failed("음성 통화 인증을 준비하지 못했습니다")
+                        else failed("통화 인증을 준비하지 못했습니다")
                     }
                 }
             }
         },
         onRelease = { view ->
             released = true
-            microphoneRequest?.deny()
-            microphoneRequest = null
-            CookieManager.getInstance().setCookie(KwanwooApi.BASE_URL, expiredStudyCookie("access_token"))
+            mediaRequest?.deny()
+            mediaRequest = null
+            // The open game and call WebViews share the Android cookie store.
+            if (!keepSession) {
+                CookieManager.getInstance().setCookie(KwanwooApi.BASE_URL, expiredStudyCookie("access_token"))
+            }
             var destroyed = false
             val destroy = {
                 if (!destroyed) {

@@ -22,13 +22,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.DownloadedStudyFile
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.MemberWebSession
 import com.kwanwoo.app.data.StudyFile
+import com.kwanwoo.app.data.gameSessionRenewalDelayMillis
 import com.kwanwoo.app.data.safeHttpLink
 import com.kwanwoo.app.data.secureStudyUrl
 import com.kwanwoo.app.data.studyUrl
+import kotlin.time.Clock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal data class SitePrompt(
@@ -46,9 +51,16 @@ internal class SiteCallbacks(
     val onDownload: (StudyFile) -> Unit,
     val onLogin: () -> Unit,
     val onExternal: (String) -> Unit,
+    val onBack: () -> Unit,
+    val onSessionError: (String) -> Unit = onError,
 ) {
     fun permitsPage(page: EmbeddedPage, url: String, userInitiated: Boolean): Boolean {
-        if (studyUrl(url)?.encodedPath == "/member/login") {
+        val path = studyUrl(url)?.encodedPath
+        if (page == EmbeddedPage.GAMES && path == "/") {
+            onBack()
+            return false
+        }
+        if (path == "/member/login") {
             onLogin()
             return false
         }
@@ -79,6 +91,13 @@ internal val portfolioSaveScript = """
     })();
 """.trimIndent()
 
+internal val retryGameRecordScript = """
+    (() => {
+        const retry = document.getElementById('game-ranking-retry');
+        if (retry && !retry.hidden) retry.click();
+    })();
+""".trimIndent()
+
 @Composable
 internal fun EmbeddedStudyScreen(
     api: KwanwooApi,
@@ -87,29 +106,67 @@ internal fun EmbeddedStudyScreen(
     onBack: () -> Unit,
     openExternal: (String) -> Unit,
     onUnauthorized: () -> Unit,
+    signedIn: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val save = rememberStudyFileSaver()
-    var token by remember(page) { mutableStateOf<String?>(null) }
     var revision by remember(page, path) { mutableIntStateOf(0) }
+    val memberGame = page == EmbeddedPage.GAMES && signedIn
+    val requiresSession = page.authenticated || memberGame
+    var adminToken by remember(page, revision) { mutableStateOf<String?>(null) }
+    var gameSession by remember(page, memberGame, revision) { mutableStateOf<MemberWebSession?>(null) }
+    val token = gameSession?.token ?: adminToken
+    var renewing by remember(page, memberGame, revision) { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
+    var pageFailed by remember(page, path, revision) { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     var downloadStatus by remember { mutableStateOf<String?>(null) }
     var downloadInProgress by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf<SitePrompt?>(null) }
-    LaunchedEffect(api, page, revision) {
+    LaunchedEffect(api, page, requiresSession, revision) {
         failure = null
         loading = true
-        if (page.authenticated) {
-            token = null
+        if (requiresSession) {
             try {
-                token = api.administratorWebAccessToken()
+                if (memberGame) gameSession = api.openMemberWebSession()
+                else adminToken = api.administratorWebAccessToken()
             } catch (exception: Exception) {
-                failure = exception.requestError("관리자 세션을 준비하지 못했습니다", onUnauthorized)
+                failure = exception.requestError("로그인 세션을 준비하지 못했습니다", onUnauthorized)
                 loading = false
             }
         }
     }
+    suspend fun renewGameSession(session: MemberWebSession): Boolean {
+        if (gameSession !== session || renewing) return false
+        renewing = true
+        return try {
+            gameSession = api.renewMemberWebSession(session)
+            failure = null
+            true
+        } catch (exception: Exception) {
+            failure = exception.requestError("게임 로그인 세션을 갱신하지 못했습니다") {}
+            (exception as? ApiException)?.statusCode?.let { it in 400..499 } == true
+        } finally {
+            renewing = false
+        }
+    }
+
+    val activeGameSession = gameSession.takeUnless { pageFailed }
+    LaunchedEffect(api, activeGameSession) {
+        val session = activeGameSession ?: return@LaunchedEffect
+        delay(gameSessionRenewalDelayMillis(session.token, Clock.System.now().epochSeconds))
+        while (gameSession === session) {
+            if (renewGameSession(session)) break
+            delay(30_000)
+        }
+    }
+
+    fun reconnect() {
+        val session = gameSession
+        if (session != null && !pageFailed) scope.launch { renewGameSession(session) }
+        else revision++
+    }
+
     DisposableEffect(Unit) { onDispose { prompt?.cancel() } }
     fun download(file: StudyFile) {
         if (downloadInProgress) return
@@ -129,32 +186,35 @@ internal fun EmbeddedStudyScreen(
     }
     val callbacks = SiteCallbacks(
         onLoading = { loading = it; if (it) failure = null },
-        onError = { failure = it; loading = false },
+        onError = { failure = it; loading = false; pageFailed = true },
         onPrompt = { next -> prompt?.cancel(); prompt = next },
         onDownload = ::download,
         onLogin = {
-            if (page == EmbeddedPage.SIGN_UP) onBack()
+            if (page == EmbeddedPage.SIGN_UP || (page == EmbeddedPage.GAMES && !signedIn)) onBack()
             else {
                 failure = "로그인 세션을 다시 연결해 주세요"
                 loading = false
+                pageFailed = true
             }
         },
         onExternal = openExternal,
+        onBack = onBack,
+        onSessionError = { failure = it },
     )
     FeaturePage(page.title, onBack, trailing = {
         if (page == EmbeddedPage.PORTFOLIO) {
             TextButton(enabled = !downloadInProgress, onClick = { download(StudyFile.portfolioPdf) }) { Text("PDF 저장") }
         }
-        TextButton(enabled = !downloadInProgress, onClick = { revision++ }) { Text("다시 연결") }
+        TextButton(enabled = !downloadInProgress && !renewing, onClick = ::reconnect) { Text("다시 연결") }
     }) {
-        if (loading || downloadInProgress) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading || downloadInProgress || renewing) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failure != null || downloadStatus != null) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FeatureError(failure) { revision++ }
+                FeatureError(failure, ::reconnect)
                 downloadStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        if (!page.authenticated || token != null) key(page, path, revision) {
+        if (!requiresSession || token != null) key(page, path, requiresSession, revision) {
             EmbeddedStudyContent(page, KwanwooApi.BASE_URL + path, token, callbacks, Modifier.fillMaxSize())
         }
     }

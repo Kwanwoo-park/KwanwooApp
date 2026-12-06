@@ -16,6 +16,7 @@ import kotlin.uuid.Uuid
 internal enum class EmbeddedPage(val title: String, val path: String, val authenticated: Boolean = false) {
     SIGN_UP("회원가입", "/member/register"),
     PORTFOLIO("개발 포트폴리오", "/portfolio/"),
+    GAMES("미니게임", "/games"),
     ADMIN("서비스 관리", "/admin/administrator", authenticated = true);
 
     fun permits(url: String): Boolean {
@@ -23,6 +24,7 @@ internal enum class EmbeddedPage(val title: String, val path: String, val authen
         return when (this) {
             SIGN_UP -> path == "/member/register" || path.startsWith("/member/register/")
             PORTFOLIO -> path == "/portfolio" || path.startsWith("/portfolio/")
+            GAMES -> path == this.path
             ADMIN -> path == "/admin" || path.startsWith("/admin/") ||
                 path in setOf("/board/all", "/board/main", "/board/view", "/comment", "/chat/chatList", "/chat/chatRoom",
                     "/member/detail", "/member/search", "/member/search/detail", "/memos", "/portfolio", "/portfolio/")
@@ -37,7 +39,7 @@ internal class StudyFile private constructor(val path: String, val fallbackName:
         fun fromUrl(url: String, page: EmbeddedPage): StudyFile? {
             val path = studyUrl(url)?.encodedPath ?: return null
             return when {
-                path == portfolioPdf.path && page != EmbeddedPage.SIGN_UP -> portfolioPdf
+                path == portfolioPdf.path && page in setOf(EmbeddedPage.PORTFOLIO, EmbeddedPage.ADMIN) -> portfolioPdf
                 page == EmbeddedPage.ADMIN && path.matches(Regex("/api/admin/files/[a-zA-Z0-9_-]{1,128}/download")) ->
                     StudyFile(path, "study-file", true)
                 else -> null

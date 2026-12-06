@@ -86,10 +86,11 @@ internal data class CollectionDraft(val description: String, val imgSrc: String,
 @Serializable
 private data class CollectionUpload(val imgSrc: String)
 
-internal suspend fun KwanwooApi.loadCollection(page: Int): CollectionPage {
+internal suspend fun KwanwooApi.loadCollection(page: Int, query: String = ""): CollectionPage {
     val response = authorizedRequest("/api/collection/load") {
         parameter("cursor", page)
         parameter("limit", COLLECTION_PAGE_SIZE)
+        if (query.isNotBlank()) parameter("query", query)
     }
     val data = response.body<CollectionPage>()
     if (data.result <= 0) throw ApiException(data.message ?: "소장본을 불러오지 못했습니다", response.status.value)

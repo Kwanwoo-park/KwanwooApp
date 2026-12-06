@@ -187,6 +187,9 @@ internal fun FeatureRoute.guestAccessible(): Boolean =
     this == FeatureRoute.Appeal || this == FeatureRoute.Recover || this == FeatureRoute.Demo ||
         (this is FeatureRoute.Web && !page.authenticated)
 
+internal fun FeatureRoute?.canShowIncomingCall(): Boolean =
+    this !is FeatureRoute.Web || page == EmbeddedPage.GAMES
+
 internal data class AccountHistory(val number: String, val name: String?, val backScreen: Screen)
 
 internal sealed class PostSheet(val postId: Long) {

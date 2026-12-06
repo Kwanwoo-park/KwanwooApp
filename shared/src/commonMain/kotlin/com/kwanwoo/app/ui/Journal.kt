@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -41,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -60,12 +63,14 @@ import com.kwanwoo.app.data.RemoteBookReview
 import com.kwanwoo.app.data.RemoteCollection
 import com.kwanwoo.app.data.RemoteDiary
 import com.kwanwoo.app.data.absoluteServerUrl
+import com.kwanwoo.app.data.collectionLink
 import com.kwanwoo.app.data.deleteBookReview
 import com.kwanwoo.app.data.deleteCollections
 import com.kwanwoo.app.data.deleteDiary
 import com.kwanwoo.app.data.loadBookReview
 import com.kwanwoo.app.data.loadBookReviews
 import com.kwanwoo.app.data.loadCollection
+import com.kwanwoo.app.data.loadCollectionTotal
 import com.kwanwoo.app.data.loadDiaries
 import com.kwanwoo.app.data.loadDiary
 import com.kwanwoo.app.data.rememberPhotoPicker
@@ -75,6 +80,7 @@ import com.kwanwoo.app.data.saveCollection
 import com.kwanwoo.app.data.saveDiary
 import com.kwanwoo.app.data.uploadCollectionPhoto
 import com.kwanwoo.app.data.uploadDiaryPhotos
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -274,25 +280,65 @@ private fun DiaryEditor(
 @Composable
 internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, onBack: () -> Unit, onUnauthorized: () -> Unit) {
     var creating by remember { mutableStateOf(false) }
+    var searchText by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<Long>()) }
     var deletion by remember { mutableStateOf<List<RemoteCollection>?>(null) }
-    var pager by remember { mutableStateOf(FeaturePagerState<RemoteCollection>()) }
+    var pager by remember(query) { mutableStateOf(FeaturePagerState<RemoteCollection>()) }
+    var total by remember(api) { mutableStateOf<Long?>(null) }
+    var totalRevision by remember(api) { mutableIntStateOf(0) }
+
+    val requestedRevision = totalRevision
+    LaunchedEffect(api, requestedRevision) {
+        try {
+            val count = api.loadCollectionTotal()
+            if (totalRevision == requestedRevision) total = count
+        } catch (exception: Exception) {
+            exception.requestError("전체 소장본 개수를 불러오지 못했습니다", onUnauthorized)
+        }
+    }
+
+    fun search(value: String) {
+        val keyword = value.trim()
+        if (query == keyword) return
+        selected = emptySet()
+        selecting = false
+        query = keyword
+    }
+
+    val searchAvailable = !creating && deletion == null
+    LaunchedEffect(searchText, searchAvailable) {
+        if (searchAvailable && searchText.trim() != query) {
+            delay(300)
+            search(searchText)
+        }
+    }
     if (creating) {
         CollectionEditor(api, { creating = false }, {
             pager = FeaturePagerState()
             creating = false
             selecting = false
             selected = emptySet()
+            totalRevision++
         }, onUnauthorized)
         return
     }
+    val itemLabel = if (query.isEmpty()) "소장본" else "검색 결과"
     val count = if (pager.loading && pager.entries.isEmpty()) null
-        else if (pager.nextPage != null || pager.error != null) "불러온 소장본 ${pager.entries.size}개"
-        else "소장본 ${pager.entries.size}개"
-    FeaturePage("컬렉션", onBack, subtitle = count, trailing = {
+        else if (pager.nextPage != null || pager.error != null) "불러온 $itemLabel ${pager.entries.size}개"
+        else "$itemLabel ${pager.entries.size}개"
+    val subtitle = total?.let { "전체 소장본 ${it}개" } ?: count
+    FeaturePage("컬렉션", onBack, subtitle = subtitle, trailing = {
         TextButton(onClick = { creating = true }) { Text("추가") }
     }) {
+        FeatureSearch(searchText, { searchText = it }, "소장본 설명 검색", limit = 255, onClear = {
+            searchText = ""
+            search("")
+        }) { search(searchText) }
+        if (query.isNotEmpty() && total != null && count != null) {
+            Text(count, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+        }
         Row(Modifier.padding(horizontal = 16.dp)) {
             TextButton(onClick = { selecting = !selecting; selected = emptySet() }) { Text(if (selecting) "선택 취소" else "선택") }
             if (selecting) {
@@ -303,11 +349,12 @@ internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, o
                 }) { Text("${selected.size}개 삭제") }
             }
         }
-        FeaturePager(pager, "아직 소장본이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
-            val result = api.loadCollection(page)
+        val emptyMessage = if (query.isEmpty()) "아직 소장본이 없습니다" else "일치하는 소장본이 없습니다"
+        FeaturePager(pager, emptyMessage, onUnauthorized, key = { it.id }, load = { page ->
+            val result = api.loadCollection(page, query)
             FeatureItems(result.collection, result.nextPage(page))
         }) { item ->
-            val link = item.url?.let(::safeHttpLink)
+            val link = item.url?.let(::collectionLink)
             val title = item.description.ifBlank { "소장본" }
             val toggle = { selected = if (item.id in selected) selected - item.id else selected + item.id }
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -354,6 +401,7 @@ internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, o
                 selected = emptySet()
                 selecting = false
                 deletion = null
+                totalRevision++
             },
             content = {
                 item?.imgSrc?.takeIf { it.isNotBlank() }?.let {
@@ -569,11 +617,16 @@ private fun FeatureSearch(
     value: String,
     onChange: (String) -> Unit,
     label: String,
+    limit: Int = 200,
     onClear: (() -> Unit)? = null,
     onSearch: () -> Unit,
 ) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        FeatureField(value, onChange, label, 200)
+        FeatureField(
+            value, onChange, label, limit,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+        )
         Row(Modifier.align(Alignment.End)) {
             if (onClear != null) TextButton(onClick = onClear) { Text("초기화") }
             TextButton(onClick = onSearch) { Text("검색") }
