@@ -533,6 +533,8 @@ fun App() {
                             onComments = ::openComments,
                             onLikes = { id -> navigation.openPostSheet(PostSheet.Favorites(id)) },
                             onOpen = navigation::openPost,
+                            onBookReviews = { features.add(FeatureRoute.BookReviews) },
+                            onSavedBoards = { features.add(FeatureRoute.SavedBoards) },
                             onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
                             onAuthorClick = { post ->
                                 scope.launch {

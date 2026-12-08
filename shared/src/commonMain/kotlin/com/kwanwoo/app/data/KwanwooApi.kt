@@ -200,9 +200,6 @@ class KwanwooApi(
     suspend fun loadChatRooms(): List<RemoteChatRoom> =
         authorizedGet("/api/chat/rooms").body<ChatRoomListResponse>().list
 
-    suspend fun writePost(content: String, visibility: BoardVisibility): Long =
-        authorizedPost("/api/board/write", WritePostRequest(content.trim(), visibility)).body<ResultResponse>().result
-
     suspend fun updatePost(id: Long, content: String, visibility: BoardVisibility) {
         authorizedRequest("/api/board/view", HttpMethod.Patch) {
             setBody(WritePostRequest(content.trim(), visibility, id))

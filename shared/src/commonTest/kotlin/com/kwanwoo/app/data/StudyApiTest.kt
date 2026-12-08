@@ -404,32 +404,31 @@ class StudyApiTest {
     }
 
     @Test
-    fun boardPhotoRetrySkipsExistingUploads() = runTest {
+    fun boardPublishesTextAndPhotosTogether() = runTest {
         val bytes = "GIF89a\u0001\u0000photo".encodeToByteArray()
         val photo = cachePhoto(Buffer().apply { write(bytes) }, SystemTemporaryDirectory)
-        var uploads = 0
+        var requests = 0
         val engine = MockEngine { request ->
-            when (request.url.encodedPath) {
-                "/api/boardImg/save" -> {
-                    uploads++
-                    assertEquals("17", request.url.parameters["id"])
-                    val multipart = request.body.toByteArray().decodeToString()
-                    assertTrue("name=file; filename=\"${photo.filename}\"" in multipart || "name=\"file\"; filename=\"${photo.filename}\"" in multipart)
-                    assertTrue(bytes.decodeToString() in multipart)
-                    respond("""{"result":1}""", headers = jsonHeaders)
-                }
-                "/api/board/detail" -> respond(
-                    """{"board":{"id":17,"member":{},"img":[{"imgSrc":"https://example.com/stored-${photo.filename}"}]}}""",
-                    headers = jsonHeaders,
-                )
-                else -> error("Unexpected request ${request.url.encodedPath}")
-            }
+            requests++
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/board/write", request.url.encodedPath)
+            assertTrue(request.body.contentType.toString().startsWith("multipart/form-data;"))
+            val multipart = request.body.toByteArray().decodeToString()
+            assertTrue(Regex("name=\"?file\"?; filename=\"${photo.filename}\"").containsMatchIn(multipart))
+            assertTrue(bytes.decodeToString() in multipart)
+            assertTrue(Regex("name=\"?content\"?").containsMatchIn(multipart))
+            assertTrue("본문" in multipart)
+            assertTrue(Regex("name=\"?visibility\"?").containsMatchIn(multipart))
+            assertTrue("PRIVATE" in multipart)
+            respond("""{"result":17}""", headers = jsonHeaders)
         }
         try {
             val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
-            api.uploadBoardPhotos(17, listOf(photo), retrying = false)
-            api.uploadBoardPhotos(17, listOf(photo), retrying = true)
-            assertEquals(1, uploads)
+            assertFailsWith<ApiException> { api.writePost("본문", BoardVisibility.PRIVATE, emptyList()) }
+            assertFailsWith<ApiException> { api.writePost(" \n ", BoardVisibility.PRIVATE, listOf(photo)) }
+            assertEquals(0, requests)
+            assertEquals(17L, api.writePost("본문", BoardVisibility.PRIVATE, listOf(photo)))
+            assertEquals(1, requests)
         } finally {
             engine.close()
             photo.discard()

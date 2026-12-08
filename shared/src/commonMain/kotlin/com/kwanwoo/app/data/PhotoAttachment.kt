@@ -98,12 +98,15 @@ internal fun cachePhoto(input: Source, cacheDirectory: Path): PhotoAttachment {
     }
 }
 
-internal suspend fun KwanwooApi.uploadBoardPhotos(boardId: Long, photos: List<PhotoAttachment>, retrying: Boolean) {
-    val pending = if (!retrying) photos else {
-        val savedNames = loadPost(boardId).board.img.map { it.imgSrc.substringBefore('?').substringAfterLast('/') }
-        photos.filterNot { photo -> savedNames.any { it.endsWith(photo.filename) } }
-    }
-    if (pending.isNotEmpty()) uploadPhotos("/api/boardImg/save", pending, "id" to boardId.toString())
+internal suspend fun KwanwooApi.writePost(content: String, visibility: BoardVisibility, photos: List<PhotoAttachment>): Long {
+    if (photos.isEmpty()) throw ApiException("사진을 한 장 이상 첨부해 주세요")
+    val text = content.trim()
+    if (text.isEmpty()) throw ApiException("게시글 내용을 입력해 주세요")
+    val result = uploadPhotos(
+        "/api/board/write", photos, fields = mapOf("content" to text, "visibility" to visibility.name),
+    ).body<ResultResponse>()
+    if (result.result <= 0) throw ApiException(result.message ?: "게시글을 작성하지 못했습니다")
+    return result.result
 }
 
 @Serializable
@@ -117,9 +120,13 @@ internal suspend fun KwanwooApi.uploadPhotos(
     photos: List<PhotoAttachment>,
     query: Pair<String, String>? = null,
     method: HttpMethod = HttpMethod.Post,
+    fields: Map<String, String> = emptyMap(),
 ): HttpResponse {
     require(photos.size in 1..MAX_ATTACHMENTS)
     val multipart = MultiPartFormDataContent(formData {
+        fields.forEach { (name, value) ->
+            append(name, value, Headers.build { append(HttpHeaders.ContentType, "text/plain; charset=UTF-8") })
+        }
         photos.forEach { photo ->
             append("file", InputProvider(photo.length, photo::source), Headers.build {
                 append(HttpHeaders.ContentType, photo.mediaType)

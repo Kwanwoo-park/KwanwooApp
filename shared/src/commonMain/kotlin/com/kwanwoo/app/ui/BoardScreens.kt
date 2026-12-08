@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,7 +80,7 @@ import com.kwanwoo.app.data.MAX_ATTACHMENTS
 import com.kwanwoo.app.data.PhotoAttachment
 import com.kwanwoo.app.data.rememberEditorDraft
 import com.kwanwoo.app.data.rememberPhotoPicker
-import com.kwanwoo.app.data.uploadBoardPhotos
+import com.kwanwoo.app.data.writePost
 import com.kwanwoo.app.ui.model.Post
 import kotlinx.coroutines.launch
 
@@ -97,6 +98,8 @@ fun FeedScreen(
     onComments: (Long) -> Unit,
     onLikes: (Long) -> Unit,
     onOpen: (Long) -> Unit,
+    onBookReviews: () -> Unit,
+    onSavedBoards: () -> Unit,
     onGames: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
     onAuthorClick: (Post) -> Unit,
@@ -108,12 +111,19 @@ fun FeedScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            AppHeader("게시글", trailing = {
-                Row {
-                    TextButton(onClick = onGames) { Text("미니게임") }
+            Column {
+                AppHeader("게시글", trailing = {
                     TextButton(enabled = !isLoading, onClick = onRefresh) { Text("새로고침") }
+                })
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = onBookReviews) { Text("독후감") }
+                    OutlinedButton(onClick = onSavedBoards) { Text("저장한 글") }
+                    OutlinedButton(onClick = onGames) { Text("미니게임") }
                 }
-            })
+            }
         }
         if (isLoading && posts.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
@@ -224,7 +234,7 @@ private fun PostCard(
                     IconButton(onClick = onBookmark) {
                         Icon(
                             if (post.bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            if (post.bookmarked) "북마크 해제" else "북마크 추가",
+                            if (post.bookmarked) "저장 취소" else "나만 저장",
                         )
                     }
                 }
@@ -381,46 +391,45 @@ internal fun WriteScreen(
     val visibility = draft.text.visibility
     var publishing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var postedId by remember { mutableStateOf<Long?>(null) }
-    var uploadAttempted by remember { mutableStateOf(false) }
-    val canEdit = memberId > 0 && !publishing && postedId == null
+    val canEdit = memberId > 0 && !publishing
     val photos = remember { mutableStateListOf<PhotoAttachment>() }
     val pickPhotos = rememberPhotoPicker(MAX_ATTACHMENTS - photos.size) { selection ->
-        val available = if (publishing || postedId != null) 0 else MAX_ATTACHMENTS - photos.size
+        val available = if (memberId > 0 && !publishing) MAX_ATTACHMENTS - photos.size else 0
         photos.addAll(selection.photos.take(available))
         selection.photos.drop(available).forEach(PhotoAttachment::discard)
         error = selection.error
     }
     DisposableEffect(photos) { onDispose { photos.forEach(PhotoAttachment::discard) } }
+
+    fun canPublish(): Boolean =
+        memberId > 0 && !publishing && photos.isNotEmpty() && draft.text.content.isNotBlank()
+
+    fun publish() {
+        if (!canPublish()) return
+        val text = draft.text
+        val attachments = photos.toList()
+        publishing = true
+        error = null
+        scope.launch {
+            try {
+                val id = api.writePost(text.content, text.visibility, attachments)
+                draft.clear()
+                onPublished(id)
+            } catch (exception: Exception) {
+                error = exception.requestError("게시글을 작성하지 못했습니다", onUnauthorized)
+            } finally {
+                publishing = false
+            }
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().padding(contentPadding).imePadding().verticalScroll(rememberScrollState()),
     ) {
         AppHeader(
             title = "게시글 작성",
             trailing = {
-                Button(enabled = memberId > 0 && !publishing && content.isNotBlank(), onClick = {
-                    if (!publishing) scope.launch {
-                        publishing = true
-                        error = null
-                        try {
-                            val id = postedId ?: api.writePost(content, visibility).also {
-                                postedId = it
-                                draft.clear()
-                            }
-                            if (photos.isNotEmpty()) {
-                                val retrying = uploadAttempted
-                                uploadAttempted = true
-                                api.uploadBoardPhotos(id, photos.toList(), retrying)
-                            }
-                            onPublished(id)
-                        } catch (exception: Exception) {
-                            val fallback = if (postedId == null) "게시글을 작성하지 못했습니다" else "게시글에 사진을 올리지 못했습니다"
-                            error = exception.requestError(fallback, onUnauthorized)
-                        } finally {
-                            publishing = false
-                        }
-                    }
-                }) { Text(if (publishing) "게시 중…" else if (postedId != null) "다시 시도" else "게시") }
+                Button(enabled = canPublish(), onClick = ::publish) { Text(if (publishing) "게시 중…" else "게시") }
             },
         )
         Column(modifier = Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -428,34 +437,32 @@ internal fun WriteScreen(
                 Avatar(name, Modifier.size(48.dp), imageUrl = profileUrl)
                 Text(name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
             }
+            AttachmentPreviews(photos, canEdit) { photo ->
+                photos.remove(photo)
+                photo.discard()
+            }
+            OutlinedButton(onClick = pickPhotos, enabled = canEdit && photos.size < MAX_ATTACHMENTS) {
+                Icon(Icons.Outlined.AddPhotoAlternate, null)
+                Spacer(Modifier.width(8.dp))
+                Text("사진 첨부 ${photos.size}/$MAX_ATTACHMENTS")
+            }
+            if (photos.isEmpty()) {
+                Text("본문을 작성하려면 먼저 사진을 선택해 주세요.", style = MaterialTheme.typography.bodySmall)
+            }
             OutlinedTextField(
                 value = content,
                 onValueChange = { draft.update(draft.text.copy(content = it)) },
-                enabled = canEdit,
+                enabled = canEdit && photos.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().height(170.dp),
                 label = { Text("내용") },
                 shape = RoundedCornerShape(18.dp),
             )
             VisibilityPicker(visibility, canEdit) { draft.update(draft.text.copy(visibility = it)) }
-            if (draft.hasStoredDraft && postedId == null) {
+            if (draft.hasStoredDraft) {
                 Text("이 기기에 임시저장됨 · 사진은 다시 선택해야 합니다", style = MaterialTheme.typography.bodySmall)
                 TextButton(enabled = !publishing, onClick = { draft.clear(restoreOriginal = true) }) { Text("임시저장 지우기") }
             }
-            AttachmentPreviews(photos, canEdit) { photo ->
-                photos.remove(photo)
-                photo.discard()
-            }
-            if (postedId == null) {
-                OutlinedButton(onClick = pickPhotos, enabled = canEdit && photos.size < MAX_ATTACHMENTS) {
-                    Icon(Icons.Outlined.AddPhotoAlternate, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("사진 첨부 ${photos.size}/$MAX_ATTACHMENTS")
-                }
-            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            postedId?.takeIf { !publishing }?.let { id ->
-                TextButton(onClick = { onPublished(id) }) { Text("등록된 게시글 보기") }
-            }
         }
     }
 }
