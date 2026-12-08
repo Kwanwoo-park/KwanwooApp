@@ -312,8 +312,8 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
     val normalizedEmail = email.trim()
     val validEmail = isValidAppealEmail(normalizedEmail)
     val proof = token
-    val codeSeconds = remainingVerificationSeconds(codeWindow)
-    val resendSeconds = remainingVerificationSeconds(resendWindow)
+    val codeSeconds = verificationSecondsLeft(codeWindow)
+    val resendSeconds = verificationSecondsLeft(resendWindow)
     FeaturePage("계정 차단 이의제기", { if (!busy) onBack() }) {
         FeatureForm {
             Text("차단된 계정의 가입 이메일을 인증하면 이의제기를 제출할 수 있습니다.")

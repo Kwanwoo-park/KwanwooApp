@@ -15,7 +15,7 @@ internal interface EditorDraftStore {
 }
 
 @Composable
-internal expect fun rememberEditorDraftStore(): EditorDraftStore
+internal expect fun rememberDraftStore(): EditorDraftStore
 
 @Serializable
 internal data class EditorText(val title: String = "", val content: String = "", val visibility: BoardVisibility)
@@ -66,7 +66,7 @@ internal class EditorDraft(
 internal fun rememberEditorDraft(
     memberId: Long, kind: String, original: EditorText, automaticallySave: Boolean, restoreVisibility: Boolean = true,
 ): EditorDraft {
-    val store = rememberEditorDraftStore()
+    val store = rememberDraftStore()
     return remember(store, memberId, kind, original) {
         EditorDraft(store, memberId.takeIf { it > 0 }?.let { editorDraftKey(it, kind) }, original, automaticallySave, restoreVisibility)
     }

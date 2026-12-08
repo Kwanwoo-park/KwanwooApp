@@ -8,13 +8,15 @@ import kotlinx.serialization.json.longOrNull
 
 internal class MemberWebSession(val token: String, val version: Long)
 
-internal fun gameSessionRenewalDelayMillis(token: String, nowSeconds: Long): Long {
-    // The server validates the token. Its expiry is only used to schedule renewal.
-    val expires = runCatching {
-        val claims = token.substringAfter('.').substringBefore('.')
-        val padded = claims.padEnd((claims.length + 3) / 4 * 4, '=')
-        val json = Json.parseToJsonElement(Base64.UrlSafe.decode(padded).decodeToString()).jsonObject
-        json["exp"]?.jsonPrimitive?.longOrNull
-    }.getOrNull() ?: return 60_000L
+// This claim only controls when the client asks the server to renew the token.
+internal fun tokenExpirySeconds(token: String): Long? = runCatching {
+    val claims = token.substringAfter('.', "").substringBefore('.')
+    val padded = claims.padEnd((claims.length + 3) / 4 * 4, '=')
+    val json = Json.parseToJsonElement(Base64.UrlSafe.decode(padded).decodeToString()).jsonObject
+    json["exp"]?.jsonPrimitive?.longOrNull
+}.getOrNull()
+
+internal fun gameRenewalDelayMs(token: String, nowSeconds: Long): Long {
+    val expires = tokenExpirySeconds(token) ?: return 60_000L
     return (expires - nowSeconds).coerceIn(0, 86_400).minus(30).coerceAtLeast(5) * 1_000
 }

@@ -236,7 +236,7 @@ internal data class NotificationReadEvent(
 @Serializable
 private data class UnreadNotificationCount(val count: Long)
 
-internal suspend fun KwanwooApi.loadNotificationHistory(
+internal suspend fun KwanwooApi.loadNotifications(
     period: NotificationPeriod,
     group: NotificationGroup?,
     previousPage: NotificationHistoryPage?,
@@ -250,10 +250,10 @@ internal suspend fun KwanwooApi.loadNotificationHistory(
     }
 }.body()
 
-internal suspend fun KwanwooApi.countUnreadNotifications(): Long =
+internal suspend fun KwanwooApi.countUnread(): Long =
     authorizedGet("/api/notification/count/unread").body<UnreadNotificationCount>().count
 
-internal suspend fun KwanwooApi.markAllNotificationsRead() {
+internal suspend fun KwanwooApi.markAllRead() {
     authorizedRequest("/api/notification/mark-all-as-read", HttpMethod.Patch)
 }
 

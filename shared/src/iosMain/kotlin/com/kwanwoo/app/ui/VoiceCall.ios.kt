@@ -6,12 +6,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
+import com.kwanwoo.app.data.isLocalizedDenial
 import com.kwanwoo.app.data.studyAccessCookie
 import com.kwanwoo.app.data.studyHost
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSError
 import platform.Foundation.NSHTTPCookie
+import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.UIKit.UIActivityViewController
@@ -24,6 +26,8 @@ import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
 import platform.WebKit.WKNavigationDelegateProtocol
+import platform.WebKit.WKNavigationResponse
+import platform.WebKit.WKNavigationResponsePolicy
 import platform.WebKit.WKPermissionDecision
 import platform.WebKit.WKSecurityOrigin
 import platform.WebKit.WKUIDelegateProtocol
@@ -77,6 +81,8 @@ internal actual fun CallWebContent(
 private class VoicePageDelegate(
     private val intendedUrl: String, private val ready: () -> Unit, private val failed: (String) -> Unit,
 ) : NSObject(), WKNavigationDelegateProtocol, WKUIDelegateProtocol {
+    private var showingAccessDenial = false
+
     override fun webView(webView: WKWebView, decidePolicyForNavigationAction: WKNavigationAction, decisionHandler: (WKNavigationActionPolicy) -> Unit) {
         val target = decidePolicyForNavigationAction.request.URL?.absoluteString
         val allowed = isVoicePage(target, intendedUrl)
@@ -84,9 +90,25 @@ private class VoicePageDelegate(
         if (!allowed && decidePolicyForNavigationAction.targetFrame?.mainFrame == true) failed("채팅방 인증을 갱신해 주세요")
     }
 
+    override fun webView(
+        webView: WKWebView,
+        decidePolicyForNavigationResponse: WKNavigationResponse,
+        decisionHandler: (WKNavigationResponsePolicy) -> Unit,
+    ) {
+        if (decidePolicyForNavigationResponse.forMainFrame) {
+            val response = decidePolicyForNavigationResponse.response as? NSHTTPURLResponse
+            val language = response?.allHeaderFields?.entries
+                ?.firstOrNull { (it.key as? String)?.equals("Content-Language", ignoreCase = true) == true }
+                ?.value as? String
+            showingAccessDenial = response != null && isVoicePage(response.URL?.absoluteString, intendedUrl) &&
+                isLocalizedDenial(response.statusCode.toInt(), response.MIMEType, language)
+        }
+        decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyAllow)
+    }
+
     override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
         if (isVoicePage(webView.URL?.absoluteString, intendedUrl)) {
-            webView.evaluateJavaScript(voicePageStyle, completionHandler = null)
+            if (!showingAccessDenial) webView.evaluateJavaScript(voicePageStyle, completionHandler = null)
             ready()
         }
     }
@@ -105,7 +127,7 @@ private class VoicePageDelegate(
             WKMediaCaptureType.WKMediaCaptureTypeMicrophone,
             WKMediaCaptureType.WKMediaCaptureTypeCameraAndMicrophone,
         )
-        val allowed = initiatedByFrame.mainFrame && callMedia &&
+        val allowed = !showingAccessDenial && initiatedByFrame.mainFrame && callMedia &&
             origin.protocol == "https" && origin.host == studyHost && origin.port in listOf(0L, 443L) &&
             isVoicePage(webView.URL?.absoluteString, intendedUrl)
         decisionHandler(if (allowed) WKPermissionDecision.WKPermissionDecisionPrompt else WKPermissionDecision.WKPermissionDecisionDeny)

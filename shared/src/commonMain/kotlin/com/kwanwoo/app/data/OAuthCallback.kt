@@ -22,4 +22,4 @@ internal fun parseOAuthCallback(value: String): OAuthCallback? {
 }
 
 @Composable
-expect fun rememberExternalUrlOpener(): (String) -> Unit
+expect fun rememberUrlOpener(): (String) -> Unit

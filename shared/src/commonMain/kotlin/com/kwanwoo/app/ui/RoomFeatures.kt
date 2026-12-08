@@ -46,12 +46,12 @@ import com.kwanwoo.app.data.absoluteServerUrl
 import com.kwanwoo.app.data.chatRoomWebUrl
 import com.kwanwoo.app.data.createGroupChat
 import com.kwanwoo.app.data.createRoomPoll
-import com.kwanwoo.app.data.loadAudioCallPreference
+import com.kwanwoo.app.data.loadCallAlertSetting
 import com.kwanwoo.app.data.loadRoomDetails
 import com.kwanwoo.app.data.loadRoomImages
 import com.kwanwoo.app.data.loadRoomPolls
 import com.kwanwoo.app.data.roomIdFromInvitation
-import com.kwanwoo.app.data.setAudioCallPreference
+import com.kwanwoo.app.data.setCallAlertSetting
 import com.kwanwoo.app.data.setRoomMembership
 import com.kwanwoo.app.data.voteInRoomPoll
 import kotlinx.coroutines.CancellationException
@@ -203,7 +203,7 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNot
     LaunchedEffect(api, retry) {
         try {
             error = null
-            enabled = api.loadAudioCallPreference().enabled
+            enabled = api.loadCallAlertSetting().enabled
         } catch (exception: Exception) {
             error = exception.requestError("통화 알림 설정을 불러오지 못했습니다", onUnauthorized)
         }
@@ -215,7 +215,7 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNot
                 busy = true
                 error = null
                 try {
-                    enabled = api.setAudioCallPreference(value).enabled
+                    enabled = api.setCallAlertSetting(value).enabled
                     if (enabled == true) onNotificationPermission?.invoke()
                 } catch (exception: Exception) {
                     error = exception.requestError("통화 알림 설정을 바꾸지 못했습니다", onUnauthorized)

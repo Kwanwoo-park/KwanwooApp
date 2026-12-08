@@ -128,30 +128,31 @@ internal fun stompFrame(command: String, headers: Map<String, String>, body: Str
 internal data class StompFrame(val command: String, val body: String)
 
 private val stompHeaderEnd = Regex("\\r?\\n\\r?\\n")
+private const val MAX_STOMP_BUFFER_LENGTH = 1_048_576
 
 internal class StompReader(private val incoming: ReceiveChannel<Frame>) {
     private val buffer = StringBuilder()
 
     suspend fun nextFrame(): StompFrame? {
         while (true) {
-            val end = buffer.indexOf('\u0000')
-            if (end >= 0) {
-                val frame = buffer.substring(0, end).trimStart('\r', '\n')
-                val command = frame.substringBefore('\n').trimEnd('\r')
-                buffer.deleteRange(0, end + 1)
-                if (command.isNotEmpty()) {
-                    val delimiter = stompHeaderEnd.find(frame)
-                    val body = delimiter?.let { frame.substring(it.range.last + 1) }.orEmpty()
-                    return StompFrame(command, body)
-                }
-            } else {
-                val frame = incoming.receiveCatching().getOrNull() ?: return null
-                if (frame is Frame.Text) {
-                    val text = frame.readText()
-                    buffer.append(if (buffer.isEmpty()) text.trimStart('\r', '\n') else text)
-                }
-                if (buffer.length > 1_048_576) throw ApiException("채팅 응답의 형식이 올바르지 않습니다")
+            val frameEnd = buffer.indexOf('\u0000')
+            if (frameEnd < 0) {
+                val chunk = incoming.receiveCatching().getOrNull() ?: return null
+                if (chunk !is Frame.Text) continue
+                val text = chunk.readText()
+                buffer.append(if (buffer.isEmpty()) text.trimStart('\r', '\n') else text)
+                if (buffer.length > MAX_STOMP_BUFFER_LENGTH) throw ApiException("채팅 응답의 형식이 올바르지 않습니다")
+                continue
             }
+
+            val frame = buffer.substring(0, frameEnd).trimStart('\r', '\n')
+            buffer.deleteRange(0, frameEnd + 1)
+            val command = frame.substringBefore('\n').trimEnd('\r')
+            if (command.isEmpty()) continue
+
+            val headerEnd = stompHeaderEnd.find(frame)
+            val body = headerEnd?.let { frame.substring(it.range.last + 1) }.orEmpty()
+            return StompFrame(command, body)
         }
     }
 }

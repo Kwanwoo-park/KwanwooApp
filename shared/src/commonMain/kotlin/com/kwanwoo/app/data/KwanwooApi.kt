@@ -19,12 +19,14 @@ import io.ktor.client.request.prepareGet
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
+import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -36,7 +38,7 @@ class ApiException(message: String, val statusCode: Int? = null, val code: Strin
 
 class KwanwooApi(
     private val tokenStore: TokenStore,
-    transport: HttpClient = createPlatformHttpClient(),
+    transport: HttpClient = createHttpClient(),
 ) {
     companion object {
         const val BASE_URL = "https://www.kwanwoo.site"
@@ -59,9 +61,18 @@ class KwanwooApi(
         defaultRequest {
             url(BASE_URL)
             contentType(ContentType.Application.Json)
+            acceptLanguageValue(deviceLanguages())?.let { header(HttpHeaders.AcceptLanguage, it) }
         }
     }
-    private val directClient by lazy { transport.config { followRedirects = false } }
+    private val directClient by lazy {
+        transport.config {
+            followRedirects = false
+            install(ContentNegotiation) { json(json) }
+            defaultRequest {
+                acceptLanguageValue(deviceLanguages())?.let { header(HttpHeaders.AcceptLanguage, it) }
+            }
+        }
+    }
 
     suspend fun login(email: String, password: String): RemoteMember {
         val response = client.post("/api/mobile/auth/login") { setBody(LoginRequest(email.trim(), password)) }
@@ -181,7 +192,7 @@ class KwanwooApi(
 
     suspend fun me(): RemoteMember = authorizedGet("/api/mobile/auth/me").body()
 
-    suspend fun updateProfileVisibility(isPublic: Boolean): String =
+    suspend fun setProfileVisibility(isPublic: Boolean): String =
         authorizedRequest("/api/member/visibility", HttpMethod.Patch) {
             setBody(ProfileVisibility(if (isPublic) "PUBLIC" else "PRIVATE"))
         }.body<ProfileVisibility>().visibility
@@ -211,7 +222,7 @@ class KwanwooApi(
     }
 
     internal suspend fun withChatSocket(block: suspend DefaultClientWebSocketSession.() -> Unit) {
-        val authorization = accessAuthorization()
+        val authorization = currentAuthorization()
         client.webSocket(
             urlString = BASE_URL.replaceFirst("https://", "wss://") + "/ws/chat/websocket",
             request = {
@@ -222,12 +233,12 @@ class KwanwooApi(
         )
     }
 
-    internal suspend fun watchNotificationChanges(
+    internal suspend fun watchNotifications(
         onNotification: (RemoteNotification) -> Unit = {},
         onRead: (NotificationReadEvent) -> Unit = {},
         onChanged: () -> Unit,
     ) {
-        val authorization = accessAuthorization()
+        val authorization = currentAuthorization()
         client.sse("$BASE_URL/api/notification/stream", request = { bearerAuth(authorization.token) }) {
             incoming.collect { event ->
                 when (event.event) {
@@ -268,7 +279,7 @@ class KwanwooApi(
         return accessAuthorization().token
     }
 
-    internal suspend fun administratorWebAccessToken(): String {
+    internal suspend fun adminWebToken(): String {
         if (me().role != "ADMIN") throw ApiException("관리자만 열 수 있습니다", 403)
         return accessAuthorization().token
     }
@@ -289,7 +300,7 @@ class KwanwooApi(
     }
 
     internal suspend fun downloadStudyFile(file: StudyFile): DownloadedStudyFile {
-        val token = if (file.admin) administratorWebAccessToken() else null
+        val token = if (file.admin) adminWebToken() else null
         return directClient.prepareGet(BASE_URL + file.path) {
             token?.let { bearerAuth(it) }
         }.execute { response ->
@@ -350,13 +361,20 @@ class KwanwooApi(
         Authorization(token, sessionVersion)
     }
 
+    private suspend fun currentAuthorization(): Authorization {
+        val authorization = accessAuthorization()
+        val expiresAt = tokenExpirySeconds(authorization.token) ?: return authorization
+        if (expiresAt > Clock.System.now().epochSeconds + 15) return authorization
+        return refreshAuthorization(authorization) ?: throw ApiException("로그인이 필요합니다", 401)
+    }
+
     private suspend fun startSession(login: LoginResponse) = sessionMutex.withLock {
         sessionVersion++
         tokenStore.save(AuthTokens(login.accessToken, login.refreshToken))
     }
 
     private suspend fun executeWithRefresh(allowRedirect: Boolean = false, request: suspend (String) -> HttpResponse): HttpResponse {
-        var authorization = accessAuthorization()
+        var authorization = currentAuthorization()
         var response = request(authorization.token)
         if (response.status == HttpStatusCode.Unauthorized) {
             val refreshed = refreshAuthorization(authorization)
@@ -396,6 +414,10 @@ class KwanwooApi(
     }
 
     private suspend fun HttpResponse.toApiException(): ApiException {
+        if (isLocalizedDenial(status.value, headers[HttpHeaders.ContentType], headers[HttpHeaders.ContentLanguage])) {
+            val message = parseDenialHeading(bodyAsText()) ?: "서버 접속이 제한되었습니다"
+            return ApiException(message, status.value)
+        }
         val error = try {
             body<ErrorResponse>()
         } catch (exception: CancellationException) {

@@ -56,7 +56,7 @@ internal actual fun EmbeddedStudyContent(
                 val url = NSURL.URLWithString(address)
                 if (url != null && page.permits(address)) {
                     if (token == null) loadRequest(NSURLRequest.requestWithURL(url))
-                    else installStudyAccessCookie(url, token) { installed ->
+                    else setAccessCookie(url, token) { installed ->
                         if (navigationDelegate != null) {
                             if (installed) loadRequest(NSURLRequest.requestWithURL(url))
                             else actions.onError("로그인 세션을 열지 못했습니다")
@@ -69,7 +69,7 @@ internal actual fun EmbeddedStudyContent(
             if (page == EmbeddedPage.GAMES && token != null && token != requestedToken) {
                 requestedToken = token
                 val url = NSURL.URLWithString(address)
-                if (url != null) view.installStudyAccessCookie(url, token) { installed ->
+                if (url != null) view.setAccessCookie(url, token) { installed ->
                     if (view.navigationDelegate != null && requestedToken == token) {
                         if (!installed) actions.onSessionError("게임 로그인 세션을 갱신하지 못했습니다")
                         else if (view.URL?.absoluteString?.let(page::permits) == true) {
@@ -88,7 +88,7 @@ internal actual fun EmbeddedStudyContent(
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private fun WKWebView.installStudyAccessCookie(url: NSURL, token: String, completed: (Boolean) -> Unit) {
+private fun WKWebView.setAccessCookie(url: NSURL, token: String, completed: (Boolean) -> Unit) {
     val cookie = NSHTTPCookie.cookiesWithResponseHeaderFields(mapOf("Set-Cookie" to studyAccessCookie(token)), url)
         .filterIsInstance<NSHTTPCookie>().singleOrNull()
     if (cookie == null) completed(false)
@@ -149,7 +149,7 @@ private class StudyNavigationDelegate(
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
-internal actual fun rememberStudyFileSaver(): (DownloadedStudyFile, (String?) -> Unit) -> Unit = remember {
+internal actual fun rememberFileSaver(): (DownloadedStudyFile, (String?) -> Unit) -> Unit = remember {
     { file, completed ->
         var presenter = UIApplication.sharedApplication.keyWindow?.rootViewController
         while (presenter?.presentedViewController != null) presenter = presenter.presentedViewController

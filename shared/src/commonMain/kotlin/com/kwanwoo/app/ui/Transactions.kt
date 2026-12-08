@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteTransaction
 import com.kwanwoo.app.data.TransactionPage
-import com.kwanwoo.app.data.cancelAccountTransaction
+import com.kwanwoo.app.data.cancelTransaction
 import com.kwanwoo.app.data.groupedDigits
 import com.kwanwoo.app.data.loadTransactions
 
@@ -93,7 +93,7 @@ internal fun TransactionScreen(account: String, name: String?, api: KwanwooApi, 
         ConfirmFeatureAction(
             "이 거래를 취소할까요?", "거래 금액 ${transaction.amount.groupedDigits()}원",
             confirmLabel = "거래 취소", onDismiss = { cancel = null }, onUnauthorized = onUnauthorized,
-            action = { api.cancelAccountTransaction(transaction.id) },
+            action = { api.cancelTransaction(transaction.id) },
             onSuccess = { cancel = null; cancellationStatus = "거래를 취소했습니다"; retry++ },
             onUnconfirmed = { cancel = null; cancellationStatus = "응답을 받지 못했습니다. 거래 상태를 다시 확인합니다."; retry++ },
         )

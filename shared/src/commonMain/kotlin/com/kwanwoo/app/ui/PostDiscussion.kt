@@ -371,7 +371,11 @@ internal fun CommentBottomSheet(
                     if (!isSubmitting) scope.launch {
                         isSubmitting = true
                         try {
-                            actionError = discussion.changeItem(target.commentId, target.replyId, content.takeUnless { target.deleting })
+                            actionError = if (target.deleting) {
+                                discussion.deleteItem(target.commentId, target.replyId)
+                            } else {
+                                discussion.editItem(target.commentId, target.replyId, content)
+                            }
                             if (actionError == null) {
                                 if (target.deleting && target.replyId == null && state.replyTargetId == target.commentId) {
                                     state.replyTargetId = null

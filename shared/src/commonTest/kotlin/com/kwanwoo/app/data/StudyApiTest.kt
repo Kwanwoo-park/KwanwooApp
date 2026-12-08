@@ -12,6 +12,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
 import io.ktor.websocket.Frame
+import kotlin.io.encoding.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -26,6 +27,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -41,7 +43,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun favoritePaginationRetainsUniqueMembersAndTheirLatestFollowState() = runTest {
+    fun favoritesMergeLatestFollowState() = runTest {
         val requested = mutableListOf<Int>()
         val pages = listOf(listOf(1, 2), listOf(2, 3), listOf(4))
         MockEngine { request ->
@@ -63,7 +65,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun commentsDecodeProjectedAuthorsAndReplyCountsWhenAnAuthorIsMissing() = runTest {
+    fun commentsDecodeWithMissingAuthors() = runTest {
         MockEngine { request ->
             assertEquals("/api/comment/list", request.url.encodedPath)
             assertEquals("19", request.url.parameters["id"])
@@ -87,7 +89,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun discussionReloadPreservesOpenedRepliesAndUpdatesTheParentCountOnDeletion() = runTest {
+    fun discussionKeepsRepliesAndCommentCount() = runTest {
         var count = 0
         var replyRequests = 0
         MockEngine { request ->
@@ -125,16 +127,16 @@ class StudyApiTest {
             discussion.toggleReplies(10)
             discussion.toggleReplies(10)
             assertEquals(1, replyRequests)
-            assertNull(discussion.changeItem(10, 30, "수정한 답글"))
+            assertNull(discussion.editItem(10, 30, "수정한 답글"))
             assertEquals("수정한 답글", discussion.comments.single().replies.single().body)
-            assertNull(discussion.changeItem(10, null, null))
+            assertNull(discussion.deleteItem(10, null))
             assertTrue(discussion.comments.isEmpty())
             assertEquals(0, count)
         }
     }
 
     @Test
-    fun returningToDiscussionCanRetryAnInterruptedReplyLoad() = runTest {
+    fun interruptedReplyLoadCanRetry() = runTest {
         val replyStarted = CompletableDeferred<Unit>()
         MockEngine { request ->
             when (request.url.encodedPath) {
@@ -171,7 +173,69 @@ class StudyApiTest {
     }
 
     @Test
-    fun concurrentUnauthorizedRequestsRotateTheTokenOnce() = runTest {
+    fun expiredTokenRefreshesBeforeRequest() = runTest {
+        val paths = mutableListOf<String>()
+        val claims = Base64.UrlSafe.encode("""{"exp":1}""".encodeToByteArray()).trimEnd('=')
+        val store = MemoryTokens().apply { save(AuthTokens("header.$claims.signature", "old-refresh")) }
+        MockEngine { request ->
+            when (request.url.encodedPath.also(paths::add)) {
+                "/api/mobile/auth/refresh" ->
+                    respond("""{"result":1,"accessToken":"fresh","refreshToken":"rotated"}""", headers = jsonHeaders)
+                "/api/mobile/auth/me" -> {
+                    assertEquals("Bearer fresh", request.headers[HttpHeaders.Authorization])
+                    respond("""{"name":"회원"}""", headers = jsonHeaders)
+                }
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            assertEquals("회원", KwanwooApi(store, HttpClient(engine)).me().name)
+        }
+        assertEquals(listOf("/api/mobile/auth/refresh", "/api/mobile/auth/me"), paths)
+        assertEquals("rotated", store.refreshToken())
+    }
+
+    @Test
+    fun blockedApiKeepsMessageAndSession() = runTest {
+        val store = MemoryTokens()
+        MockEngine { request ->
+            assertEquals("/api/mobile/auth/me", request.url.encodedPath)
+            assertEquals(acceptLanguageValue(deviceLanguages()), request.headers[HttpHeaders.AcceptLanguage])
+            respond(
+                """{"result":-403,"message":"접속이 차단되었습니다"}""",
+                HttpStatusCode.Forbidden,
+                headersOf(HttpHeaders.ContentType to listOf("application/json"), HttpHeaders.ContentLanguage to listOf("ko")),
+            )
+        }.use { engine ->
+            val failure = assertFailsWith<ApiException> { KwanwooApi(store, HttpClient(engine)).me() }
+            assertEquals(403, failure.statusCode)
+            assertEquals("접속이 차단되었습니다", failure.message)
+            assertEquals("old-access", store.accessToken())
+        }
+    }
+
+    @Test
+    fun htmlReadersShowAccessDenial() = runTest {
+        MockEngine { request ->
+            assertEquals("/collection", request.url.encodedPath)
+            assertEquals(acceptLanguageValue(deviceLanguages()), request.headers[HttpHeaders.AcceptLanguage])
+            respond(
+                """<html lang="ko"><body><main><h1 dir="auto">접속 제한 &amp; 안내</h1></main></body></html>""",
+                HttpStatusCode.Forbidden,
+                headersOf(HttpHeaders.ContentType to listOf("text/html;charset=UTF-8"), HttpHeaders.ContentLanguage to listOf("ko")),
+            )
+        }.use { engine ->
+            val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
+            assertEquals("접속 제한 & 안내", assertFailsWith<ApiException> { api.loadCollectionTotal() }.message)
+        }
+        assertEquals("ko-KR, zh-Hant;q=0.9, en;q=0.8",
+            acceptLanguageValue(listOf("ko-KR", "KO-kr", "zh-Hant", "und", "en")))
+        assertTrue(isLocalizedDenial(403, "text/html;charset=UTF-8", "zh-Hant"))
+        assertFalse(isLocalizedDenial(403, "text/html", null))
+        assertFalse(isLocalizedDenial(403, "application/json", "ko"))
+    }
+
+    @Test
+    fun concurrentUnauthorizedRefreshesOnce() = runTest {
         val store = MemoryTokens()
         val bothRequestsStarted = CompletableDeferred<Unit>()
         val requestCounts = Mutex()
@@ -208,7 +272,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun memoCsrfRetryUsesTheMatchingCookieAndOriginalOperationKey() = runTest {
+    fun memoCsrfRetryKeepsKeyAndRenewsCookie() = runTest {
         var csrfRequests = 0
         var draftRequests = 0
         val operationKey = "8bcb98c2-aaf0-4446-945b-38224a955330"
@@ -255,7 +319,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun stompUsesUtf8ByteLengthAndReadsFramesAcrossWebSocketMessages() = runTest {
+    fun stompUsesUtf8LengthAndJoinsChunks() = runTest {
         val body = """{"message":"안녕 👋"}"""
         val encoded = stompFrame("SEND", mapOf("destination" to "/api/chat/message/send"), body)
         assertTrue("content-length:${body.encodeToByteArray().size}\n" in encoded)
@@ -293,7 +357,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun commentDeletionSendsTheBoardInTheQueryAndTheCommentInTheBody() = runTest {
+    fun commentDeleteSeparatesBoardAndComment() = runTest {
         val engine = MockEngine { request ->
             assertEquals(HttpMethod.Delete, request.method)
             assertEquals("/api/comment/delete", request.url.encodedPath)
@@ -309,7 +373,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun memoSettingsPatchUsesTheVersionWithoutReplacingTheText() = runTest {
+    fun memoSettingsSendVersionWithoutText() = runTest {
         val engine = MockEngine { request ->
             if (request.url.encodedPath == "/api/memos/csrf") {
                 respond(
@@ -340,7 +404,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun boardPhotoUploadStreamsTheFileAndSkipsAConfirmedRetry() = runTest {
+    fun boardPhotoRetrySkipsExistingUploads() = runTest {
         val bytes = "GIF89a\u0001\u0000photo".encodeToByteArray()
         val photo = cachePhoto(Buffer().apply { write(bytes) }, SystemTemporaryDirectory)
         var uploads = 0
@@ -373,7 +437,7 @@ class StudyApiTest {
     }
 
     @Test
-    fun systemThemeFollowsTheDeviceAndExplicitOverridesPersist() {
+    fun themeFollowsSystemAndSavesOverrides() {
         var stored: String? = null
         val preference = ThemePreference({ stored }) { stored = it }
         assertEquals(ThemeMode.SYSTEM, preference.load())

@@ -46,24 +46,24 @@ private data class AccountName(val account: String, val name: String)
 private data class SettlementRequest(val settlementAccount: String)
 
 internal suspend fun KwanwooApi.createAccount(draft: AccountDraft): ResultResponse =
-    authorizedPost("/api/account/create", draft).body<ResultResponse>().requireAccountSuccess()
+    authorizedPost("/api/account/create", draft).body<ResultResponse>().requireSuccess()
 
 internal suspend fun KwanwooApi.moveAccountFunds(account: String, amount: Long, destination: String?): ResultResponse =
     authorizedRequest(if (destination == null) "/api/account/deposit" else "/api/account/tran", HttpMethod.Patch) {
         setBody(AccountTransfer(account, amount, destination))
-    }.body<ResultResponse>().requireAccountSuccess()
+    }.body<ResultResponse>().requireSuccess()
 
 internal suspend fun KwanwooApi.renameAccount(account: String, name: String): ResultResponse =
     authorizedRequest("/api/account/change/name", HttpMethod.Patch) {
         setBody(AccountName(account, name))
-    }.body<ResultResponse>().requireAccountSuccess()
+    }.body<ResultResponse>().requireSuccess()
 
 internal suspend fun KwanwooApi.removeAccount(account: String): ResultResponse =
     authorizedRequest("/api/account/delete", HttpMethod.Delete) {
         parameter("account", account)
-    }.body<ResultResponse>().requireAccountSuccess()
+    }.body<ResultResponse>().requireSuccess()
 
-internal suspend fun KwanwooApi.previewAccountTermination(account: String, destination: String): AccountSettlement =
+internal suspend fun KwanwooApi.previewSettlement(account: String, destination: String): AccountSettlement =
     authorizedRequest("/api/account/$account/termination-preview") {
         parameter("settlementAccount", destination)
     }.body<SettlementResponse>().settlement
@@ -71,10 +71,10 @@ internal suspend fun KwanwooApi.previewAccountTermination(account: String, desti
 internal suspend fun KwanwooApi.terminateAccount(account: String, destination: String): AccountSettlement =
     authorizedPost("/api/account/$account/terminate", SettlementRequest(destination)).body<SettlementResponse>().settlement
 
-internal suspend fun KwanwooApi.cancelAccountTransaction(id: Long): ResultResponse =
-    authorizedRequest("/api/account/transactions/$id/cancel", HttpMethod.Patch).body<ResultResponse>().requireAccountSuccess()
+internal suspend fun KwanwooApi.cancelTransaction(id: Long): ResultResponse =
+    authorizedRequest("/api/account/transactions/$id/cancel", HttpMethod.Patch).body<ResultResponse>().requireSuccess()
 
-private fun ResultResponse.requireAccountSuccess(): ResultResponse {
+private fun ResultResponse.requireSuccess(): ResultResponse {
     if (result <= 0) throw ApiException(message ?: "계좌 요청을 완료하지 못했습니다")
     return this
 }

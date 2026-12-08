@@ -3,7 +3,7 @@ package com.kwanwoo.app.data
 import com.kwanwoo.app.ui.FeatureItems
 import com.kwanwoo.app.ui.FeaturePagerState
 import com.kwanwoo.app.ui.SiteCallbacks
-import com.kwanwoo.app.ui.afterCollectionDeletion
+import com.kwanwoo.app.ui.afterDeletion
 import com.kwanwoo.app.ui.isVoicePage
 import com.kwanwoo.app.ui.mediaLabel
 import io.ktor.client.HttpClient
@@ -80,7 +80,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun voiceUsesRoomBoundHttpsNavigationAndAnHttpOnlyAccessCookie() {
+    fun voiceRequiresRoomHttpsAndHttpOnlyCookie() {
         val invitedUrl = chatRoomWebUrl("room-1", "invite&value")
         assertEquals("room-1", roomIdFromInvitation(invitedUrl))
         assertEquals("room-1", roomIdFromInvitation(" room-1 "))
@@ -94,7 +94,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun incomingCallsDistinguishVideoAndVoiceAndHandleNoInvitation() = runTest {
+    fun incomingCallsDecodeInvitationType() = runTest {
         var index = 0
         MockEngine { request ->
             assertEquals("/api/chat/audio/incoming", request.url.encodedPath)
@@ -113,7 +113,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun gamesUseTheMemberSessionAndKeepTheirOwnNavigation() = runTest {
+    fun gamesKeepMemberSessionAndRoute() = runTest {
         MockEngine { request ->
             assertEquals("/api/mobile/auth/me", request.url.encodedPath)
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
@@ -143,7 +143,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun anOpenGameCanRenewItsSessionWithoutMovingToAnotherAccount() = runTest {
+    fun gameRenewalStaysOnSameAccount() = runTest {
         var savedTokens: AuthTokens? = AuthTokens("test-access", "test-refresh")
         val store = object : TokenStore {
             override fun accessToken() = savedTokens?.accessToken
@@ -184,13 +184,13 @@ class StudyFeaturesApiTest {
     fun theGameRenewsShortlyBeforeTheTokenExpires() {
         val claims = Base64.UrlSafe.encode("""{"exp":1200}""".encodeToByteArray()).trimEnd('=')
         val token = "header.$claims.signature"
-        assertEquals(170_000L, gameSessionRenewalDelayMillis(token, nowSeconds = 1000))
-        assertEquals(5_000L, gameSessionRenewalDelayMillis(token, nowSeconds = 1201))
-        assertEquals(60_000L, gameSessionRenewalDelayMillis("unreadable", nowSeconds = 1000))
+        assertEquals(170_000L, gameRenewalDelayMs(token, nowSeconds = 1000))
+        assertEquals(5_000L, gameRenewalDelayMs(token, nowSeconds = 1201))
+        assertEquals(60_000L, gameRenewalDelayMs("unreadable", nowSeconds = 1000))
     }
 
     @Test
-    fun appealEmailValidationAcceptsAliasesAndRejectsMalformedAddresses() {
+    fun appealEmailAllowsValidAliases() {
         assertTrue(isValidAppealEmail("First.Last+appeal@sub.example.invalid"))
         listOf("", "@", "member@", "@example.invalid", "member@@example.invalid", "mem ber@example.invalid",
             "member..name@example.invalid", "member@example..invalid", "member@-example.invalid",
@@ -199,7 +199,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun guestAppealRetainsTheVerificationSessionWithoutAnAccessToken() = runTest {
+    fun guestAppealKeepsVerificationSession() = runTest {
         val email = "member@example.invalid"
         MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)
@@ -259,7 +259,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun diaryListAndTitleSearchFollowTheServersPagination() = runTest {
+    fun diarySearchFollowsServerPagination() = runTest {
         val paths = mutableListOf<Pair<String, String>>()
         MockEngine { request ->
             val path = request.url.encodedPath
@@ -298,7 +298,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun collectionUsesTheAuthenticatedTotalAndOpensLegacyLinks() = runTest {
+    fun collectionLoadsTotalAndLegacyLinks() = runTest {
         MockEngine { request ->
             assertEquals("/collection", request.url.encodedPath)
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
@@ -322,7 +322,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun collectionSearchKeepsTheOriginalKeyboardInputOnEveryPage() = runTest {
+    fun collectionPagesKeepSearchInput() = runTest {
         val query = "ㅅㄷㄴㅅ & %"
         val pages = mutableListOf<Int>()
         MockEngine { request ->
@@ -344,7 +344,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun deletingOneCollectionResumesAtTheShiftedPageBoundary() = runTest {
+    fun collectionDeletionResumesShiftedPage() = runTest {
         val ids = (35L downTo 1L).toMutableList()
         val pages = mutableListOf<Int>()
         MockEngine { request ->
@@ -378,7 +378,7 @@ class StudyFeaturesApiTest {
             loadPage(pager)
             assertEquals(1, pager.nextPage)
             api.deleteCollections(listOf(35L))
-            val updated = pager.afterCollectionDeletion(setOf(35L))
+            val updated = pager.afterDeletion(setOf(35L))
             assertSame(pager.listState, updated.listState)
             assertEquals((34L downTo 6L).toList(), updated.entries.map { it.id })
             updated.loadMore()
@@ -393,7 +393,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun collectionDeletionRequiresAPositiveServerResult() = runTest {
+    fun collectionDeletionRequiresSuccess() = runTest {
         MockEngine { request ->
             assertEquals("/api/collection/delete", request.url.encodedPath)
             respond("""{"result":-1,"message":"삭제하지 못했습니다"}""", headers = jsonHeaders)
@@ -405,7 +405,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun passwordRecoveryKeepsTheMailSessionAndSubmitsTheVerificationProof() = runTest {
+    fun recoveryKeepsMailSessionAndProof() = runTest {
         val email = "member@example.invalid"
         val paths = mutableListOf<String>()
         MockEngine { request ->
@@ -444,7 +444,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun changingAnAuthenticatedPasswordRevokesTheRefreshCookieAndClearsTheAppAfterSuccess() = runTest {
+    fun passwordChangeClearsSessionOnSuccess() = runTest {
         var saved: AuthTokens? = AuthTokens("test-access", "test-refresh")
         var accepted = false
         val store = object : TokenStore {
@@ -471,12 +471,14 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun embeddedDownloadsAllowTheSitePdfAndRequireTheAdminPageForPrivateFiles() {
+    fun downloadsRespectPagePermissions() {
         val site = KwanwooApi.BASE_URL
         val adminFile = "$site/api/admin/files/file_ab-123/download"
         val pdf = "$site/api/portfolio/pdf"
         assertTrue(EmbeddedPage.SIGN_UP.permits("$site/member/register/verify"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?days=30"))
+        assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?status=4xx&page=1"))
+        assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?status=5xx"))
         assertFalse(EmbeddedPage.PORTFOLIO.permits("$site/admin/administrator"))
         assertFalse(EmbeddedPage.ADMIN.permits("https://www.kwanwoo.site.example.invalid/admin/administrator"))
         assertNull(StudyFile.fromUrl(adminFile, EmbeddedPage.PORTFOLIO))
@@ -489,7 +491,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun onlyRedirectsOnTheStudyHostCanBeUpgradedToHttps() {
+    fun onlyStudyRedirectsUpgradeToHttps() {
         val secure = secureStudyUrl("http://www.kwanwoo.site/member/register/verify?next=email%26code")
         assertEquals("/member/register/verify", secure?.encodedPath)
         assertEquals("email&code", secure?.parameters?.get("next"))
@@ -515,7 +517,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun profileTransferParsesBothTheSelectionPageAndSingleAccountRedirect() {
+    fun transferParsesChoicesAndRedirect() {
         val html = """
             <p class="account-page-description">이체할 상대 계좌를 선택해주세요</p>
             <form class="account-page-row" method="get" action="/account">
@@ -525,13 +527,13 @@ class StudyFeaturesApiTest {
                 <div class="account-type-badge">입출금</div>
             </form>
         """.trimIndent()
-        assertEquals(TransferRecipient("0123456789", "생활 & 기록", "입출금"), parseTransferRecipients(html).single())
-        val recipient = transferRecipientFromRedirect(Url("${KwanwooApi.BASE_URL}/account?tranAccount=0123456789&tranName=%EA%B0%80%EB%9E%8C"))
+        assertEquals(TransferRecipient("0123456789", "생활 & 기록", "입출금"), parseRecipients(html).single())
+        val recipient = recipientFromRedirect(Url("${KwanwooApi.BASE_URL}/account?tranAccount=0123456789&tranName=%EA%B0%80%EB%9E%8C"))
         assertEquals(TransferRecipient("0123456789", "가람", ""), recipient)
     }
 
     @Test
-    fun profileTransferInterpretsTheRedirectWithoutRequestingAnUnencryptedPage() = runTest {
+    fun transferParsesRedirectWithoutHttp() = runTest {
         var requests = 0
         MockEngine { request ->
             requests++
@@ -544,13 +546,13 @@ class StudyFeaturesApiTest {
             ))
         }.use { engine ->
             val api = KwanwooApi(tokenStore, HttpClient(engine))
-            assertEquals(TransferRecipient("0123456789", "Recipient", ""), api.loadTransferRecipients("example@example.invalid").single())
+            assertEquals(TransferRecipient("0123456789", "Recipient", ""), api.loadRecipients("example@example.invalid").single())
         }
         assertEquals(1, requests)
     }
 
     @Test
-    fun contactPagePreservesExistingValuesAndOmitsThePlaceholderBirthday() {
+    fun contactIgnoresPlaceholderBirthday() {
         val html = """
             <input type="text" id="phone" name="phone" value="010-1234-0000" required>
             <input type="date" id="birth" name="birth" value="1997-03-20">
@@ -560,7 +562,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun draftsRestoreByMemberAndDiaryDraftsRequireOptIn() {
+    fun draftsRestorePerMemberWithDiaryOptIn() {
         val entries = mutableMapOf<String, String>()
         val store = object : EditorDraftStore {
             override fun read(key: String) = entries[key]
@@ -586,7 +588,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun followLookupContinuesAcrossTheBackendCursor() = runTest {
+    fun followLookupReadsNextPage() = runTest {
         val cursors = mutableListOf<String>()
         MockEngine { request ->
             assertEquals("/api/follow/following", request.url.encodedPath)
@@ -604,7 +606,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun diaryUpdatesKeepImagesAndExplicitlySendAnEmptyImageListWhenRemoved() = runTest {
+    fun diarySavesImagesAndExplicitRemoval() = runTest {
         val imageCounts = mutableListOf<Int>()
         MockEngine { request ->
             assertEquals(HttpMethod.Patch, request.method)
@@ -624,7 +626,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun anAccountSettlementPreviewIsReadOnlyAndKeepsExactAmounts() = runTest {
+    fun settlementPreviewKeepsExactAmounts() = runTest {
         val requests = mutableListOf<HttpMethod>()
         val payload = """{"result":10,"settlement":{"terminatedAccount":"123","settlementAccount":"456","principal":9007199254740993,"interest":2,"settlementAmount":9007199254740995,"matured":true}}"""
         MockEngine { request ->
@@ -637,7 +639,7 @@ class StudyFeaturesApiTest {
             respond(payload, headers = jsonHeaders)
         }.use { engine ->
             val api = KwanwooApi(tokenStore, HttpClient(engine))
-            val estimate = api.previewAccountTermination("123", "456")
+            val estimate = api.previewSettlement("123", "456")
             assertEquals(9_007_199_254_740_995L, estimate.settlementAmount)
             assertEquals(listOf(HttpMethod.Get), requests)
             assertEquals(estimate, api.terminateAccount("123", "456"))
@@ -646,7 +648,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun bookmarkMarkupKeepsNumericIDsEscapedTextAndServerPagination() {
+    fun bookmarksParseIdsTextAndPagination() {
         val page = parseSavedBoards("""
             <article class="card board-bookmark-card flex-row">
                 <a href="/board/view?id=9004001001"><img src="/img/a.png?size=1&amp;q=2"></a>
@@ -663,7 +665,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun weekReviewUsesServerDatesAndPreservesDiaryLinks() {
+    fun weekReviewKeepsDatesAndDiaryLinks() {
         val review = parseWeekReview("""
             <main class="container todo-page">
               <h1 class="simple-page-title">나의 주간 회고</h1><p>2026-11-30 ~ 2026-12-06</p>

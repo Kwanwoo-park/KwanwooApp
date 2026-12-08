@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.data.ApiException
+import com.kwanwoo.app.data.ChatMessageChange
 import com.kwanwoo.app.data.ChatMessageLoadResponse
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.nextPageIndex
@@ -183,6 +184,124 @@ internal fun ChatRoomScreen(
         page.message.maxWithOrNull(compareBy({ it.registerTime }, { it.id }))?.id
     }
 
+    suspend fun catchUpAfter(lastSeenId: String?) {
+        if (lastSeenId == null) {
+            loadLatest(announce = true)
+            return
+        }
+        try {
+            loadingMessages.withLock {
+                var cursor: String = lastSeenId
+                while (true) {
+                    val missed = api.loadMissedChat(room.roomId, cursor)
+                    merge(missed, announce = true)
+                    val next = missed.message.lastOrNull()?.id
+                    if (!missed.hasMore || next == null || next == cursor) break
+                    cursor = next
+                }
+            }
+        } catch (exception: ApiException) {
+            if (exception.statusCode != 404) throw exception
+            loadLatest(announce = true)
+        }
+    }
+
+    suspend fun applyLiveChange(change: ChatMessageChange?) {
+        val id = change?.id
+        if (change == null || id == null) {
+            loadLatest(announce = true)
+            return
+        }
+        loadingMessages.withLock {
+            val current = messages[id] ?: return@withLock
+            messages[id] = if (change.action == "DELETED_FOR_ALL") {
+                current.copy(
+                    body = change.message ?: "삭제된 메시지입니다",
+                    deleted = true,
+                    images = emptyList(),
+                )
+            } else {
+                current.copy(
+                    body = change.message ?: current.body,
+                    edited = true,
+                    editedByAdmin = change.editedByAdmin,
+                )
+            }
+        }
+    }
+
+    fun loadOlderMessages(pageIndex: Int) {
+        if (loadingOlder) return
+        loadingOlder = true
+        actionError = null
+        scope.launch {
+            try {
+                loadingMessages.withLock {
+                    val page = api.loadChatPage(room.roomId, pageIndex)
+                    merge(page)
+                    nextPage = nextPageIndex(pageIndex, page.nextCursor)
+                }
+            } catch (exception: Exception) {
+                actionError = exception.requestError("이전 메시지를 불러오지 못했습니다", onUnauthorized)
+            } finally {
+                loadingOlder = false
+            }
+        }
+    }
+
+    fun canSendDraft(): Boolean = !sending && send != null && (photos.isNotEmpty() || input.isNotBlank())
+
+    fun sendDraft() {
+        if (!canSendDraft()) return
+        sending = true
+        actionError = null
+        scope.launch {
+            val sendingPhoto = photos.isNotEmpty()
+            try {
+                val request = if (sendingPhoto) {
+                    pendingPhoto ?: SendChatMessageRequest(
+                        id = api.uploadChatPhotos(room.roomId, photos.toList()),
+                        message = "사진을 보냈습니다",
+                        type = "IMAGE",
+                        roomId = room.roomId,
+                    ).also { pendingPhoto = it }
+                } else {
+                    val text = input.trim()
+                    val replyToId = replyTarget?.id
+                    val retryRequest = pending?.takeIf { it.message == text && it.replyToId == replyToId }
+                    val textRequest = retryRequest ?: SendChatMessageRequest(
+                        id = Uuid.random().toString(),
+                        message = text,
+                        type = "TALK",
+                        roomId = room.roomId,
+                        replyToId = replyToId,
+                    )
+                    pending = textRequest
+                    textRequest
+                }
+
+                // Uploads can finish after a reconnect, so use the current connection here.
+                val transmit = send ?: throw ApiException("채팅에 다시 연결한 뒤 전송해 주세요")
+                transmit(request)
+                val saved = api.confirmChatMessage(request)
+                messages[saved.id] = saved.toChatMessage(email)
+                listState.requestScrollToItem(0)
+
+                if (sendingPhoto) {
+                    clearPhotoDraft()
+                } else {
+                    pending = null
+                    input = ""
+                    replyTargetId = null
+                }
+            } catch (exception: Exception) {
+                actionError = exception.requestError("메시지를 보내지 못했습니다. 다시 시도해 주세요.", onUnauthorized)
+            } finally {
+                sending = false
+            }
+        }
+    }
+
     LaunchedEffect(room.roomId, appInForeground) {
         if (!appInForeground) return@LaunchedEffect
         var activated = false
@@ -252,46 +371,12 @@ internal fun ChatRoomScreen(
                 } else null
                 val latestId = loadLatest(presenceTime, announce = true)
                 api.observeChat(room.roomId, onReady = { sendFrame ->
-                    val after = lastSeen ?: latestId
-                    if (after == null) {
-                        loadLatest(announce = true)
-                    } else {
-                        try {
-                            loadingMessages.withLock {
-                                var cursor: String = after
-                                while (true) {
-                                    val missed = api.loadMissedChat(room.roomId, cursor)
-                                    merge(missed, announce = true)
-                                    val next = missed.message.lastOrNull()?.id
-                                    if (!missed.hasMore || next == null || next == cursor) break
-                                    cursor = next
-                                }
-                            }
-                        } catch (exception: ApiException) {
-                            if (exception.statusCode != 404) throw exception
-                            loadLatest(announce = true)
-                        }
-                    }
+                    catchUpAfter(lastSeen ?: latestId)
                     send = sendFrame
                     connectionError = null
                     backoff = 1_000L
                     pollRevision++
-                }, onMessage = { change ->
-                    val id = change?.id
-                    if (change == null || id == null) {
-                        loadLatest(announce = true)
-                    } else {
-                        loadingMessages.withLock {
-                            messages[id]?.let { message ->
-                                messages[id] = if (change.action == "DELETED_FOR_ALL") {
-                                    message.copy(body = change.message ?: "삭제된 메시지입니다", deleted = true, images = emptyList())
-                                } else {
-                                    message.copy(body = change.message ?: message.body, edited = true, editedByAdmin = change.editedByAdmin)
-                                }
-                            }
-                        }
-                    }
-                }, onPollUpdated = { pollRevision++ })
+                }, onMessage = ::applyLiveChange, onPollUpdated = { pollRevision++ })
                 connectionError = "채팅 연결이 끊겼습니다. 다시 연결 중입니다."
             } catch (exception: Exception) {
                 connectionError = exception.requestError("채팅에 연결하지 못했습니다", onUnauthorized)
@@ -360,23 +445,7 @@ internal fun ChatRoomScreen(
             }
             val cursor = nextPage
             if (cursor != null) item {
-                TextButton(enabled = !loadingOlder, onClick = {
-                    if (!loadingOlder) scope.launch {
-                        loadingOlder = true
-                        actionError = null
-                        try {
-                            loadingMessages.withLock {
-                                val page = api.loadChatPage(room.roomId, cursor)
-                                merge(page)
-                                nextPage = nextPageIndex(cursor, page.nextCursor)
-                            }
-                        } catch (exception: Exception) {
-                            actionError = exception.requestError("이전 메시지를 불러오지 못했습니다", onUnauthorized)
-                        } finally {
-                            loadingOlder = false
-                        }
-                    }
-                }) { Text(if (loadingOlder) "불러오는 중…" else "이전 메시지") }
+                TextButton(enabled = !loadingOlder, onClick = { loadOlderMessages(cursor) }) { Text(if (loadingOlder) "불러오는 중…" else "이전 메시지") }
             }
             if (didLoad && ordered.isEmpty()) item { Text("아직 메시지가 없습니다") }
         }
@@ -426,41 +495,7 @@ internal fun ChatRoomScreen(
                 maxLines = 4,
                 shape = RoundedCornerShape(22.dp),
             )
-            IconButton(enabled = send != null && (photos.isNotEmpty() || input.isNotBlank()) && !sending, onClick = {
-                if (send != null && (photos.isNotEmpty() || input.isNotBlank()) && !sending) scope.launch {
-                    sending = true
-                    actionError = null
-                    val sendingPhoto = photos.isNotEmpty()
-                    try {
-                        val request = if (sendingPhoto) {
-                            pendingPhoto ?: SendChatMessageRequest(
-                                api.uploadChatPhotos(room.roomId, photos.toList()), "사진을 보냈습니다", "IMAGE", room.roomId,
-                            ).also { pendingPhoto = it }
-                        } else {
-                            val text = input.trim()
-                            val replyToId = replyTarget?.id
-                            (pending?.takeIf { it.message == text && it.replyToId == replyToId }
-                                ?: SendChatMessageRequest(Uuid.random().toString(), text, "TALK", room.roomId, replyToId)).also { pending = it }
-                        }
-                        val transmit = send ?: throw ApiException("채팅에 다시 연결한 뒤 전송해 주세요")
-                        transmit(request)
-                        val saved = api.confirmChatMessage(request)
-                        messages[saved.id] = saved.toChatMessage(email)
-                        listState.requestScrollToItem(0)
-                        if (sendingPhoto) {
-                            clearPhotoDraft()
-                        } else {
-                            pending = null
-                            input = ""
-                            replyTargetId = null
-                        }
-                    } catch (exception: Exception) {
-                        actionError = exception.requestError("메시지를 보내지 못했습니다. 다시 시도해 주세요.", onUnauthorized)
-                    } finally {
-                        sending = false
-                    }
-                }
-            }) {
+            IconButton(enabled = canSendDraft(), onClick = ::sendDraft) {
                 Icon(Icons.AutoMirrored.Outlined.Send, if (sending) "전송 중" else "전송")
             }
         }

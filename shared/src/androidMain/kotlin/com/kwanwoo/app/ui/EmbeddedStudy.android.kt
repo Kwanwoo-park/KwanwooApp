@@ -156,7 +156,7 @@ private fun CookieManager.clearStudyCookies() {
 }
 
 @Composable
-internal actual fun rememberStudyFileSaver(): (DownloadedStudyFile, (String?) -> Unit) -> Unit {
+internal actual fun rememberFileSaver(): (DownloadedStudyFile, (String?) -> Unit) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<Pair<DownloadedStudyFile, (String?) -> Unit>?>(null) }

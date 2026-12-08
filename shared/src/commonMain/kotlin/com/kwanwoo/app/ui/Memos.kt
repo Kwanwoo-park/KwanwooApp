@@ -218,20 +218,37 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmReload by remember { mutableStateOf(false) }
 
-    fun textChanged(): Boolean = saved?.let { it.title != fields.normalizedTitle || it.content != fields.content } ?: fields.hasText
-    fun settingsChanged(): Boolean = saved?.let { it.color != fields.color || it.pinned != fields.pinned } ?: false
+    fun textChanged(): Boolean {
+        val current = saved ?: return fields.hasText
+        return current.title != fields.normalizedTitle || current.content != fields.content
+    }
+
+    fun settingsChanged(): Boolean {
+        val current = saved ?: return false
+        return current.color != fields.color || current.pinned != fields.pinned
+    }
+
+    fun canAutosave(): Boolean {
+        val dialogOpen = confirmClose || confirmDelete || confirmReload
+        return !dialogOpen && !writeInProgress && !conflict && unconfirmedSave == null
+    }
 
     suspend fun submit(save: MemoSave) {
         val id = save.id
-        saved = when {
-            id == null -> api.createMemo(save.request, draft = save.kind == MemoWrite.DRAFT)
-            save.kind == MemoWrite.SAVE -> api.updateMemo(id, save.request)
-            save.kind == MemoWrite.SETTINGS -> api.saveMemoSettings(id, save.request)
-            else -> {
-                val status = api.saveMemoDraft(id, save.request)
+        val request = save.request
+        saved = if (id == null) {
+            api.createMemo(request, draft = save.kind == MemoWrite.DRAFT)
+        } else when (save.kind) {
+            MemoWrite.SAVE -> api.updateMemo(id, request)
+            MemoWrite.SETTINGS -> api.saveMemoSettings(id, request)
+            MemoWrite.DRAFT -> {
+                val status = api.saveMemoDraft(id, request)
                 checkNotNull(saved).copy(
-                    title = save.request.title, content = save.request.content,
-                    version = status.version, pending = status.pending, conflicted = status.conflicted,
+                    title = request.title,
+                    content = request.content,
+                    version = status.version,
+                    pending = status.pending,
+                    conflicted = status.conflicted,
                 )
             }
         }
@@ -244,10 +261,18 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
         writeInProgress = true
         error = null
         try {
+            // A lost response can still mean the server saved the memo. Retry the same operation first.
             unconfirmedSave?.let { submit(it) }
-            if (conflict || (kind == MemoWrite.DRAFT && !textChanged()) || (kind == MemoWrite.SETTINGS && !settingsChanged())) return
+            if (conflict) return
+            val shouldWrite = when (kind) {
+                MemoWrite.DRAFT -> textChanged()
+                MemoWrite.SETTINGS -> settingsChanged()
+                MemoWrite.SAVE -> true
+            }
+            if (!shouldWrite) return
+
             val current = saved
-            val save = MemoSave(current?.id, MemoRequest(
+            val request = MemoRequest(
                 title = fields.normalizedTitle,
                 content = fields.content,
                 color = fields.color,
@@ -255,9 +280,10 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
                 version = current?.version,
                 creationKey = creationKey.takeIf { current == null },
                 operationKey = Uuid.random().toString(),
-            ), kind)
-            unconfirmedSave = save
-            submit(save)
+            )
+            val operation = MemoSave(current?.id, request, kind)
+            unconfirmedSave = operation
+            submit(operation)
         } catch (exception: Exception) {
             error = exception.requestError("메모를 저장하지 못했습니다", onUnauthorized)
             if (exception is ApiException && exception.statusCode == 409) conflict = true
@@ -279,13 +305,10 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
     SystemBackHandler(::closeEditor)
 
     LaunchedEffect(Unit) {
-        snapshotFlow {
-            val canSave = !writeInProgress && !conflict && unconfirmedSave == null && !confirmClose && !confirmDelete && !confirmReload
-            (fields.title to fields.content) to canSave
-        }
+        snapshotFlow { Triple(fields.title, fields.content, canAutosave()) }
             .debounce(1_000)
             .collect {
-                if (!confirmClose && !confirmDelete && !confirmReload && unconfirmedSave == null && textChanged()) save(MemoWrite.DRAFT)
+                if (canAutosave() && textChanged()) save(MemoWrite.DRAFT)
             }
     }
 

@@ -51,8 +51,8 @@ import com.kwanwoo.app.data.NotificationPeriod
 import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.data.isTodoReminder
 import com.kwanwoo.app.data.deleteNotification
-import com.kwanwoo.app.data.loadNotificationHistory
-import com.kwanwoo.app.data.markAllNotificationsRead
+import com.kwanwoo.app.data.loadNotifications
+import com.kwanwoo.app.data.markAllRead
 import com.kwanwoo.app.data.markNotificationRead
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -84,7 +84,7 @@ internal fun NotificationScreen(
         loading = true
         error = null
         try {
-            val page = api.loadNotificationHistory(period, group, previous)
+            val page = api.loadNotifications(period, group, previous)
             notifications = if (previous == null) page.list else (notifications + page.list).distinctBy { it.id }
             lastPage = page
             loadedMore = previous != null
@@ -137,7 +137,7 @@ internal fun NotificationScreen(
         AppHeader("알림", trailing = {
             TextButton(enabled = !changing && !loading, onClick = {
                 change {
-                    api.markAllNotificationsRead()
+                    api.markAllRead()
                     notifications = notifications.map { it.copy(readStatus = "READ") }
                     lastPage = lastPage?.let { page -> page.copy(unreadCounts = page.unreadCounts.map { it.copy(count = 0) }) }
                 }
@@ -252,7 +252,7 @@ private fun RemoteNotification.title(): String = if (isTodoReminder()) "할 일 
     else NotificationGroup.entries.firstOrNull { it.name == notiGroup }?.label() ?: "알림"
 
 @Composable
-internal fun RealtimeNotificationBanner(notification: RemoteNotification, modifier: Modifier, onOpen: () -> Unit, onDismiss: () -> Unit) {
+internal fun NotificationBanner(notification: RemoteNotification, modifier: Modifier, onOpen: () -> Unit, onDismiss: () -> Unit) {
     Surface(
         modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),

@@ -110,8 +110,8 @@ internal suspend fun KwanwooApi.rejectIncomingCall(callId: String) {
     authorizedRequest("/api/chat/audio/$callId/reject", HttpMethod.Post)
 }
 
-internal suspend fun KwanwooApi.loadAudioCallPreference(): AudioCallPreference =
+internal suspend fun KwanwooApi.loadCallAlertSetting(): AudioCallPreference =
     authorizedGet("/api/chat/audio/preference").body()
 
-internal suspend fun KwanwooApi.setAudioCallPreference(enabled: Boolean): AudioCallPreference =
+internal suspend fun KwanwooApi.setCallAlertSetting(enabled: Boolean): AudioCallPreference =
     authorizedRequest("/api/chat/audio/preference", HttpMethod.Patch) { setBody(AudioCallPreference(enabled)) }.body()

@@ -6,7 +6,7 @@ import platform.Foundation.NSURL
 import platform.UIKit.UIApplication
 
 @Composable
-actual fun rememberExternalUrlOpener(): (String) -> Unit = remember {
+actual fun rememberUrlOpener(): (String) -> Unit = remember {
     { url ->
         NSURL.URLWithString(url)?.let { UIApplication.sharedApplication.openURL(it) }
     }

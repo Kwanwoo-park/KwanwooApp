@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 
 class NotificationStreamTest {
     @Test
-    fun authenticatedStreamInvalidatesNotificationsOnConnectDeliveryAndRead() = runBlocking {
+    fun notificationStreamReportsChanges() = runBlocking {
         val authorization = AtomicReference<String?>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/notification/stream") { exchange ->
@@ -56,7 +56,7 @@ class NotificationStreamTest {
             val notifications = mutableListOf<RemoteNotification>()
             val reads = mutableListOf<NotificationReadEvent>()
             withTimeout(5_000) {
-                api.watchNotificationChanges(onNotification = notifications::add, onRead = reads::add) { invalidations++ }
+                api.watchNotifications(onNotification = notifications::add, onRead = reads::add) { invalidations++ }
             }
             assertEquals("Bearer local-access", authorization.get())
             assertEquals(3, invalidations)

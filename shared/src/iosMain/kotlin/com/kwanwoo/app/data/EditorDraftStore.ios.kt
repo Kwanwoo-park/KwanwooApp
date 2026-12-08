@@ -5,7 +5,7 @@ import androidx.compose.runtime.remember
 import platform.Foundation.NSUserDefaults
 
 @Composable
-internal actual fun rememberEditorDraftStore(): EditorDraftStore = remember {
+internal actual fun rememberDraftStore(): EditorDraftStore = remember {
     val defaults = NSUserDefaults.standardUserDefaults
     object : EditorDraftStore {
         override fun read(key: String): String? = defaults.stringForKey(key)

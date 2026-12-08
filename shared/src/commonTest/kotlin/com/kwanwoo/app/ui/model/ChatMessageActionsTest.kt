@@ -24,7 +24,7 @@ class ChatMessageActionsTest {
     }
 
     @Test
-    fun adminCanDeleteOlderMessagesAndEditRecentMessagesFromOthers() {
+    fun adminDeletesOldAndEditsRecentMessages() {
         val otherMessage = message.copy(mine = false)
         val recent = serverLocalTime("2026-12-02T19:29:59")
         assertEquals(ChatMessageActions(false, false), otherMessage.availableActions(isAdmin = false, serverNow = recent))
@@ -34,7 +34,7 @@ class ChatMessageActionsTest {
     }
 
     @Test
-    fun messageTypeAndStatusStillRestrictActionsWithoutAClockSample() {
+    fun messageTypeLimitsActionsWithoutClock() {
         assertEquals(ChatMessageActions(false, true), message.copy(type = "IMAGE").availableActions(isAdmin = false, serverNow = null))
         assertEquals(ChatMessageActions(false, true), message.copy(censored = true).availableActions(isAdmin = true, serverNow = null))
         assertEquals(ChatMessageActions(false, false), message.copy(deleted = true).availableActions(isAdmin = true, serverNow = null))

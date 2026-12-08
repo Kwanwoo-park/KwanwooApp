@@ -50,8 +50,8 @@ import com.kwanwoo.app.data.loadForbiddenWords
 import com.kwanwoo.app.data.loadMemberContact
 import com.kwanwoo.app.data.proposeForbiddenWord
 import com.kwanwoo.app.data.rememberPhotoPicker
-import com.kwanwoo.app.data.sendPasswordChangeCode
-import com.kwanwoo.app.data.verifyPasswordChangeCode
+import com.kwanwoo.app.data.sendPasswordCode
+import com.kwanwoo.app.data.verifyPasswordCode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.TimeSource
@@ -63,7 +63,7 @@ internal class VerificationWindow(seconds: Long) {
 }
 
 @Composable
-internal fun remainingVerificationSeconds(window: VerificationWindow?): Long {
+internal fun verificationSecondsLeft(window: VerificationWindow?): Long {
     var remaining by remember(window) { mutableStateOf(window?.remaining() ?: 0L) }
     LaunchedEffect(window) {
         while (window != null && remaining > 0) {
@@ -101,9 +101,9 @@ internal fun PasswordScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
-    val codeSeconds = remainingVerificationSeconds(codeWindow)
-    val cooldown = remainingVerificationSeconds(resendWindow)
-    val verified = remainingVerificationSeconds(verifiedWindow) > 0
+    val codeSeconds = verificationSecondsLeft(codeWindow)
+    val cooldown = verificationSecondsLeft(resendWindow)
+    val verified = verificationSecondsLeft(verifiedWindow) > 0
     val normalizedEmail = email.trim()
 
     fun runStep(fallback: String, operation: suspend () -> Unit) {
@@ -147,7 +147,7 @@ internal fun PasswordScreen(
                         runStep("인증번호를 보내지 못했습니다") {
                             val sent = if (member == null) recovery.send(normalizedEmail)
                             else {
-                                api.sendPasswordChangeCode()
+                                api.sendPasswordCode()
                                 MailVerification()
                             }
                             code = ""
@@ -167,7 +167,7 @@ internal fun PasswordScreen(
                                     proof = checkNotNull(result.verificationToken)
                                     result.expiresInSeconds
                                 } else {
-                                    api.verifyPasswordChangeCode(code)
+                                    api.verifyPasswordCode(code)
                                     300L
                                 }
                                 verifiedWindow = VerificationWindow(expiry)
@@ -217,7 +217,7 @@ internal fun PasswordScreen(
 }
 
 @Composable
-internal fun ContactInformationScreen(api: KwanwooApi, onBack: () -> Unit, onSaved: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun ContactScreen(api: KwanwooApi, onBack: () -> Unit, onSaved: () -> Unit, onUnauthorized: () -> Unit) {
     val scope = rememberCoroutineScope()
     var phone by remember { mutableStateOf("") }
     var birth by remember { mutableStateOf<String?>(null) }

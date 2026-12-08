@@ -6,7 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-internal actual fun rememberEditorDraftStore(): EditorDraftStore {
+internal actual fun rememberDraftStore(): EditorDraftStore {
     val context = LocalContext.current.applicationContext
     return remember(context) {
         val preferences = context.getSharedPreferences("kwanwoo_editor_drafts", Context.MODE_PRIVATE)

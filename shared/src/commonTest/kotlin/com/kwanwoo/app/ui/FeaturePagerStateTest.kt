@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 class FeaturePagerStateTest {
     @Test
-    fun aFailedPageCanBeRetriedWithoutDuplicatingExistingEntries() = runTest {
+    fun failedPageRetryKeepsUniqueEntries() = runTest {
         val pager = FeaturePagerState<Int>()
         val onUnauthorized = { error("Unexpected logout") }
         val key = { id: Int -> id }
@@ -34,7 +34,7 @@ class FeaturePagerStateTest {
     }
 
     @Test
-    fun aCancelledPageRemainsAvailableWhenTheScreenReturns() = runTest {
+    fun cancelledPageCanLoadOnReturn() = runTest {
         val pager = FeaturePagerState<Int>()
         val pending = requireNotNull(pager.request)
         val onUnauthorized = { error("Unexpected logout") }

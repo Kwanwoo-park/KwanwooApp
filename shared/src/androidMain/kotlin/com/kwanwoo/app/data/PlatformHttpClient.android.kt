@@ -1,10 +1,12 @@
 package com.kwanwoo.app.data
 
+import android.os.LocaleList
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-actual fun createPlatformHttpClient(): HttpClient = HttpClient(OkHttp) {
+actual fun createHttpClient(): HttpClient = HttpClient(OkHttp) {
     engine {
         config {
             connectTimeout(20, TimeUnit.SECONDS)
@@ -12,3 +14,8 @@ actual fun createPlatformHttpClient(): HttpClient = HttpClient(OkHttp) {
         }
     }
 }
+
+internal actual fun deviceLanguages(): List<String> = runCatching {
+    val locales = LocaleList.getDefault()
+    List(locales.size()) { locales[it].toLanguageTag() }
+}.getOrElse { listOf(Locale.getDefault().toLanguageTag()) }

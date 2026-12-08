@@ -41,9 +41,9 @@ import com.kwanwoo.app.data.TransferRecipient
 import com.kwanwoo.app.data.createAccount
 import com.kwanwoo.app.data.groupedDigits
 import com.kwanwoo.app.data.interestDetails
-import com.kwanwoo.app.data.loadTransferRecipients
+import com.kwanwoo.app.data.loadRecipients
 import com.kwanwoo.app.data.moveAccountFunds
-import com.kwanwoo.app.data.previewAccountTermination
+import com.kwanwoo.app.data.previewSettlement
 import com.kwanwoo.app.data.removeAccount
 import com.kwanwoo.app.data.renameAccount
 import com.kwanwoo.app.data.terminateAccount
@@ -57,7 +57,7 @@ private enum class AccountAction(val label: String) {
 }
 
 @Composable
-internal fun AccountManagementScreen(
+internal fun ManageAccountsScreen(
     api: KwanwooApi, onBack: () -> Unit, onHistory: (RemoteAccount) -> Unit,
     onChanged: () -> Unit, onUnauthorized: () -> Unit,
 ) {
@@ -291,7 +291,7 @@ private fun AccountActionDialog(
                     previewing = true
                     error = null
                     try {
-                        settlement = api.previewAccountTermination(account.account, sink.account)
+                        settlement = api.previewSettlement(account.account, sink.account)
                         confirmed = true
                     } catch (exception: Exception) {
                         error = exception.requestError("해지 정산액을 확인하지 못했습니다", onUnauthorized)
@@ -316,7 +316,7 @@ private fun AccountChoice(
 private fun String.asciiDigits(): String = filter { it in '0'..'9' }
 
 @Composable
-internal fun ProfileTransferScreen(
+internal fun TransferScreen(
     api: KwanwooApi, recipientEmail: String, recipientName: String, onBack: () -> Unit,
     onChanged: () -> Unit, onUnauthorized: () -> Unit,
 ) {
@@ -331,7 +331,7 @@ internal fun ProfileTransferScreen(
     LaunchedEffect(recipientEmail, revision) {
         error = null
         try {
-            val destinations = api.loadTransferRecipients(recipientEmail)
+            val destinations = api.loadRecipients(recipientEmail)
             val checking = api.loadAccounts().list.filter {
                 it.accountType == AccountKind.DEPOSIT_WITHDRAWAL.name && it.accountStatus == "ACTIVE"
             }

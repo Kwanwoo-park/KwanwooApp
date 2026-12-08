@@ -28,7 +28,7 @@ import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MemberWebSession
 import com.kwanwoo.app.data.StudyFile
-import com.kwanwoo.app.data.gameSessionRenewalDelayMillis
+import com.kwanwoo.app.data.gameRenewalDelayMs
 import com.kwanwoo.app.data.safeHttpLink
 import com.kwanwoo.app.data.secureStudyUrl
 import com.kwanwoo.app.data.studyUrl
@@ -109,7 +109,7 @@ internal fun EmbeddedStudyScreen(
     signedIn: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
-    val save = rememberStudyFileSaver()
+    val save = rememberFileSaver()
     var revision by remember(page, path) { mutableIntStateOf(0) }
     val memberGame = page == EmbeddedPage.GAMES && signedIn
     val requiresSession = page.authenticated || memberGame
@@ -129,7 +129,7 @@ internal fun EmbeddedStudyScreen(
         if (requiresSession) {
             try {
                 if (memberGame) gameSession = api.openMemberWebSession()
-                else adminToken = api.administratorWebAccessToken()
+                else adminToken = api.adminWebToken()
             } catch (exception: Exception) {
                 failure = exception.requestError("로그인 세션을 준비하지 못했습니다", onUnauthorized)
                 loading = false
@@ -154,7 +154,7 @@ internal fun EmbeddedStudyScreen(
     val activeGameSession = gameSession.takeUnless { pageFailed }
     LaunchedEffect(api, activeGameSession) {
         val session = activeGameSession ?: return@LaunchedEffect
-        delay(gameSessionRenewalDelayMillis(session.token, Clock.System.now().epochSeconds))
+        delay(gameRenewalDelayMs(session.token, Clock.System.now().epochSeconds))
         while (gameSession === session) {
             if (renewGameSession(session)) break
             delay(30_000)
@@ -245,7 +245,7 @@ internal expect fun EmbeddedStudyContent(
 )
 
 @Composable
-internal expect fun rememberStudyFileSaver(): (DownloadedStudyFile, (String?) -> Unit) -> Unit
+internal expect fun rememberFileSaver(): (DownloadedStudyFile, (String?) -> Unit) -> Unit
 
 @Composable
 internal fun PublicDemoScreen(onBack: () -> Unit) {

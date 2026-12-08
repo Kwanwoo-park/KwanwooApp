@@ -95,30 +95,43 @@ internal class PostDiscussionState(
         return true
     }
 
-    suspend fun changeItem(commentId: Long, replyId: Long?, newContent: String?): String? {
-        val content = newContent?.trim()
+    suspend fun deleteItem(commentId: Long, replyId: Long?): String? {
         return try {
-            when {
-                replyId == null && content == null -> {
-                    api.deleteComment(postId, commentId)
-                    entries.removeAll { it.id == commentId }
-                    onCommentCountChanged { (it - 1).coerceAtLeast(0) }
-                }
-                replyId == null -> {
-                    val body = requireNotNull(content)
-                    api.updateComment(commentId, body)
-                    updateComment(commentId) { it.copy(body = body) }
-                }
-                content == null -> replyRequest(commentId).withLock {
+            if (replyId == null) {
+                api.deleteComment(postId, commentId)
+                entries.removeAll { it.id == commentId }
+                onCommentCountChanged { (it - 1).coerceAtLeast(0) }
+            } else {
+                replyRequest(commentId).withLock {
                     api.deleteReply(replyId)
-                    updateComment(commentId) {
-                        it.copy(replies = it.replies.filterNot { reply -> reply.id == replyId }, replyCount = (it.replyCount - 1).coerceAtLeast(0))
+                    updateComment(commentId) { comment ->
+                        comment.copy(
+                            replies = comment.replies.filterNot { it.id == replyId },
+                            replyCount = (comment.replyCount - 1).coerceAtLeast(0),
+                        )
                     }
                 }
-                else -> replyRequest(commentId).withLock {
+            }
+            null
+        } catch (exception: Exception) {
+            exception.requestError("댓글을 변경하지 못했습니다", onUnauthorized)
+        }
+    }
+
+    suspend fun editItem(commentId: Long, replyId: Long?, newContent: String): String? {
+        val content = newContent.trim()
+        return try {
+            if (replyId == null) {
+                api.updateComment(commentId, content)
+                updateComment(commentId) { it.copy(body = content) }
+            } else {
+                replyRequest(commentId).withLock {
                     api.updateReply(replyId, content)
-                    updateComment(commentId) {
-                        it.copy(replies = it.replies.map { reply -> if (reply.id == replyId) reply.copy(body = content) else reply })
+                    updateComment(commentId) { comment ->
+                        val replies = comment.replies.map { reply ->
+                            if (reply.id == replyId) reply.copy(body = content) else reply
+                        }
+                        comment.copy(replies = replies)
                     }
                 }
             }

@@ -38,10 +38,10 @@ internal suspend fun KwanwooApi.loadMemberContact(): MemberContact =
 
 internal data class TransferRecipient(val account: String, val name: String, val type: String)
 
-internal suspend fun KwanwooApi.loadTransferRecipients(email: String): List<TransferRecipient> {
+internal suspend fun KwanwooApi.loadRecipients(email: String): List<TransferRecipient> {
     val response = loadMemberPage("/account/transfer") { parameter("email", email) }
-    return response.secureRedirect()?.let(::transferRecipientFromRedirect)?.let(::listOf)
-        ?: parseTransferRecipients(response.bodyAsText())
+    return response.secureRedirect()?.let(::recipientFromRedirect)?.let(::listOf)
+        ?: parseRecipients(response.bodyAsText())
 }
 
 private suspend fun KwanwooApi.loadMemberPage(path: String, configure: HttpRequestBuilder.() -> Unit = {}): HttpResponse {
@@ -62,6 +62,11 @@ private fun HttpResponse.secureRedirect(): Url? = headers[HttpHeaders.Location]
     ?.takeIf { status.value in 300..399 }?.let(::secureStudyUrl)
 
 private val htmlOptions = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+private val accessDenialHeading = Regex("""<h1\b[^>]*>\s*([^<>]+?)\s*</h1>""", htmlOptions)
+
+internal fun parseDenialHeading(html: String): String? =
+    accessDenialHeading.textFrom(html).takeIf(String::isNotBlank)
+
 private val collectionCount = Regex(
     """<label\b[^>]*\bid\s*=\s*["']collection-count["'][^>]*>\s*([0-9]+)\s*</label>""",
     htmlOptions,
@@ -88,9 +93,9 @@ internal fun parseMemberContact(html: String): MemberContact {
     return MemberContact(phone, birth)
 }
 
-internal fun transferRecipientFromRedirect(url: Url): TransferRecipient? {
+internal fun recipientFromRedirect(url: Url): TransferRecipient? {
     if (url.encodedPath != "/account") return null
-    val account = url.parameters["tranAccount"]?.takeIf(::validRecipientAccount) ?: return null
+    val account = url.parameters["tranAccount"]?.takeIf(::isAccountNumber) ?: return null
     return TransferRecipient(account, url.parameters["tranName"].orEmpty(), "")
 }
 
@@ -99,16 +104,16 @@ private val transferNumber = Regex("""<input\b[^>]*\bname="tranAccount"\s+value=
 private val transferName = Regex("""<div\s+class="account-page-name"[^>]*>(.*?)</div>""", htmlOptions)
 private val transferType = Regex("""<div\s+class="account-type-badge"[^>]*>(.*?)</div>""", htmlOptions)
 
-internal fun parseTransferRecipients(html: String): List<TransferRecipient> {
+internal fun parseRecipients(html: String): List<TransferRecipient> {
     if (!html.contains("이체할 상대 계좌를 선택해주세요")) throw ApiException("받는 계좌를 불러오지 못했습니다")
     return transferRow.findAll(html).mapNotNull { match ->
         val row = match.groupValues[1]
-        val number = transferNumber.find(row)?.groupValues?.get(1)?.takeIf(::validRecipientAccount) ?: return@mapNotNull null
+        val number = transferNumber.find(row)?.groupValues?.get(1)?.takeIf(::isAccountNumber) ?: return@mapNotNull null
         TransferRecipient(number, transferName.textFrom(row), transferType.textFrom(row))
     }.distinctBy { it.account }.toList()
 }
 
-private fun validRecipientAccount(value: String): Boolean = value.length in 1..32 && value.all { it in '0'..'9' }
+private fun isAccountNumber(value: String): Boolean = value.length in 1..32 && value.all { it in '0'..'9' }
 
 internal fun parseSavedBoards(html: String, page: Int): SavedBoardPage {
     if (!html.contains("저장 게시글 페이지")) throw ApiException("저장 게시글을 불러오지 못했습니다")

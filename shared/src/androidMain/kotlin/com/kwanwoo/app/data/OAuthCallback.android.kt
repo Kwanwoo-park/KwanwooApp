@@ -7,7 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-actual fun rememberExternalUrlOpener(): (String) -> Unit {
+actual fun rememberUrlOpener(): (String) -> Unit {
     val context = LocalContext.current
     return remember(context) {
         { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }

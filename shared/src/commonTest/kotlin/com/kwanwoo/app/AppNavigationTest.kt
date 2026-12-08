@@ -2,6 +2,7 @@ package com.kwanwoo.app
 
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.ui.model.Screen
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,7 +13,27 @@ import kotlin.test.assertTrue
 
 class AppNavigationTest {
     @Test
-    fun incomingCallsCanOpenOverTheGameAndKeepItOnTheNavigationStack() {
+    fun notificationsResolveToRoutes() {
+        fun destination(group: String, target: String? = null) = RemoteNotification(
+            id = 1, message = "", notiGroup = group, url = target,
+        ).destination()
+
+        assertEquals(NotificationDestination.Followers, destination("FOLLOW"))
+        assertEquals(NotificationDestination.Post(42, showComments = false), destination("FAVORITE", "42"))
+        assertEquals(NotificationDestination.Post(42, showComments = true), destination("REPLY", "/comment?id=42"))
+        assertEquals(NotificationDestination.Chat("room-1"), destination("CHAT", "room-1"))
+        assertEquals(NotificationDestination.Chat("room-1"), destination("CALL", "/chat/chatRoom?roomId=room-1"))
+        assertEquals(NotificationDestination.Account("account-1"), destination("TRAN", "account-1"))
+        assertEquals(NotificationDestination.TodoReminder, destination("ADMIN", "/todo"))
+        assertEquals(NotificationDestination.Admin("/admin/report?status=PENDING"), destination("ADMIN", "/admin/report?status=PENDING"))
+        assertNull(destination("COMMENT", "https://example.invalid/comment?id=42"))
+        assertNull(destination("COMMENT", "/comment?id=0"))
+        assertNull(destination("CHAT", "/board/view?id=42"))
+        assertNull(destination("ADMIN", "/admin/administrator"))
+    }
+
+    @Test
+    fun incomingCallsKeepGameOnStack() {
         val navigation = AppNavigation()
         val game = FeatureRoute.Web(EmbeddedPage.GAMES)
         navigation.features.add(game)
@@ -22,7 +43,7 @@ class AppNavigationTest {
     }
 
     @Test
-    fun returningFromAMembersPostsRestoresTheOriginalPostAndSheetInOrder() {
+    fun backRestoresMemberPostAndSheet() {
         val navigation = AppNavigation()
         val author = navigation.openMember(RemoteMember(email = "author@example.invalid"))
         navigation.openPost(3)
@@ -50,7 +71,7 @@ class AppNavigationTest {
     }
 
     @Test
-    fun openingAPostAuthorPreservesTheSavedBoardsReturnRoute() {
+    fun openingAuthorKeepsSavedBoardsRoute() {
         val navigation = AppNavigation()
         navigation.screen = Screen.Profile
         navigation.features.add(FeatureRoute.SavedBoards)
@@ -63,7 +84,7 @@ class AppNavigationTest {
     }
 
     @Test
-    fun aDismissedSheetCannotOverwriteAnotherSheetOrOpenAMember() {
+    fun staleSheetActionsLeaveCurrentSheet() {
         val navigation = AppNavigation()
         val oldSheet = PostSheet.Favorites(3)
         val currentSheet = PostSheet.Favorites(4)
@@ -77,7 +98,7 @@ class AppNavigationTest {
     }
 
     @Test
-    fun replacingAccountHistoryPreservesTheScreenThatOpenedIt() {
+    fun replacingHistoryKeepsReturnScreen() {
         val navigation = AppNavigation()
         navigation.screen = Screen.Account
         navigation.openAccountHistory("account-1", null)

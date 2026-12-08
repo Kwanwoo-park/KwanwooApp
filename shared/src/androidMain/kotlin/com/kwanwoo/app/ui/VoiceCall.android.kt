@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.expiredStudyCookie
+import com.kwanwoo.app.data.isLocalizedDenial
 import com.kwanwoo.app.data.studyAccessCookie
 import com.kwanwoo.app.data.studyHost
 
@@ -65,6 +66,7 @@ internal actual fun CallWebContent(
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.mediaPlaybackRequiresUserGesture = false
+                var showingAccessDenial = false
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         if (!request.isForMainFrame || isVoicePage(request.url.toString(), url)) return false
@@ -74,9 +76,13 @@ internal actual fun CallWebContent(
                         return true
                     }
 
+                    override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        showingAccessDenial = false
+                    }
+
                     override fun onPageFinished(view: WebView, loadedUrl: String?) {
                         if (isVoicePage(loadedUrl, url) && !released) {
-                            view.evaluateJavascript(voicePageStyle, null)
+                            if (!showingAccessDenial) view.evaluateJavascript(voicePageStyle, null)
                             ready()
                         }
                     }
@@ -86,13 +92,21 @@ internal actual fun CallWebContent(
                     }
 
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                        if (request.isForMainFrame && !released) failed("통화 서버에 연결하지 못했습니다")
+                        if (!request.isForMainFrame || released) return
+                        val headers = errorResponse.responseHeaders.orEmpty()
+                        val language = headers.entries
+                            .firstOrNull { it.key.equals("Content-Language", ignoreCase = true) }?.value
+                        val contentType = errorResponse.mimeType
+                            ?: headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value
+                        showingAccessDenial = isVoicePage(request.url.toString(), url) &&
+                            isLocalizedDenial(errorResponse.statusCode, contentType, language)
+                        if (!showingAccessDenial) failed("통화 서버에 연결하지 못했습니다")
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
                     override fun onPermissionRequest(request: PermissionRequest) {
                         val origin = request.origin
-                        val authorized = !released && isVoicePage(this@apply.url, url) &&
+                        val authorized = !released && !showingAccessDenial && isVoicePage(this@apply.url, url) &&
                             origin.scheme == "https" && origin.host == studyHost && origin.port in listOf(-1, 443)
                         val permissions = request.resources.mapNotNull(callMediaPermissions::get)
                         if (!authorized || requestingPermissions || permissions.isEmpty() || permissions.size != request.resources.size) {

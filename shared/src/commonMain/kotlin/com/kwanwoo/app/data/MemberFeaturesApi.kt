@@ -26,10 +26,10 @@ internal suspend fun KwanwooApi.completeContactInfo(phone: String, birth: String
     }
 }
 
-internal suspend fun KwanwooApi.sendPasswordChangeCode(): ResultResponse =
+internal suspend fun KwanwooApi.sendPasswordCode(): ResultResponse =
     authorizedRequest("/api/member/password-verification/send", HttpMethod.Post).body()
 
-internal suspend fun KwanwooApi.verifyPasswordChangeCode(code: String): ResultResponse =
+internal suspend fun KwanwooApi.verifyPasswordCode(code: String): ResultResponse =
     authorizedPost("/api/member/password-verification/verify", VerificationCode(code)).body()
 
 internal suspend fun KwanwooApi.changePassword(password: String) {
