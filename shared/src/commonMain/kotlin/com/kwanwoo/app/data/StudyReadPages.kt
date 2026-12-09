@@ -1,5 +1,6 @@
 package com.kwanwoo.app.data
 
+import io.ktor.client.call.body
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.accept
 import io.ktor.client.request.parameter
@@ -8,6 +9,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
+import kotlinx.serialization.Serializable
 
 internal data class SavedBoard(val id: Long, val author: String, val preview: String, val thumbnail: String?)
 internal data class SavedBoardPage(val entries: List<SavedBoard>, val hasNext: Boolean)
@@ -21,27 +23,79 @@ internal data class WeekReview(
     val diaries: List<WeekDiary>,
 )
 
-// These server views expose data through HTML. Keep the template parsing at the API boundary.
-internal suspend fun KwanwooApi.loadSavedBoards(page: Int): SavedBoardPage =
-    parseSavedBoards(loadMemberPage("/board/bookmarks") { parameter("page", page) }.bodyAsText(), page)
+@Serializable
+private data class BookmarkEntry(val boardId: Long, val author: String, val content: String, val thumbnailUrl: String? = null)
 
-internal suspend fun KwanwooApi.loadWeekReview(weeksAgo: Int): WeekReview =
-    parseWeekReview(loadMemberPage("/todo/week") { parameter("weeksAgo", weeksAgo) }.bodyAsText())
+@Serializable
+private data class BookmarkList(val entries: List<BookmarkEntry>, val hasNext: Boolean)
+
+@Serializable
+private data class WeekSummary(
+    val period: String,
+    val completedCount: Long,
+    val diaryCount: Long,
+    val todos: List<CompletedTodo>,
+    val diaries: List<WrittenDiary>,
+)
+
+@Serializable
+private data class CompletedTodo(val content: String, val completedAt: String)
+
+@Serializable
+private data class WrittenDiary(val id: Long, val title: String, val registerTime: String)
+
+@Serializable
+private data class CollectionTotal(val total: Long)
+
+internal suspend fun KwanwooApi.loadSavedBoards(page: Int): SavedBoardPage {
+    val result = mobileRead<BookmarkList>("/api/mobile/bookmarks", mapOf("page" to page.toString()))
+        ?: return parseSavedBoards(loadMemberPage("/board/bookmarks") { parameter("page", page) }.bodyAsText(), page)
+    return SavedBoardPage(
+        result.entries.map { SavedBoard(it.boardId, it.author, it.content, it.thumbnailUrl) },
+        result.hasNext,
+    )
+}
+
+internal suspend fun KwanwooApi.loadWeekReview(weeksAgo: Int): WeekReview {
+    val result = mobileRead<WeekSummary>("/api/mobile/week", mapOf("weeksAgo" to weeksAgo.toString()))
+        ?: return parseWeekReview(loadMemberPage("/todo/week") { parameter("weeksAgo", weeksAgo) }.bodyAsText())
+    return WeekReview(
+        result.period, result.completedCount.toString(), result.diaryCount.toString(),
+        result.todos.map { WeekTodo(it.content, it.completedAt.replace('T', ' ').take(16)) },
+        result.diaries.map { WeekDiary(it.id, it.title, it.registerTime.replace('T', ' ').take(16)) },
+    )
+}
 
 internal suspend fun KwanwooApi.loadCollectionTotal(): Long =
-    parseCollectionTotal(loadMemberPage(COLLECTION_PAGE_PATH).bodyAsText())
+    mobileRead<CollectionTotal>("/api/mobile/collection/total")?.total
+        ?: parseCollectionTotal(loadMemberPage(COLLECTION_PAGE_PATH).bodyAsText())
 
-internal data class MemberContact(val phone: String, val birth: String?)
+@Serializable
+internal data class MemberContact(val phone: String, val birth: String? = null)
 
 internal suspend fun KwanwooApi.loadMemberContact(): MemberContact =
-    parseMemberContact(loadMemberPage("/member/updatePhone").bodyAsText())
+    mobileRead<MemberContact>("/api/mobile/contact")
+        ?: parseMemberContact(loadMemberPage("/member/updatePhone").bodyAsText())
 
+@Serializable
 internal data class TransferRecipient(val account: String, val name: String, val type: String)
 
 internal suspend fun KwanwooApi.loadRecipients(email: String): List<TransferRecipient> {
+    mobileRead<List<TransferRecipient>>("/api/mobile/transfer/recipients", mapOf("email" to email))?.let { return it }
     val response = loadMemberPage("/account/transfer") { parameter("email", email) }
     return response.secureRedirect()?.let(::recipientFromRedirect)?.let(::listOf)
         ?: parseRecipients(response.bodyAsText())
+}
+
+private suspend inline fun <reified T> KwanwooApi.mobileRead(
+    path: String,
+    parameters: Map<String, String> = emptyMap(),
+): T? = try {
+    authorizedGet(path, parameters).body<T>()
+} catch (exception: ApiException) {
+    // Older server deployments still expose these reads as HTML pages.
+    if (exception.statusCode != 404) throw exception
+    null
 }
 
 private suspend fun KwanwooApi.loadMemberPage(path: String, configure: HttpRequestBuilder.() -> Unit = {}): HttpResponse {

@@ -35,6 +35,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.data.ThemeMode
+import com.kwanwoo.app.data.profileImageUrl
 import coil3.compose.AsyncImage
 
 @Composable
@@ -79,23 +84,30 @@ fun Avatar(
     color: Color = MaterialTheme.colorScheme.primary,
     imageUrl: String? = null,
 ) {
+    val photo = imageUrl.orEmpty().profileImageUrl()
+    var loaded by remember(photo) { mutableStateOf(false) }
+
     Box(
         modifier = modifier.clip(CircleShape).background(color, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (!imageUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = imageUrl,
-                contentDescription = "$name 프로필 사진",
-                modifier = Modifier.matchParentSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
+        if (!loaded) {
             Text(
                 text = name.take(1),
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
+            )
+        }
+        if (photo.isNotEmpty()) {
+            AsyncImage(
+                model = photo,
+                contentDescription = if (loaded) "$name 프로필 사진" else null,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                onLoading = { loaded = false },
+                onSuccess = { loaded = true },
+                onError = { loaded = false },
             )
         }
     }

@@ -58,3 +58,11 @@ Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{reg
 ```
 
 기본 패키지는 `com.kwanwoo.app`이며 Android application ID와 iOS bundle ID도 동일하게 설정되어 있습니다.
+
+## 모바일 원격 알림 설정
+
+앱 설정의 **채팅·할 일 푸시 알림 허용**에서 기기 알림을 등록합니다. 알림을 누르면 로그인한 회원의 해당 채팅방이나 할 일 화면이 열립니다.
+
+- Android는 Firebase에 `com.kwanwoo.app` 앱을 등록하고 빌드 시 `studyFcmAppId`, `studyFcmApiKey`, `studyFcmSenderId`, `studyFcmProjectId` Gradle 속성을 설정합니다.
+- iOS는 Xcode의 실제 번들 ID에 Push Notifications 기능과 해당 권한을 포함한 프로비저닝 프로파일을 적용합니다. Debug는 APNs 개발 환경, Release는 운영 환경에 맞춥니다.
+- 서버는 Android에 `PUSH_FCM_PROJECT_ID`와 서비스 계정 JSON 경로 `PUSH_FCM_CREDENTIALS_FILE`을 사용합니다. iOS에는 서버에서만 읽을 수 있는 `.p8` 경로 `PUSH_APNS_KEY_FILE`과 `PUSH_APNS_KEY_ID`, `PUSH_APNS_TEAM_ID`, `PUSH_APNS_TOPIC`을 설정합니다. 개발 기기에 보내려면 `PUSH_APNS_SANDBOX=true`를 사용합니다.

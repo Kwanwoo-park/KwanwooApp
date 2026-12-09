@@ -13,6 +13,25 @@ import kotlin.test.assertTrue
 
 class AppNavigationTest {
     @Test
+    fun returningFromAPostKeepsSearchAndPaging() {
+        val navigation = AppNavigation()
+        val search = FeatureRoute.BoardSearch()
+        search.state.input = "스터디"
+        search.state.search()
+        search.state.filterSaved(true)
+        val pager = search.state.pager
+        navigation.features.add(search)
+
+        navigation.openPost(42)
+        navigation.back()
+
+        assertSame(search, navigation.features.single())
+        assertEquals("스터디", search.state.query)
+        assertTrue(search.state.savedOnly)
+        assertSame(pager, search.state.pager)
+    }
+
+    @Test
     fun notificationsResolveToRoutes() {
         fun destination(group: String, target: String? = null) = RemoteNotification(
             id = 1, message = "", notiGroup = group, url = target,

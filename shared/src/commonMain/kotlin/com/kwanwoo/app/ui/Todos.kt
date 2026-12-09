@@ -63,7 +63,7 @@ private enum class TodoFilter(val label: String, val completed: Boolean? = null,
 private data class TodoEditor(val todo: RemoteTodo? = null)
 
 @Composable
-internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () -> Unit, onUnauthorized: () -> Unit, onOpenSource: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf(TodoFilter.ALL) }
     var page by remember(filter) { mutableIntStateOf(0) }
@@ -145,6 +145,7 @@ internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () ->
                     onEdit = { actionError = null; editor = TodoEditor(todo) },
                     onDate = { actionError = null; changeDate = todo },
                     onDelete = { actionError = null; deleteItem = todo },
+                    onOpenSource = onOpenSource,
                 )
             }
             if (hasNext && !loading && !changing && listError == null) item {
@@ -187,6 +188,7 @@ private fun TodoRow(
     onEdit: () -> Unit,
     onDate: () -> Unit,
     onDelete: () -> Unit,
+    onOpenSource: (String) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -195,6 +197,7 @@ private fun TodoRow(
             Text(todo.content, textDecoration = if (todo.completed) TextDecoration.LineThrough else null)
             val dates = listOfNotNull(todo.dueDate?.let { "마감 $it" }, todo.completedAt?.let { "완료 ${it.take(10)}" })
             if (dates.isNotEmpty()) Text(dates.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            todo.sourceUrl?.let { url -> TextButton(onClick = { onOpenSource(url) }) { Text("원문 보기") } }
         }
         Column {
             IconButton(enabled = enabled, onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "할 일 메뉴") }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.FollowListType
 import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.ui.BoardSearchState
 import com.kwanwoo.app.ui.CommentSheetState
 import com.kwanwoo.app.ui.model.Post
 import com.kwanwoo.app.ui.model.PostDetail
@@ -167,6 +168,7 @@ internal sealed interface FeatureRoute {
     data object BookReviews : FeatureRoute
     data object Week : FeatureRoute
     data object SavedBoards : FeatureRoute
+    class BoardSearch(val state: BoardSearchState = BoardSearchState()) : FeatureRoute
     data class Follow(val member: RemoteMember, val type: FollowListType) : FeatureRoute
     data object Reports : FeatureRoute
     data object Appeal : FeatureRoute

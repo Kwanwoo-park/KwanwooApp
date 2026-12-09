@@ -13,16 +13,17 @@ import kotlinx.io.buffered
 import kotlinx.io.files.Path
 
 @Composable
-internal actual fun rememberPhotoPicker(remaining: Int, onSelection: (PhotoSelection) -> Unit): () -> Unit {
+internal actual fun rememberPhotoPicker(remaining: Int, directory: Path?, onSelection: (PhotoSelection) -> Unit): () -> Unit {
     val context = LocalContext.current.applicationContext
     val limit by rememberUpdatedState(remaining)
+    val target by rememberUpdatedState(directory)
     val complete by rememberUpdatedState(onSelection)
     val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
         if (files.isNotEmpty()) scope.launch {
             val selection = collectPhotos(files, limit) { uri ->
                 val stream = context.contentResolver.openInputStream(uri) ?: throw ApiException("사진 파일을 열지 못했습니다")
-                stream.asSource().buffered().use { cachePhoto(it, Path(context.cacheDir.path)) }
+                stream.asSource().buffered().use { cachePhoto(it, target ?: Path(context.cacheDir.path)) }
             }
             complete(selection)
         }

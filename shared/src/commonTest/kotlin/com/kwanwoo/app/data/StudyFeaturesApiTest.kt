@@ -80,6 +80,52 @@ class StudyFeaturesApiTest {
     }
 
     @Test
+    fun defaultProfilePhotoUsesStaticImagePath() {
+        val filename = "KakaoTalk_Photo_2023-04-14-21-36-15.jpeg"
+        val base = KwanwooApi.BASE_URL
+        val expected = "$base/img/$filename"
+
+        assertEquals(expected, filename.profileImageUrl())
+        assertEquals(expected, "/$filename".profileImageUrl())
+        assertEquals(expected, "$base/$filename".profileImageUrl())
+        assertEquals(expected, "/img/$filename".profileImageUrl())
+        assertEquals(expected, expected.profileImageUrl())
+
+        val uploaded = "https://images.example.invalid/profiles/member.jpeg"
+        assertEquals(uploaded, uploaded.profileImageUrl())
+        assertEquals("https://images.example.invalid/$filename", "https://images.example.invalid/$filename".profileImageUrl())
+        assertEquals("", " ".profileImageUrl())
+    }
+
+    @Test
+    fun mobileReadsAndSearchUseJsonEndpoints() = runTest {
+        MockEngine { request ->
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            val json = when (request.url.encodedPath) {
+                "/api/mobile/bookmarks" -> """{"entries":[{"boardId":3,"author":"회원","content":"기록"}],"hasNext":true}"""
+                "/api/mobile/week" -> """{"period":"이번 주","completedCount":5,"diaryCount":3,"todos":[{"content":"읽기","completedAt":"2026-12-09T12:30:00"}],"diaries":[{"id":3,"title":"일기","registerTime":"2026-12-09T13:00:00"}]}"""
+                "/api/mobile/contact" -> """{"phone":"01012345678","birth":null}"""
+                "/api/mobile/transfer/recipients" -> """[{"account":"0123456789","name":"회원","type":"입출금"}]"""
+                "/api/board/search" -> {
+                    assertEquals("dkssud", request.url.parameters["query"])
+                    assertEquals("true", request.url.parameters["savedOnly"])
+                    assertEquals("1", request.url.parameters["cursor"])
+                    """{"result":10,"nextCursor":0}"""
+                }
+                else -> error("Unexpected mobile read: ${request.url.encodedPath}")
+            }
+            respond(json, headers = jsonHeaders)
+        }.use { engine ->
+            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            assertEquals(3L, api.loadSavedBoards(0).entries.single().id)
+            assertEquals("2026-12-09 12:30", api.loadWeekReview(0).todos.single().completedAt)
+            assertNull(api.loadMemberContact().birth)
+            assertEquals("0123456789", api.loadRecipients("member@example.invalid").single().account)
+            assertEquals(0, api.searchPosts("dkssud", true, 1).nextCursor)
+        }
+    }
+
+    @Test
     fun voiceRequiresRoomHttpsAndHttpOnlyCookie() {
         val invitedUrl = chatRoomWebUrl("room-1", "invite&value")
         assertEquals("room-1", roomIdFromInvitation(invitedUrl))
@@ -300,12 +346,9 @@ class StudyFeaturesApiTest {
     @Test
     fun collectionLoadsTotalAndLegacyLinks() = runTest {
         MockEngine { request ->
-            assertEquals("/collection", request.url.encodedPath)
+            assertEquals("/api/mobile/collection/total", request.url.encodedPath)
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
-            respond(
-                """<label id="collection-count" class="form-label"> 64 </label>""",
-                headers = headersOf(HttpHeaders.ContentType, "text/html"),
-            )
+            respond("""{"total":64}""", headers = jsonHeaders)
         }.use { engine ->
             assertEquals(64L, KwanwooApi(tokenStore, HttpClient(engine)).loadCollectionTotal())
         }
@@ -536,6 +579,9 @@ class StudyFeaturesApiTest {
     fun transferParsesRedirectWithoutHttp() = runTest {
         var requests = 0
         MockEngine { request ->
+            if (request.url.encodedPath == "/api/mobile/transfer/recipients") {
+                return@MockEngine respond("", HttpStatusCode.NotFound)
+            }
             requests++
             assertEquals("https", request.url.protocol.name)
             assertEquals("/account/transfer", request.url.encodedPath)

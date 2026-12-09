@@ -48,6 +48,17 @@ internal fun collectionLink(value: String): String? {
     return safeHttpLink(resolved)
 }
 
+private const val LEGACY_PROFILE_PHOTO = "KakaoTalk_Photo_2023-04-14-21-36-15.jpeg"
+
+internal fun String.profileImageUrl(): String {
+    val url = trim().absoluteServerUrl()
+    return if (url == "${KwanwooApi.BASE_URL}/$LEGACY_PROFILE_PHOTO") {
+        "${KwanwooApi.BASE_URL}/img/$LEGACY_PROFILE_PHOTO"
+    } else {
+        url
+    }
+}
+
 private const val STUDY_COOKIE_ATTRIBUTES = "Path=/; Secure; HttpOnly; SameSite=Strict"
 
 internal fun studyAccessCookie(token: String): String = "access_token=$token; $STUDY_COOKIE_ATTRIBUTES"

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import com.kwanwoo.app.data.TodoSource
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -103,6 +104,7 @@ internal fun ChatRoomScreen(
     email: String?,
     isAdmin: Boolean,
     appInForeground: Boolean,
+    initialReferenceId: String? = null,
     onBack: () -> Unit,
     onLeave: () -> Unit,
     onShare: (String) -> Unit,
@@ -133,7 +135,9 @@ internal fun ChatRoomScreen(
     var deleting by remember(room.roomId) { mutableStateOf<Pair<ChatMessage, Boolean>?>(null) }
     var updating by remember(room.roomId) { mutableStateOf(false) }
     var replyTargetId by remember(room.roomId) { mutableStateOf<String?>(null) }
-    var referenceId by remember(room.roomId) { mutableStateOf<String?>(null) }
+    var referenceId by remember(room.roomId, initialReferenceId) { mutableStateOf(initialReferenceId) }
+    var searching by remember(room.roomId) { mutableStateOf(false) }
+    var taskMessage by remember(room.roomId) { mutableStateOf<String?>(null) }
     var referenceError by remember(referenceId) { mutableStateOf<String?>(null) }
     var highlightedReference by remember(room.roomId) { mutableStateOf<String?>(null) }
     var preview by remember(room.roomId) { mutableStateOf<ChatPhotoSelection?>(null) }
@@ -403,7 +407,10 @@ internal fun ChatRoomScreen(
         AppHeader(
             title = room.name,
             leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
-            trailing = { TextButton(onClick = { roomFeature = RoomFeature.DETAILS }) { Text("방 정보") } },
+            trailing = {
+                TextButton(onClick = { searching = true }) { Text("검색") }
+                TextButton(onClick = { roomFeature = RoomFeature.DETAILS }) { Text("방 정보") }
+            },
         )
         HorizontalDivider()
         if (connectionError != null || send == null) {
@@ -428,6 +435,7 @@ internal fun ChatRoomScreen(
                     serverNow = { serverClock?.now() },
                     onQuote = { replyTargetId = message.id },
                     onOpenQuote = { referenceId = it },
+                    onSaveTask = { taskMessage = message.id },
                     onOpenProfile = message.author?.takeIf { it.id > 0 && it.email.isNotBlank() }?.let { author -> { onMember(author) } },
                     onOpenPhoto = { preview = ChatPhotoSelection(message.images, it) },
                     onEdit = {
@@ -499,6 +507,14 @@ internal fun ChatRoomScreen(
                 Icon(Icons.AutoMirrored.Outlined.Send, if (sending) "전송 중" else "전송")
             }
         }
+    }
+
+    if (searching) ChatSearchDialog(api, room.roomId, onUnauthorized, { searching = false }, { id ->
+        searching = false
+        referenceId = id
+    })
+    taskMessage?.let { id ->
+        TaskFromSourceDialog(api, TodoSource(roomId = room.roomId, messageId = id), onUnauthorized) { taskMessage = null }
     }
 
     if (referenceId != null) AlertDialog(
@@ -598,6 +614,7 @@ private fun MessageBubble(
     serverNow: () -> Instant?,
     onQuote: () -> Unit,
     onOpenQuote: (String) -> Unit,
+    onSaveTask: () -> Unit,
     onOpenProfile: (() -> Unit)?,
     onOpenPhoto: (Int) -> Unit,
     onEdit: () -> Unit,
@@ -656,6 +673,7 @@ private fun MessageBubble(
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 val actions = message.availableActions(isAdmin, serverNow())
                 DropdownMenuItem(text = { Text("인용 답장") }, onClick = { menuOpen = false; onQuote() })
+                DropdownMenuItem(text = { Text("할 일로 저장") }, onClick = { menuOpen = false; onSaveTask() })
                 if (actions.canEdit) {
                     DropdownMenuItem(text = { Text("수정") }, onClick = { menuOpen = false; onEdit() })
                 }

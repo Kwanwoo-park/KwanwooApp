@@ -216,6 +216,9 @@ class StudyApiTest {
     @Test
     fun htmlReadersShowAccessDenial() = runTest {
         MockEngine { request ->
+            if (request.url.encodedPath == "/api/mobile/collection/total") {
+                return@MockEngine respond("", HttpStatusCode.NotFound)
+            }
             assertEquals("/collection", request.url.encodedPath)
             assertEquals(acceptLanguageValue(deviceLanguages()), request.headers[HttpHeaders.AcceptLanguage])
             respond(
@@ -420,6 +423,8 @@ class StudyApiTest {
             assertTrue("본문" in multipart)
             assertTrue(Regex("name=\"?visibility\"?").containsMatchIn(multipart))
             assertTrue("PRIVATE" in multipart)
+            assertTrue("publishId" in multipart)
+            assertTrue("10ee8f7c-56a9-4cac-91f2-ff52ad080054" in multipart)
             respond("""{"result":17}""", headers = jsonHeaders)
         }
         try {
@@ -427,7 +432,7 @@ class StudyApiTest {
             assertFailsWith<ApiException> { api.writePost("본문", BoardVisibility.PRIVATE, emptyList()) }
             assertFailsWith<ApiException> { api.writePost(" \n ", BoardVisibility.PRIVATE, listOf(photo)) }
             assertEquals(0, requests)
-            assertEquals(17L, api.writePost("본문", BoardVisibility.PRIVATE, listOf(photo)))
+            assertEquals(17L, api.writePost("본문", BoardVisibility.PRIVATE, listOf(photo), "10ee8f7c-56a9-4cac-91f2-ff52ad080054"))
             assertEquals(1, requests)
         } finally {
             engine.close()

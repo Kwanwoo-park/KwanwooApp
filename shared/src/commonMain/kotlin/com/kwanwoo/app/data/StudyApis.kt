@@ -24,13 +24,19 @@ internal data class RemoteTodo(
     val completed: Boolean,
     val dueDate: String? = null,
     val completedAt: String? = null,
+    val sourceUrl: String? = null,
 )
 
 @Serializable
 internal data class TodoPage(val list: List<RemoteTodo>, val hasNext: Boolean)
 
 @Serializable
-private data class TodoRequest(val content: String, val dueDate: String? = null)
+private data class TodoRequest(
+    val content: String, val dueDate: String? = null,
+    val boardId: Long? = null, val roomId: String? = null, val messageId: String? = null,
+)
+
+internal data class TodoSource(val boardId: Long? = null, val roomId: String? = null, val messageId: String? = null)
 
 @Serializable
 private data class TodoCompletionRequest(val completed: Boolean)
@@ -42,8 +48,8 @@ internal suspend fun KwanwooApi.loadTodos(completed: Boolean?, due: TodoDueFilte
         due?.let { parameter("due", it.name) }
     }.body()
 
-internal suspend fun KwanwooApi.createTodo(content: String, dueDate: String?) {
-    authorizedPost("/api/todo", TodoRequest(content.trim(), dueDate))
+internal suspend fun KwanwooApi.createTodo(content: String, dueDate: String?, source: TodoSource? = null) {
+    authorizedPost("/api/todo", TodoRequest(content.trim(), dueDate, source?.boardId, source?.roomId, source?.messageId))
 }
 
 internal suspend fun KwanwooApi.updateTodo(id: Long, content: String) {

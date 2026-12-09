@@ -5,10 +5,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.io.files.Path
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 internal interface EditorDraftStore {
+    val photoDirectory: Path? get() = null
     fun read(key: String): String?
     fun write(key: String, value: String?)
     fun clearMember(memberId: Long)

@@ -111,6 +111,13 @@ class KwanwooApi(
         parameters = mapOf("cursor" to cursor.toString(), "limit" to limit.toString()),
     ).body()
 
+    internal suspend fun searchPosts(query: String, savedOnly: Boolean, cursor: Int): BoardLoadResponse =
+        authorizedGet("/api/board/search", mapOf(
+            "query" to query,
+            "savedOnly" to savedOnly.toString(),
+            "cursor" to cursor.toString(),
+        )).body()
+
     suspend fun loadMemberPosts(email: String, cursor: Int = 0, limit: Int = 100): BoardLoadResponse = authorizedGet(
         path = "/api/board/member/detail",
         parameters = mapOf(

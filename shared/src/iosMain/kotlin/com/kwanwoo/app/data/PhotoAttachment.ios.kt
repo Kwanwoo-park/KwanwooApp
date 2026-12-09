@@ -22,10 +22,11 @@ import platform.UniformTypeIdentifiers.UTTypePNG
 import platform.darwin.NSObject
 
 @Composable
-internal actual fun rememberPhotoPicker(remaining: Int, onSelection: (PhotoSelection) -> Unit): () -> Unit {
+internal actual fun rememberPhotoPicker(remaining: Int, directory: Path?, onSelection: (PhotoSelection) -> Unit): () -> Unit {
     val controller = LocalUIViewController.current
     val scope = rememberCoroutineScope()
     val limit by rememberUpdatedState(remaining)
+    val target by rememberUpdatedState(directory)
     val complete by rememberUpdatedState(onSelection)
     val delegate = remember(scope) {
         PhotoPickerDelegate { files ->
@@ -34,7 +35,7 @@ internal actual fun rememberPhotoPicker(remaining: Int, onSelection: (PhotoSelec
                     val path = url.path ?: throw ApiException("사진 파일을 열지 못했습니다")
                     val access = url.startAccessingSecurityScopedResource()
                     try {
-                        SystemFileSystem.source(Path(path)).buffered().use { cachePhoto(it, SystemTemporaryDirectory) }
+                        SystemFileSystem.source(Path(path)).buffered().use { cachePhoto(it, target ?: SystemTemporaryDirectory) }
                     } finally {
                         if (access) url.stopAccessingSecurityScopedResource()
                     }

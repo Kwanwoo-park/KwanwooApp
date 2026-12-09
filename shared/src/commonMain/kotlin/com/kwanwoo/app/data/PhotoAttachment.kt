@@ -36,7 +36,7 @@ internal data class PhotoAttachment(val path: Path, val filename: String, val me
 internal data class PhotoSelection(val photos: List<PhotoAttachment>, val error: String?)
 
 @Composable
-internal expect fun rememberPhotoPicker(remaining: Int, onSelection: (PhotoSelection) -> Unit): () -> Unit
+internal expect fun rememberPhotoPicker(remaining: Int, directory: Path? = null, onSelection: (PhotoSelection) -> Unit): () -> Unit
 
 internal suspend fun <T> collectPhotos(items: List<T>, remaining: Int, importPhoto: (T) -> PhotoAttachment): PhotoSelection {
     val photos = mutableListOf<PhotoAttachment>()
@@ -81,6 +81,7 @@ internal fun cachePhoto(input: Source, cacheDirectory: Path): PhotoAttachment {
     val path = Path(cacheDirectory, filename)
     var length = 0L
     try {
+        SystemFileSystem.createDirectories(cacheDirectory)
         SystemFileSystem.sink(path).buffered().use { output ->
             val buffer = ByteArray(16_384)
             while (true) {
@@ -98,13 +99,16 @@ internal fun cachePhoto(input: Source, cacheDirectory: Path): PhotoAttachment {
     }
 }
 
-internal suspend fun KwanwooApi.writePost(content: String, visibility: BoardVisibility, photos: List<PhotoAttachment>): Long {
+internal suspend fun KwanwooApi.writePost(content: String, visibility: BoardVisibility, photos: List<PhotoAttachment>, publishId: String? = null): Long {
     if (photos.isEmpty()) throw ApiException("사진을 한 장 이상 첨부해 주세요")
     val text = content.trim()
     if (text.isEmpty()) throw ApiException("게시글 내용을 입력해 주세요")
-    val result = uploadPhotos(
-        "/api/board/write", photos, fields = mapOf("content" to text, "visibility" to visibility.name),
-    ).body<ResultResponse>()
+    val fields = buildMap {
+        put("content", text)
+        put("visibility", visibility.name)
+        if (publishId != null) put("publishId", publishId)
+    }
+    val result = uploadPhotos("/api/board/write", photos, fields = fields).body<ResultResponse>()
     if (result.result <= 0) throw ApiException(result.message ?: "게시글을 작성하지 못했습니다")
     return result.result
 }

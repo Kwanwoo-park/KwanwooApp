@@ -44,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,7 +58,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,10 +78,13 @@ import com.kwanwoo.app.data.EditorText
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MAX_ATTACHMENTS
 import com.kwanwoo.app.data.PhotoAttachment
+import com.kwanwoo.app.data.nextPageIndex
+import com.kwanwoo.app.data.rememberBoardDraft
 import com.kwanwoo.app.data.rememberEditorDraft
 import com.kwanwoo.app.data.rememberPhotoPicker
 import com.kwanwoo.app.data.writePost
 import com.kwanwoo.app.ui.model.Post
+import com.kwanwoo.app.ui.model.toUiPosts
 import kotlinx.coroutines.launch
 
 @Composable
@@ -100,6 +103,7 @@ fun FeedScreen(
     onOpen: (Long) -> Unit,
     onBookReviews: () -> Unit,
     onSavedBoards: () -> Unit,
+    onSearch: () -> Unit,
     onGames: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
     onAuthorClick: (Post) -> Unit,
@@ -122,6 +126,7 @@ fun FeedScreen(
                     OutlinedButton(onClick = onBookReviews) { Text("독후감") }
                     OutlinedButton(onClick = onSavedBoards) { Text("저장한 글") }
                     OutlinedButton(onClick = onGames) { Text("미니게임") }
+                    OutlinedButton(onClick = onSearch) { Text("게시글 검색") }
                 }
             }
         }
@@ -156,6 +161,60 @@ fun FeedScreen(
                 Text(if (isLoading) "불러오는 중…" else "더 보기")
             }
         }
+    }
+}
+
+@Composable
+internal fun BoardSearchScreen(
+    state: BoardSearchState,
+    api: KwanwooApi,
+    onBack: () -> Unit,
+    onOpen: (Long) -> Unit,
+    onUnauthorized: () -> Unit,
+) {
+    FeaturePage("게시글 검색", onBack) {
+        FeatureSearch(state.input, { state.input = it }, "게시글 본문", limit = 255, onClear = {
+            state.input = ""
+            state.search()
+        }, onSearch = state::search)
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = state.savedOnly, onCheckedChange = state::filterSaved)
+            Text("저장한 글만")
+        }
+
+        val query = state.query
+        val savedOnly = state.savedOnly
+        if (query.isNotBlank() || savedOnly) {
+            FeaturePager(state.pager, "일치하는 게시글이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
+                val result = api.searchPosts(query, savedOnly, page)
+                FeatureItems(result.toUiPosts(), nextPageIndex(page, result.nextCursor))
+            }) { post ->
+                JournalRow(post.author, post.date, post.content) { onOpen(post.id) }
+            }
+        }
+    }
+}
+
+internal class BoardSearchState {
+    var input by mutableStateOf("")
+    var query by mutableStateOf("")
+        private set
+    var savedOnly by mutableStateOf(false)
+        private set
+    var pager by mutableStateOf(FeaturePagerState<Post>())
+        private set
+
+    fun search() {
+        val keyword = input.trim()
+        if (query == keyword) return
+        query = keyword
+        pager = FeaturePagerState()
+    }
+
+    fun filterSaved(enabled: Boolean) {
+        if (savedOnly == enabled) return
+        savedOnly = enabled
+        pager = FeaturePagerState()
     }
 }
 
@@ -277,6 +336,7 @@ internal fun PostDetailScreen(
     onEdit: suspend (String, BoardVisibility) -> String?,
     onDelete: suspend () -> String?,
     onReport: (() -> Unit)?,
+    onSaveTask: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var editing by remember(post?.id) { mutableStateOf(false) }
@@ -310,6 +370,7 @@ internal fun PostDetailScreen(
                 post, onLike, onBookmark, onComments, onLikes, onAuthorClick,
                 modifier = Modifier.padding(horizontal = 14.dp),
             )
+            TextButton(onClick = onSaveTask, modifier = Modifier.padding(horizontal = 14.dp)) { Text("할 일로 저장") }
             if (onPrevious != null || onNext != null) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = { onPrevious?.invoke() }, enabled = onPrevious != null) { Text("이전 글") }
@@ -392,14 +453,16 @@ internal fun WriteScreen(
     var publishing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val canEdit = memberId > 0 && !publishing
-    val photos = remember { mutableStateListOf<PhotoAttachment>() }
-    val pickPhotos = rememberPhotoPicker(MAX_ATTACHMENTS - photos.size) { selection ->
-        val available = if (memberId > 0 && !publishing) MAX_ATTACHMENTS - photos.size else 0
-        photos.addAll(selection.photos.take(available))
-        selection.photos.drop(available).forEach(PhotoAttachment::discard)
+    val boardDraft = rememberBoardDraft(memberId)
+    val photos = boardDraft.photos
+    val pickPhotos = rememberPhotoPicker(MAX_ATTACHMENTS - photos.size, boardDraft.directory) { selection ->
+        if (memberId > 0 && !publishing) boardDraft.add(selection.photos)
+        else selection.photos.forEach(PhotoAttachment::discard)
         error = selection.error
     }
-    DisposableEffect(photos) { onDispose { photos.forEach(PhotoAttachment::discard) } }
+    DisposableEffect(boardDraft) {
+        onDispose { if (boardDraft.directory == null) boardDraft.clear() }
+    }
 
     fun canPublish(): Boolean =
         memberId > 0 && !publishing && photos.isNotEmpty() && draft.text.content.isNotBlank()
@@ -412,7 +475,8 @@ internal fun WriteScreen(
         error = null
         scope.launch {
             try {
-                val id = api.writePost(text.content, text.visibility, attachments)
+                val id = api.writePost(text.content, text.visibility, attachments, boardDraft.submissionId(text))
+                boardDraft.clear()
                 draft.clear()
                 onPublished(id)
             } catch (exception: Exception) {
@@ -437,10 +501,7 @@ internal fun WriteScreen(
                 Avatar(name, Modifier.size(48.dp), imageUrl = profileUrl)
                 Text(name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
             }
-            AttachmentPreviews(photos, canEdit) { photo ->
-                photos.remove(photo)
-                photo.discard()
-            }
+            AttachmentPreviews(photos, canEdit, boardDraft::remove)
             OutlinedButton(onClick = pickPhotos, enabled = canEdit && photos.size < MAX_ATTACHMENTS) {
                 Icon(Icons.Outlined.AddPhotoAlternate, null)
                 Spacer(Modifier.width(8.dp))
@@ -458,9 +519,12 @@ internal fun WriteScreen(
                 shape = RoundedCornerShape(18.dp),
             )
             VisibilityPicker(visibility, canEdit) { draft.update(draft.text.copy(visibility = it)) }
-            if (draft.hasStoredDraft) {
-                Text("이 기기에 임시저장됨 · 사진은 다시 선택해야 합니다", style = MaterialTheme.typography.bodySmall)
-                TextButton(enabled = !publishing, onClick = { draft.clear(restoreOriginal = true) }) { Text("임시저장 지우기") }
+            if (draft.hasStoredDraft || (photos.isNotEmpty() && boardDraft.directory != null)) {
+                Text("이 기기에 임시저장됨", style = MaterialTheme.typography.bodySmall)
+                TextButton(enabled = !publishing, onClick = {
+                    boardDraft.clear()
+                    draft.clear(restoreOriginal = true)
+                }) { Text("임시저장 지우기") }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }

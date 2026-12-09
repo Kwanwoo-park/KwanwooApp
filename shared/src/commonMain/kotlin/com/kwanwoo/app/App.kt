@@ -13,6 +13,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.kwanwoo.app.data.TodoSource
+import com.kwanwoo.app.data.secureStudyUrl
+import com.kwanwoo.app.ui.DeviceSessionsDialog
+import com.kwanwoo.app.ui.TaskFromSourceDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +49,13 @@ import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.data.rememberDraftStore
 import com.kwanwoo.app.data.rememberTokenStore
 import com.kwanwoo.app.data.oauthCallbacks
+import com.kwanwoo.app.data.openedPush
+import com.kwanwoo.app.data.pushToken
+import com.kwanwoo.app.data.readPushNotification
+import com.kwanwoo.app.data.registerPush
+import com.kwanwoo.app.data.rememberPushInstallation
+import com.kwanwoo.app.data.rememberPushPermission
+import com.kwanwoo.app.data.unregisterPush
 import com.kwanwoo.app.data.rememberUrlOpener
 import com.kwanwoo.app.data.rememberThemePreference
 import com.kwanwoo.app.data.withdrawMembership
@@ -52,6 +64,7 @@ import com.kwanwoo.app.ui.ManageAccountsScreen
 import com.kwanwoo.app.ui.AppealHistoryScreen
 import com.kwanwoo.app.ui.GuestAppealScreen
 import com.kwanwoo.app.ui.AudioCallSetting
+import com.kwanwoo.app.ui.BoardSearchScreen
 import com.kwanwoo.app.ui.BookReviewsScreen
 import com.kwanwoo.app.ui.BottomNavigation
 import com.kwanwoo.app.ui.ChatListScreen
@@ -110,6 +123,7 @@ import com.kwanwoo.app.ui.model.toAuthor
 import com.kwanwoo.app.ui.model.PostDiscussionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun App() {
@@ -117,6 +131,10 @@ fun App() {
     val tokenStore = rememberTokenStore()
     val editorDrafts = rememberDraftStore()
     val callAlerts = rememberCallAlerts()
+    val pushInstallation = rememberPushInstallation()
+    val requestPush = rememberPushPermission()
+    val devicePushToken by pushToken.collectAsState()
+    val pushNotificationId by openedPush.collectAsState()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val appInForeground = lifecycle.isAtLeast(Lifecycle.State.STARTED)
     val themePreference = rememberThemePreference()
@@ -136,6 +154,9 @@ fun App() {
     var editingProfilePhoto by remember { mutableStateOf(false) }
     var confirmingWithdrawal by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var deviceSettingsOpen by remember { mutableStateOf(false) }
+    var taskBoardId by remember { mutableStateOf<Long?>(null) }
+    var sourceMessageId by remember { mutableStateOf<String?>(null) }
     var loadingVisibility by remember { mutableStateOf(false) }
     var savingVisibility by remember { mutableStateOf(false) }
     var visibilityError by remember { mutableStateOf<String?>(null) }
@@ -330,8 +351,34 @@ fun App() {
     }
 
     fun openChatRoom(room: ChatRoom) {
+        sourceMessageId = null
         currentRoom = room
         navigation.openChatRoom()
+    }
+
+    fun openTodoSource(source: String) {
+        val url = secureStudyUrl(source) ?: return
+        when (url.encodedPath) {
+            "/board/view" -> url.parameters["id"]?.toLongOrNull()?.let { id ->
+                navigation.closeFeature()
+                navigation.openPost(id)
+            }
+            "/chat/chatRoom" -> scope.launch {
+                val roomId = url.parameters["roomId"] ?: return@launch
+                try {
+                    val room = chatRooms.firstOrNull { it.roomId == roomId }
+                        ?: api.loadChatRooms().firstOrNull { it.roomId == roomId }?.toUiChatRoom()
+                    if (room == null) snackbar.showSnackbar("원문 채팅방을 열 수 없습니다")
+                    else {
+                        navigation.closeFeature()
+                        openChatRoom(room)
+                        sourceMessageId = url.parameters["messageId"]
+                    }
+                } catch (exception: Exception) {
+                    showError(exception, "원문 채팅방을 열 수 없습니다")
+                }
+            }
+        }
     }
 
     fun openNotification(notification: RemoteNotification) {
@@ -365,6 +412,42 @@ fun App() {
             }
             null -> Unit
         }
+    }
+
+    LaunchedEffect(loggedIn, appInForeground, devicePushToken) {
+        val token = devicePushToken ?: return@LaunchedEffect
+        if (loggedIn && appInForeground) {
+            try {
+                api.registerPush(pushInstallation, token)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                // Retry registration when the app next enters the foreground.
+            }
+        }
+    }
+
+    LaunchedEffect(loggedIn, appInForeground, pushNotificationId) {
+        if (!loggedIn || !appInForeground) return@LaunchedEffect
+        val id = pushNotificationId ?: return@LaunchedEffect
+        val notification = try {
+            api.readPushNotification(id)
+        } catch (exception: Exception) {
+            if (exception is ApiException && exception.statusCode == 404) openedPush.compareAndSet(id, null)
+            showError(exception, "푸시 알림을 열지 못했습니다")
+            return@LaunchedEffect
+        }
+        openNotification(notification)
+        // App navigation can replace the current screen while the read marker is sent.
+        scope.launch {
+            try {
+                if (notification.readStatus == "UNREAD") api.markNotificationRead(id)
+                notifications.refreshUnreadCount(::sessionExpired)
+            } catch (exception: Exception) {
+                showError(exception, "알림을 읽음 처리하지 못했습니다")
+            }
+        }
+        openedPush.compareAndSet(id, null)
     }
 
     LaunchedEffect(loggedIn) {
@@ -440,6 +523,7 @@ fun App() {
                     FeatureRoute.Collection -> CollectionScreen(api, openExternalUrl, navigation::closeFeature, ::sessionExpired)
                     FeatureRoute.BookReviews -> BookReviewsScreen(api, currentMember?.role == "ADMIN", navigation::closeFeature, ::sessionExpired)
                     FeatureRoute.Week -> WeekReviewScreen(api, weekOffset, { weekOffset = it }, navigation::closeFeature, { features.add(FeatureRoute.Diary(it)) }, ::sessionExpired)
+                    is FeatureRoute.BoardSearch -> BoardSearchScreen(feature.state, api, navigation::closeFeature, navigation::openPost, ::sessionExpired)
                     FeatureRoute.SavedBoards -> SavedBoardsScreen(
                         api, navigation::closeFeature, navigation::openPost, { id -> updatePost(id) { it.copy(bookmarked = false) } }, ::sessionExpired,
                     )
@@ -469,7 +553,7 @@ fun App() {
                         api, feature.page, feature.path, navigation::closeFeature, openExternalUrl, ::sessionExpired,
                         signedIn = loggedIn,
                     )
-                    FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired)
+                    FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource)
                     is FeatureRoute.Transfer -> TransferScreen(
                         api, feature.email, feature.name, navigation::closeFeature, { scope.launch { loadAccounts() } }, ::sessionExpired,
                     )
@@ -535,6 +619,7 @@ fun App() {
                             onOpen = navigation::openPost,
                             onBookReviews = { features.add(FeatureRoute.BookReviews) },
                             onSavedBoards = { features.add(FeatureRoute.SavedBoards) },
+                            onSearch = { features.add(FeatureRoute.BoardSearch()) },
                             onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
                             onAuthorClick = { post ->
                                 scope.launch {
@@ -547,6 +632,7 @@ fun App() {
                             val post = detail?.post
                             PostDetailScreen(
                                 post = post,
+                                onSaveTask = { taskBoardId = post?.id },
                                 listState = page.listState,
                                 isLoading = page.loading,
                                 errorMessage = page.error,
@@ -639,6 +725,7 @@ fun App() {
                                 email = currentMember?.email,
                                 isAdmin = currentMember?.role == "ADMIN",
                                 appInForeground = appInForeground && voiceCall == null,
+                                initialReferenceId = sourceMessageId,
                                 onBack = navigation::back,
                                 onLeave = {
                                     chatRooms.removeAll { it.roomId == room.roomId }
@@ -755,7 +842,7 @@ fun App() {
                         Screen.AccountTransactions -> navigation.accountHistory?.let { history ->
                             TransactionScreen(history.number, history.name, api, onBack = navigation::back, onUnauthorized = ::sessionExpired)
                         }
-                        Screen.Todos -> TodoScreen(api, onBack = { navigation.screen = Screen.Profile }, onWeekReview = ::openWeekReview, onUnauthorized = ::sessionExpired)
+                        Screen.Todos -> TodoScreen(api, onBack = { navigation.screen = Screen.Profile }, onWeekReview = ::openWeekReview, onUnauthorized = ::sessionExpired, onOpenSource = ::openTodoSource)
                         Screen.Memos -> MemoScreen(api, onBack = { navigation.screen = Screen.Profile }, onUnauthorized = ::sessionExpired)
                     }
                 }
@@ -878,6 +965,12 @@ fun App() {
                 }
             }
 
+            if (deviceSettingsOpen && loggedIn) {
+                DeviceSessionsDialog(api, ::sessionExpired) { deviceSettingsOpen = false }
+            }
+            taskBoardId?.takeIf { loggedIn }?.let { id ->
+                TaskFromSourceDialog(api, TodoSource(boardId = id), ::sessionExpired) { taskBoardId = null }
+            }
             if (settingsOpen && loggedIn) {
                 SettingsDialog(
                     themeMode = themeMode,
@@ -899,7 +992,13 @@ fun App() {
                             }
                         }
                     },
-                    audioSettings = { AudioCallSetting(api, ::sessionExpired, callAlerts::requestPermission) },
+                    audioSettings = {
+                        AudioCallSetting(api, ::sessionExpired, callAlerts::requestPermission)
+                        TextButton(onClick = { settingsOpen = false; deviceSettingsOpen = true }) { Text("내 로그인 기기") }
+                        if (requestPush != null) {
+                            TextButton(onClick = requestPush) { Text("채팅·할 일 푸시 알림 허용") }
+                        }
+                    },
                     onPassword = { settingsOpen = false; features.add(FeatureRoute.Password) },
                     onAdmin = if (currentMember?.role == "ADMIN") ({ settingsOpen = false; features.add(FeatureRoute.Web(EmbeddedPage.ADMIN)) }) else null,
                     onWithdrawal = { settingsOpen = false; confirmingWithdrawal = true },
@@ -907,6 +1006,9 @@ fun App() {
                     onLogout = {
                         settingsOpen = false
                         scope.launch {
+                            if (devicePushToken != null) withTimeoutOrNull(2_000) {
+                                runCatching { api.unregisterPush(pushInstallation) }
+                            }
                             runCatching { api.logout() }
                             loggedIn = false
                             navigation.screen = Screen.Feed
