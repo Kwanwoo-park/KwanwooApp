@@ -1,5 +1,6 @@
 package com.kwanwoo.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,13 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -40,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,7 +69,7 @@ internal fun NotificationScreen(
     val scope = rememberCoroutineScope()
     var period by remember { mutableStateOf(NotificationPeriod.DAY) }
     var group by remember { mutableStateOf<NotificationGroup?>(null) }
-    var groupMenu by remember { mutableStateOf(false) }
+    var periodMenu by remember { mutableStateOf(false) }
     var notifications by remember(period, group) { mutableStateOf(emptyList<RemoteNotification>()) }
     var lastPage by remember(period, group) { mutableStateOf<NotificationHistoryPage?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -133,9 +133,10 @@ internal fun NotificationScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(contentPadding)) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().padding(contentPadding).background(colors.surface)) {
         AppHeader("알림", trailing = {
-            TextButton(enabled = !changing && !loading, onClick = {
+            Button(enabled = !changing && !loading, shape = RoundedCornerShape(6.dp), onClick = {
                 change {
                     api.markAllRead()
                     notifications = notifications.map { it.copy(readStatus = "READ") }
@@ -143,21 +144,15 @@ internal fun NotificationScreen(
                 }
             }) { Text("모두 읽음") }
         })
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(NotificationPeriod.entries) { option ->
-                FilterChip(period == option, { period = option }, enabled = !loading && !changing, label = { Text(option.label()) })
-            }
-        }
+        NotificationFilters(group, lastPage?.unreadCounts.orEmpty().associate { it.group to it.count }, !loading && !changing) { group = it }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            val counts = lastPage?.unreadCounts.orEmpty().associate { it.group to it.count }
             Box {
-                TextButton(enabled = !loading && !changing, onClick = { groupMenu = true }) {
-                    Text(group?.let { it.label(counts[it.name]) } ?: "전체 유형")
+                TextButton(enabled = !loading && !changing, onClick = { periodMenu = true }) {
+                    Text(period.label())
                 }
-                DropdownMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }) {
-                    DropdownMenuItem(text = { Text("전체 유형") }, onClick = { groupMenu = false; group = null })
-                    NotificationGroup.entries.forEach { option ->
-                        DropdownMenuItem(text = { Text(option.label(counts[option.name])) }, onClick = { groupMenu = false; group = option })
+                DropdownMenu(expanded = periodMenu, onDismissRequest = { periodMenu = false }) {
+                    NotificationPeriod.entries.forEach { option ->
+                        DropdownMenuItem(text = { Text(option.label()) }, onClick = { periodMenu = false; period = option })
                     }
                 }
             }
@@ -165,20 +160,28 @@ internal fun NotificationScreen(
                 Text(if (refreshAvailable) "변경사항 새로고침" else "새로고침")
             }
         }
+        HorizontalDivider()
         if (loading || changing) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (deleting == null) error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
         }
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (!loading && error == null && notifications.isEmpty()) item {
                 Text("표시할 알림이 없습니다", Modifier.padding(24.dp))
             }
             items(notifications, key = { it.id }) { notification ->
                 val read = notification.readStatus == "READ"
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .background(if (read) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
-                        .clickable(enabled = !changing && !loading) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (read) colors.surfaceVariant else colors.surface,
+                    border = BorderStroke(1.dp, colors.outline),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = !changing && !loading) {
                             if (read) onOpen(notification) else change {
                                 api.markNotificationRead(notification.id)
                                 decrementUnread(notification)
@@ -187,20 +190,19 @@ internal fun NotificationScreen(
                                 }
                                 onOpen(notification)
                             }
+                        }.padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(notification.title(), fontWeight = if (read) FontWeight.Medium else FontWeight.Bold)
+                            Text(notification.message, color = colors.onSurfaceVariant)
+                            Text((notification.updateTime ?: notification.registerTime).replace('T', ' ').take(16), style = MaterialTheme.typography.labelSmall)
                         }
-                        .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(notification.title(), fontWeight = if (read) FontWeight.Medium else FontWeight.Bold)
-                        Text(notification.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text((notification.updateTime ?: notification.registerTime).replace('T', ' ').take(16), style = MaterialTheme.typography.labelSmall)
-                    }
-                    IconButton(enabled = !changing && !loading, onClick = { error = null; deleting = notification }) {
-                        Icon(Icons.Outlined.DeleteOutline, "알림 삭제")
+                        IconButton(enabled = !changing && !loading, onClick = { error = null; deleting = notification }) {
+                            Icon(Icons.Outlined.DeleteOutline, "알림 삭제")
+                        }
                     }
                 }
-                HorizontalDivider()
             }
             val cursor = lastPage?.takeIf { it.hasMore && it.nextBeforeTime != null && it.nextBeforeId != null }
             if (!loading && !changing && cursor != null) item {
@@ -227,6 +229,39 @@ internal fun NotificationScreen(
     }
 }
 
+private val notificationFilters = listOf(
+    null, NotificationGroup.ADMIN, NotificationGroup.FOLLOW,
+    NotificationGroup.FAVORITE, NotificationGroup.TRAN, NotificationGroup.CHAT,
+    NotificationGroup.CALL, NotificationGroup.COMMENT, NotificationGroup.REPLY,
+).chunked(3)
+
+@Composable
+private fun NotificationFilters(
+    current: NotificationGroup?,
+    unreadCounts: Map<String, Long>,
+    enabled: Boolean,
+    onSelect: (NotificationGroup?) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        notificationFilters.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { group ->
+                    FilterChip(
+                        selected = group == current,
+                        onClick = { onSelect(group) },
+                        label = {
+                            Text(group?.label(unreadCounts[group.name]) ?: "전체", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun NotificationPeriod.label(): String = when (this) {
     NotificationPeriod.DAY -> "최근 24시간"
     NotificationPeriod.WEEK -> "최근 1주"
@@ -240,8 +275,8 @@ private fun NotificationGroup.label(): String = when (this) {
     NotificationGroup.COMMENT -> "댓글"
     NotificationGroup.FOLLOW -> "팔로우"
     NotificationGroup.REPLY -> "답글"
-    NotificationGroup.ADMIN -> "관리자 알림"
-    NotificationGroup.TRAN -> "계좌"
+    NotificationGroup.ADMIN -> "시스템"
+    NotificationGroup.TRAN -> "거래"
     NotificationGroup.CALL -> "통화"
 }
 

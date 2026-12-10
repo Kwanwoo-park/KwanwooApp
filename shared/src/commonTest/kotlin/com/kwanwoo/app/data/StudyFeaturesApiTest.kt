@@ -110,6 +110,7 @@ class StudyFeaturesApiTest {
                     assertEquals("dkssud", request.url.parameters["query"])
                     assertEquals("true", request.url.parameters["savedOnly"])
                     assertEquals("1", request.url.parameters["cursor"])
+                    assertEquals("10", request.url.parameters["limit"])
                     """{"result":10,"nextCursor":0}"""
                 }
                 else -> error("Unexpected mobile read: ${request.url.encodedPath}")
@@ -263,14 +264,14 @@ class StudyFeaturesApiTest {
                 "/api/appeal/verification/verify" -> {
                     assertEquals("JSESSIONID=verification-session", request.headers[HttpHeaders.Cookie])
                     assertEquals("012345", body.getValue("code").jsonPrimitive.content)
-                    respond("""{"result":1,"verificationToken":"verified","message":"이메일 인증이 완료되었습니다"}""", headers = jsonHeaders)
+                    respond("""{"result":1,"verificationToken":"verified","message":"이메일 인증이 완료되었습니다","appeals":[{"id":3,"title":"이전 상소","content":"본문","status":"REJECTED"}]}""", headers = jsonHeaders)
                 }
                 "/api/appeal" -> {
                     assertEquals("verified", body.getValue("verificationToken").jsonPrimitive.content)
                     assertEquals("정정 요청", body.getValue("title").jsonPrimitive.content)
                     assertEquals("검토를 요청합니다", body.getValue("content").jsonPrimitive.content)
                     assertFalse("sanctionId" in body)
-                    respond("""{"result":8,"message":"상소문이 접수되었습니다","appeal":{"id":8}}""", headers = jsonHeaders)
+                    respond("""{"result":8,"message":"상소문이 접수되었습니다","appeal":{"id":8,"title":"정정 요청","content":"검토를 요청합니다","status":"PENDING"}}""", headers = jsonHeaders)
                 }
                 else -> error("Unexpected appeal request")
             }
@@ -281,8 +282,10 @@ class StudyFeaturesApiTest {
             assertEquals("차단된 계정의 이메일이라면 인증번호가 발송됩니다", receipt.message)
             val proof = guest.verify(email, "012345")
             assertEquals("이메일 인증이 완료되었습니다", proof.message)
+            assertEquals("REJECTED", proof.appeals?.single()?.status)
             val result = guest.submit(AppealDraft("정정 요청", "검토를 요청합니다", email, proof.verificationToken))
             assertEquals(8L, result.result)
+            assertEquals("검토를 요청합니다", result.appeal?.content)
             assertEquals("상소문이 접수되었습니다", result.message)
         }
     }
@@ -519,6 +522,8 @@ class StudyFeaturesApiTest {
         val adminFile = "$site/api/admin/files/file_ab-123/download"
         val pdf = "$site/api/portfolio/pdf"
         assertTrue(EmbeddedPage.SIGN_UP.permits("$site/member/register/verify"))
+        assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/menu"))
+        assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/account/transactions?days=30&type=TRANSFER&page=1"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?days=30"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?status=4xx&page=1"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?status=5xx"))

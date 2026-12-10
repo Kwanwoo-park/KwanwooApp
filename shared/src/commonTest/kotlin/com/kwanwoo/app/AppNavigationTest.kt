@@ -13,22 +13,50 @@ import kotlin.test.assertTrue
 
 class AppNavigationTest {
     @Test
+    fun leavingBoardSearchOpensTheSelectedScreen() {
+        for (destination in listOf(Screen.Feed, Screen.Chats, Screen.Memos)) {
+            val navigation = AppNavigation()
+            navigation.features.add(FeatureRoute.BoardSearch())
+
+            navigation.openScreen(destination)
+
+            assertEquals(destination, navigation.screen)
+            assertTrue(navigation.features.isEmpty())
+            assertNull(navigation.boardSearch)
+        }
+    }
+
+    @Test
     fun returningFromAPostKeepsSearchAndPaging() {
         val navigation = AppNavigation()
         val search = FeatureRoute.BoardSearch()
         search.state.input = "스터디"
+        search.state.savedInput = true
         search.state.search()
-        search.state.filterSaved(true)
         val pager = search.state.pager
         navigation.features.add(search)
 
         navigation.openPost(42)
+        assertSame(search.state, navigation.boardSearch)
         navigation.back()
 
         assertSame(search, navigation.features.single())
-        assertEquals("스터디", search.state.query)
-        assertTrue(search.state.savedOnly)
+        assertEquals("스터디", search.state.filters.query)
+        assertTrue(search.state.filters.savedOnly)
         assertSame(pager, search.state.pager)
+    }
+
+    @Test
+    fun closingPostSheetLeavesSearchOpen() {
+        val navigation = AppNavigation()
+        val search = FeatureRoute.BoardSearch()
+        navigation.features.add(search)
+        navigation.openPostSheet(PostSheet.Favorites(42))
+
+        navigation.back()
+
+        assertNull(navigation.postSheet)
+        assertSame(search, navigation.features.single())
     }
 
     @Test

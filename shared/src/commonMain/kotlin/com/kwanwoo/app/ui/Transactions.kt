@@ -131,11 +131,11 @@ private fun RemoteTransaction.typeLabel(): String = when (transactionType) {
     "PAYMENT" -> "결제"
     "REFUND" -> "환불"
     "FEE" -> "수수료"
-    "CANCEL" -> "거래 취소"
+    "CANCEL" -> "취소"
     "INTEREST" -> "이자"
     "TERMINATION" -> "해지 정산"
-    "SAVINGS_PAYMENT" -> "적금 납입"
-    "TIME_DEPOSIT_OPENING" -> "정기예금 가입"
+    "SAVINGS_PAYMENT" -> "적금 자동이체"
+    "TIME_DEPOSIT_OPENING" -> "예금 개설 입금"
     else -> "거래"
 }
 

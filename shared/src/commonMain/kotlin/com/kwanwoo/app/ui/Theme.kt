@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.Color
 private val LightColors = lightColorScheme(
     primary = Color(0xFF2563EB),
     onPrimary = Color.White,
+    primaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = Color(0xFF111827),
     secondary = Color(0xFF475569),
     background = Color(0xFFF5F7FB),
     surface = Color.White,
@@ -22,6 +24,8 @@ private val LightColors = lightColorScheme(
 private val DarkColors = darkColorScheme(
     primary = Color(0xFF60A5FA),
     onPrimary = Color(0xFF082F49),
+    primaryContainer = Color(0xFF1D4ED8),
+    onPrimaryContainer = Color(0xFFEFF6FF),
     secondary = Color(0xFFCBD5E1),
     background = Color(0xFF111827),
     surface = Color(0xFF1F2937),

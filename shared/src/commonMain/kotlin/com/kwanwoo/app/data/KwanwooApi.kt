@@ -116,6 +116,7 @@ class KwanwooApi(
             "query" to query,
             "savedOnly" to savedOnly.toString(),
             "cursor" to cursor.toString(),
+            "limit" to "10",
         )).body()
 
     suspend fun loadMemberPosts(email: String, cursor: Int = 0, limit: Int = 100): BoardLoadResponse = authorizedGet(

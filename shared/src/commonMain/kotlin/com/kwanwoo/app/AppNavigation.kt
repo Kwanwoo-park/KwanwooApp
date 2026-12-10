@@ -29,6 +29,12 @@ internal class AppNavigation {
     private var chatBackScreen by mutableStateOf(Screen.Chats)
     private var chatReturn = emptyList<FeatureRoute>()
 
+    val boardSearch: BoardSearchState?
+        get() {
+            val routes = features + postPage?.returnFeatures.orEmpty() + memberProfile?.returnFeatures.orEmpty() + chatReturn
+            return routes.filterIsInstance<FeatureRoute.BoardSearch>().firstOrNull()?.state
+        }
+
     val backScreen: Screen?
         get() = when (screen) {
             Screen.PostDetail -> postPage?.backScreen
@@ -41,6 +47,11 @@ internal class AppNavigation {
 
     fun closeFeature() {
         features.removeLastOrNull()
+    }
+
+    fun openScreen(destination: Screen) {
+        features.clear()
+        screen = destination
     }
 
     fun openPost(id: Long) {
@@ -130,12 +141,12 @@ internal class AppNavigation {
     }
 
     fun back() {
-        if (features.isNotEmpty()) {
-            closeFeature()
-            return
-        }
         postSheet?.let {
             dismissPostSheet(it)
+            return
+        }
+        if (features.isNotEmpty()) {
+            closeFeature()
             return
         }
         when (screen) {
