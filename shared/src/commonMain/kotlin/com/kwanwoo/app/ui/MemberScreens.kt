@@ -1,18 +1,18 @@
 package com.kwanwoo.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -20,10 +20,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,15 +133,15 @@ fun ProfileScreen(
     name: String,
     email: String,
     profileUrl: String,
-    onOpenPosts: () -> Unit,
-    onOpenTodos: () -> Unit,
-    onOpenMemos: () -> Unit,
-    onOpenBookmarks: () -> Unit,
-    onOpenAccount: () -> Unit,
-    additionalActions: @Composable () -> Unit,
+    onOpenPosts: (() -> Unit)?,
+    onOpenFollowers: (() -> Unit)?,
+    onOpenFollowing: (() -> Unit)?,
+    onEditPhoto: (() -> Unit)?,
+    menuActions: List<Pair<String, () -> Unit>>,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(contentPadding),
+        modifier = Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface),
         contentPadding = PaddingValues(bottom = 20.dp),
     ) {
         item { AppHeader("내 프로필") }
@@ -150,23 +151,30 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Avatar(name, Modifier.size(96.dp), imageUrl = profileUrl)
-                Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                val avatar = Modifier.size(128.dp)
+                Avatar(name, if (onEditPhoto == null) avatar else avatar.clickable(onClickLabel = "프로필 사진 변경", onClick = onEditPhoto), imageUrl = profileUrl)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.Menu, "프로필 메뉴 열기") }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            menuActions.forEach { (label, action) ->
+                                DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; action() })
+                            }
+                        }
+                    }
+                }
                 if (email.isNotBlank()) Text(email, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOpenPosts, enabled = email.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("내 게시글") }
-                FilledTonalButton(onClick = onOpenTodos, modifier = Modifier.fillMaxWidth()) { Text("할 일") }
-                FilledTonalButton(onClick = onOpenMemos, modifier = Modifier.fillMaxWidth()) { Text("개인 메모") }
-                OutlinedButton(onClick = onOpenBookmarks, modifier = Modifier.fillMaxWidth()) { Text("저장한 게시글") }
-                OutlinedButton(onClick = onOpenAccount, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Outlined.AccountBalance, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("계좌 조회")
-                }
-                additionalActions()
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            ) {
+                if (onOpenPosts != null) TextButton(onClick = onOpenPosts) { Text("내 게시글") }
+                if (onOpenFollowers != null) TextButton(onClick = onOpenFollowers) { Text("팔로워") }
+                if (onOpenFollowing != null) TextButton(onClick = onOpenFollowing) { Text("팔로잉") }
             }
         }
     }

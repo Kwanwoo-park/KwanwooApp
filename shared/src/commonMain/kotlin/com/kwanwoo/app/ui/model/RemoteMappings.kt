@@ -86,4 +86,5 @@ internal fun RemoteChatRoom.toUiChatRoom(): ChatRoom = ChatRoom(
     unread = unreadCount.toInt(),
     color = 0xFF2563EB,
     profileUrl = participants.firstOrNull()?.profile?.absoluteServerUrl() ?: "",
+    participants = participants.map(RemoteMember::toUiMember),
 )

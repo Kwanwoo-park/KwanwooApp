@@ -1,18 +1,17 @@
 package com.kwanwoo.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,16 +23,14 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +43,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -68,7 +68,7 @@ fun AppHeader(
     ) {
         leading?.invoke()
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -121,6 +121,8 @@ fun BottomNavigation(
     unreadNotifications: Int,
     onNavigate: (Screen) -> Unit,
     onSettings: () -> Unit,
+    profileName: String = "",
+    profileUrl: String? = null,
 ) {
     val items = listOf(
         NavItem(Screen.Feed, "홈", Icons.Outlined.Home),
@@ -137,34 +139,38 @@ fun BottomNavigation(
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             shape = RoundedCornerShape(999.dp),
             shadowElevation = 12.dp,
-            tonalElevation = 3.dp,
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items.forEach { item ->
                     val selected = item.screen == current || (current == Screen.ChatRoom && item.screen == Screen.Chats)
-                    Box(contentAlignment = Alignment.TopEnd) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         IconButton(
                             onClick = { item.screen?.let(onNavigate) ?: onSettings() },
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(
-                                item.icon,
-                                contentDescription = item.label,
-                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (item.screen == Screen.Profile && profileName.isNotBlank()) {
+                                Avatar(profileName, Modifier.size(32.dp).semantics { contentDescription = item.label }, imageUrl = profileUrl)
+                            } else {
+                                Icon(
+                                    item.icon,
+                                    contentDescription = item.label,
+                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                         if (item.screen == Screen.Notifications && unreadNotifications > 0) {
                             Surface(
                                 color = MaterialTheme.colorScheme.error,
                                 shape = CircleShape,
-                                modifier = Modifier.size(17.dp),
+                                modifier = Modifier.align(Alignment.TopEnd).size(17.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(if (unreadNotifications > 99) "99+" else unreadNotifications.toString(), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -187,6 +193,8 @@ internal fun SettingsDialog(
     errorMessage: String?,
     onVisibilityChange: (Boolean) -> Unit,
     audioSettings: @Composable () -> Unit,
+    deviceSettings: @Composable () -> Unit,
+    onMemos: () -> Unit,
     onPassword: () -> Unit,
     onAdmin: (() -> Unit)?,
     onWithdrawal: () -> Unit,
@@ -196,7 +204,7 @@ internal fun SettingsDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 18.dp,
         ) {
@@ -206,6 +214,18 @@ internal fun SettingsDialog(
                     IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "닫기") }
                 }
                 HorizontalDivider()
+                SettingsLink("내 메모", onMemos)
+                if (onAdmin != null) SettingsLink("관리자 페이지", onAdmin)
+                SettingsLink("비밀번호 변경", onPassword, enabled = profilePublic != null)
+                HorizontalDivider()
+                audioSettings()
+                Column {
+                    PreferenceSwitch("프로필 공개", profilePublic, !savingVisibility, "공개", "비공개", onVisibilityChange)
+                    if (profilePublic == false) {
+                        Text("팔로워만 볼 수 있습니다", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
                 Column {
                     Text("화면 테마", fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -214,44 +234,20 @@ internal fun SettingsDialog(
                         }
                     }
                 }
-                SettingRow("프로필 공개", "공개를 끄면 팔로워만 볼 수 있습니다") {
-                    Switch(checked = profilePublic == true, enabled = profilePublic != null && !savingVisibility, onCheckedChange = onVisibilityChange)
-                }
-                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                audioSettings()
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = profilePublic != null, onClick = onPassword),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("비밀번호 변경", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
-                if (onAdmin != null) Surface(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onAdmin),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("서비스 관리", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold) }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = onLogout, enabled = !savingVisibility, modifier = Modifier.weight(1f)) { Text("로그아웃") }
-                    Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("완료") }
-                }
-                Text(
-                    "회원 탈퇴",
-                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable(enabled = profilePublic != null, onClick = onWithdrawal),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelLarge,
-                )
+                HorizontalDivider()
+                deviceSettings()
+                SettingsLink("로그아웃", onLogout, enabled = !savingVisibility)
+                SettingsLink("회원 탈퇴", onWithdrawal, enabled = profilePublic != null, destructive = true)
             }
         }
     }
 }
 
 @Composable
-private fun SettingRow(title: String, description: String, action: @Composable () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SettingsLink(title: String, onClick: () -> Unit, enabled: Boolean = true, destructive: Boolean = false) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(6.dp)) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+            Text(title, color = if (destructive && enabled) MaterialTheme.colorScheme.error else Color.Unspecified)
         }
-        Spacer(Modifier.size(12.dp))
-        action()
     }
 }

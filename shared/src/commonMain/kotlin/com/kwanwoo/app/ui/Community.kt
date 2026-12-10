@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.data.RemoteAppeal
 import com.kwanwoo.app.data.AppealContext
 import com.kwanwoo.app.data.AppealDraft
 import com.kwanwoo.app.data.FollowListType
@@ -259,16 +260,26 @@ internal fun AppealHistoryScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthor
                     sanction.expiredAt?.let { Text("만료 ${it.replace('T', ' ').take(16)}", style = MaterialTheme.typography.bodySmall) }
                     HorizontalDivider()
                 }
-                Text("제출 내역", style = MaterialTheme.typography.titleMedium)
-                if (info.appeals.isEmpty()) Text("제출한 이의제기가 없습니다")
-                info.appeals.forEach { appeal ->
-                    Text(appeal.title, style = MaterialTheme.typography.titleSmall)
-                    Text("${reportStatus(appeal.status)} · ${appeal.registerTime.take(10)}", style = MaterialTheme.typography.labelMedium)
-                    Text(appeal.content)
-                    HorizontalDivider()
-                }
+                AppealHistory(info.appeals)
             }
         }
+    }
+}
+
+@Composable
+private fun AppealHistory(appeals: List<RemoteAppeal>) {
+    Text("내 상소 내역", style = MaterialTheme.typography.titleMedium)
+    if (appeals.isEmpty()) Text("제출한 상소문이 없습니다")
+    appeals.forEach { appeal ->
+        Text(appeal.title, style = MaterialTheme.typography.titleSmall)
+        val status = when (appeal.status) {
+            "ACCEPTED" -> "승인"
+            "REJECTED" -> "반려"
+            else -> reportStatus(appeal.status)
+        }
+        Text("$status · ${appeal.registerTime.replace('T', ' ').take(16)}", style = MaterialTheme.typography.labelMedium)
+        Text(appeal.content)
+        HorizontalDivider()
     }
 }
 
@@ -276,6 +287,7 @@ internal fun AppealHistoryScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthor
 internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val guest = remember(api) { GuestAppeal(api) }
+    var history by remember(api) { mutableStateOf<List<RemoteAppeal>?>(null) }
     var email by remember { mutableStateOf("") }
     var codeWindow by remember { mutableStateOf<VerificationWindow?>(null) }
     var resendWindow by remember { mutableStateOf<VerificationWindow?>(null) }
@@ -316,10 +328,11 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
     val resendSeconds = verificationSecondsLeft(resendWindow)
     FeaturePage("계정 차단 이의제기", { if (!busy) onBack() }) {
         FeatureForm {
-            Text("차단된 계정의 가입 이메일을 인증하면 이의제기를 제출할 수 있습니다.")
+            Text("차단된 계정의 가입 이메일을 인증하면 내 상소 내역을 확인하거나 새 이의제기를 제출할 수 있습니다.")
             FeatureField(email, { next ->
                 if (next.trim() != normalizedEmail) {
                     clearVerification()
+                    history = null
                     notice = null
                     error = null
                 }
@@ -347,6 +360,7 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
                     TextButton(enabled = !busy && validEmail && codeSeconds > 0 && code.length == 6, onClick = {
                         submitStep("이메일 인증에 실패했습니다") {
                             val verification = guest.verify(normalizedEmail, code)
+                            history = verification.appeals
                             token = verification.verificationToken
                             notice = verification.message ?: "이메일 인증을 완료했습니다"
                         }
@@ -360,6 +374,7 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
                     submitStep("이의제기를 제출하지 못했습니다") {
                         try {
                             val result = guest.submit(AppealDraft(title.trim(), content.trim(), normalizedEmail, proof))
+                            result.appeal?.let { submitted -> history = listOf(submitted) + history.orEmpty() }
                             title = ""
                             content = ""
                             notice = result.message ?: "이의제기가 접수되었습니다"
@@ -371,6 +386,7 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
             }
             FeatureError(error)
             notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            history?.let { AppealHistory(it) }
         }
     }
 }

@@ -26,7 +26,7 @@ internal enum class EmbeddedPage(val title: String, val path: String, val authen
             PORTFOLIO -> path == "/portfolio" || path.startsWith("/portfolio/")
             GAMES -> path == this.path
             ADMIN -> path == "/admin" || path.startsWith("/admin/") ||
-                path in setOf("/board/all", "/board/main", "/board/view", "/comment", "/chat/chatList", "/chat/chatRoom",
+                path in setOf("/board/all", "/board/main", "/board/search", "/board/view", "/comment", "/chat/chatList", "/chat/chatRoom",
                     "/member/detail", "/member/search", "/member/search/detail", "/memos", "/portfolio", "/portfolio/")
         }
     }

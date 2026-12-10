@@ -71,6 +71,7 @@ data class ChatRoom(
     val unread: Int,
     val color: Long,
     val profileUrl: String = "",
+    val participants: List<Member> = emptyList(),
 )
 
 data class ChatMessage(

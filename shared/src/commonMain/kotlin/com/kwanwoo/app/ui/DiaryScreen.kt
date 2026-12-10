@@ -14,8 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -176,11 +174,9 @@ private fun DiaryEditor(
         FeatureForm {
             FeatureField(title, { draft.update(draft.text.copy(title = it)) }, "제목", 200, !busy)
             FeatureField(body, { draft.update(draft.text.copy(content = it)) }, "본문", Int.MAX_VALUE, !busy, multiline = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BoardVisibility.entries.forEach { option ->
-                    FilterChip(visibility == option, { draft.update(draft.text.copy(visibility = option)) }, enabled = !busy,
-                        label = { Text(if (option == BoardVisibility.PRIVATE) "비공개" else "공개") })
-                }
+            PreferenceSwitch("일기 공개", visibility == BoardVisibility.PUBLIC, !busy, "공개", "비공개") { isPublic ->
+                val selected = if (isPublic) BoardVisibility.PUBLIC else BoardVisibility.PRIVATE
+                draft.update(draft.text.copy(visibility = selected))
             }
             if (images.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(images) { image ->
@@ -201,10 +197,7 @@ private fun DiaryEditor(
             AttachmentPreviews(attachments, !busy) { photo -> attachments.remove(photo); photo.discard() }
             TextButton(enabled = !busy && remaining > 0, onClick = pick) { Text("사진 첨부 (${images.size + attachments.size}/${MAX_ATTACHMENTS})") }
             if (memberId > 0) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(draft.enabled, draft::enable, enabled = !busy)
-                    Text("이 기기에만 일기 임시저장")
-                }
+                PreferenceSwitch("이 기기에만 일기 임시저장", draft.enabled, !busy, onChange = draft::enable)
                 if (draft.hasStoredDraft) {
                     Text("본문 임시저장됨 · 사진은 다시 선택해야 합니다", style = MaterialTheme.typography.bodySmall)
                     TextButton(enabled = !busy, onClick = { draft.clear(restoreOriginal = true) }) { Text("임시저장 지우기") }

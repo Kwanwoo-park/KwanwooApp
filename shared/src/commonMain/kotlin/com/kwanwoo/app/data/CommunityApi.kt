@@ -134,7 +134,12 @@ internal data class AppealDraft(
 private data class AppealEmailRequest(val email: String, val code: String? = null)
 
 @Serializable
-internal data class AppealVerification(val verificationToken: String, val message: String? = null)
+internal data class AppealVerification(
+    val verificationToken: String, val message: String? = null, val appeals: List<RemoteAppeal>? = null,
+)
+
+@Serializable
+internal data class AppealSubmission(val result: Long, val message: String? = null, val appeal: RemoteAppeal? = null)
 
 @Serializable
 internal data class AppealCodeReceipt(
@@ -167,6 +172,6 @@ internal class GuestAppeal(api: KwanwooApi) {
         verification.post("/api/appeal/verification/verify") { setBody(AppealEmailRequest(email, code)) }
             .body()
 
-    suspend fun submit(draft: AppealDraft): ResultResponse =
+    suspend fun submit(draft: AppealDraft): AppealSubmission =
         verification.post("/api/appeal") { setBody(draft) }.body()
 }

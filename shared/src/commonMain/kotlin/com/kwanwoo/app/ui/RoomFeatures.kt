@@ -3,6 +3,7 @@ package com.kwanwoo.app.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,7 +19,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -115,7 +115,7 @@ internal fun RoomMembershipDialog(
     )
 }
 
-internal enum class RoomFeature(val label: String) { DETAILS("방 정보"), POLLS("투표"), PHOTOS("공유 사진") }
+internal enum class RoomFeature(val label: String) { DETAILS("참여자"), POLLS("일정 투표"), PHOTOS("주고받은 사진") }
 
 @Composable
 internal fun RoomFeaturesScreen(
@@ -127,10 +127,10 @@ internal fun RoomFeaturesScreen(
     var leaving by remember(roomId) { mutableStateOf(false) }
     var creatingPoll by remember(roomId) { mutableStateOf(false) }
     var localPollRevision by remember(roomId) { mutableIntStateOf(0) }
-    FeaturePage(roomName, onBack, trailing = if (tab == RoomFeature.POLLS) ({
+    FeaturePage("채팅방 상세", onBack, subtitle = roomName, trailing = if (tab == RoomFeature.POLLS) ({
         TextButton(onClick = { creatingPoll = true }) { Text("투표 만들기") }
     }) else null) {
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoomFeature.entries.forEach { feature -> FilterChip(tab == feature, { tab = feature }, label = { Text(feature.label) }) }
         }
         when (tab) {
@@ -169,12 +169,10 @@ private fun RoomDetails(
         val room = details
         if (room == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (room != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val directRoom = Regex("""[^\s@]+@[^\s@]+ [^\s@]+@[^\s@]+""").matches(room.name)
-                if (!directRoom) TextButton(onClick = { onShare(chatRoomWebUrl(roomId)) }) { Text("초대 링크 공유") }
-                if (room.participants.size >= 2) TextButton(onClick = onCall) { Text("음성·영상 통화") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("참여자 ${room.participants.size}명", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { retry++ }) { Text("새로고침") }
             }
-            Text("참여자 ${room.participants.size}명", style = MaterialTheme.typography.titleMedium)
             room.participants.forEach { member ->
                 Row(
                     Modifier.fillMaxWidth().clickable(enabled = member.email.isNotBlank()) {
@@ -187,8 +185,12 @@ private fun RoomDetails(
                 }
             }
             HorizontalDivider()
-            AudioCallSetting(api, onUnauthorized)
-            TextButton(onClick = onLeave) { Text("채팅방 나가기", color = MaterialTheme.colorScheme.error) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val directRoom = Regex("""[^\s@]+@[^\s@]+ [^\s@]+@[^\s@]+""").matches(room.name)
+                if (!directRoom) TextButton(onClick = { onShare(chatRoomWebUrl(roomId)) }) { Text("초대 링크 공유") }
+                if (room.participants.size >= 2) TextButton(onClick = onCall) { Text("음성·영상 통화") }
+                TextButton(onClick = onLeave) { Text("방 나가기", color = MaterialTheme.colorScheme.error) }
+            }
         }
     }
 }
@@ -208,23 +210,22 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNot
             error = exception.requestError("통화 알림 설정을 불러오지 못했습니다", onUnauthorized)
         }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("음성·영상 통화 알림", Modifier.weight(1f))
-        Switch(checked = enabled == true, enabled = enabled != null && !busy, onCheckedChange = { value ->
-            if (!busy) scope.launch {
-                busy = true
-                error = null
-                try {
-                    enabled = api.setCallAlertSetting(value).enabled
-                    if (enabled == true) onNotificationPermission?.invoke()
-                } catch (exception: Exception) {
-                    error = exception.requestError("통화 알림 설정을 바꾸지 못했습니다", onUnauthorized)
-                } finally {
-                    busy = false
-                }
+    fun change(value: Boolean) {
+        if (enabled == value || busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                enabled = api.setCallAlertSetting(value).enabled
+                if (enabled == true) onNotificationPermission?.invoke()
+            } catch (exception: Exception) {
+                error = exception.requestError("통화 알림 설정을 바꾸지 못했습니다", onUnauthorized)
+            } finally {
+                busy = false
             }
-        })
+        }
     }
+    PreferenceSwitch("통화 알림", enabled, !busy, "허용", "미허용", ::change)
     if (enabled == true && onNotificationPermission != null) {
         TextButton(onClick = onNotificationPermission) { Text("기기 통화 알림 허용") }
     }

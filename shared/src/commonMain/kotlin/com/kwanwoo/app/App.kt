@@ -2,7 +2,6 @@ package com.kwanwoo.app
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -64,6 +63,7 @@ import com.kwanwoo.app.ui.ManageAccountsScreen
 import com.kwanwoo.app.ui.AppealHistoryScreen
 import com.kwanwoo.app.ui.GuestAppealScreen
 import com.kwanwoo.app.ui.AudioCallSetting
+import com.kwanwoo.app.ui.BoardActions
 import com.kwanwoo.app.ui.BoardSearchScreen
 import com.kwanwoo.app.ui.BookReviewsScreen
 import com.kwanwoo.app.ui.BottomNavigation
@@ -173,6 +173,7 @@ fun App() {
     var loginError by remember { mutableStateOf<String?>(null) }
     var feedLoading by remember { mutableStateOf(false) }
     var feedError by remember { mutableStateOf<String?>(null) }
+    var feedAppendError by remember { mutableStateOf<String?>(null) }
     var nextFeedPage by remember { mutableStateOf<Int?>(null) }
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
@@ -229,15 +230,17 @@ fun App() {
         val page = if (append) nextFeedPage ?: return else 0
         feedLoading = true
         feedError = null
+        feedAppendError = null
         try {
             if (currentMember == null) currentMember = api.me()
-            val response = api.loadPosts(cursor = page)
+            val response = api.loadPosts(cursor = page, limit = 10)
             if (!append) posts.clear()
             val existing = posts.mapTo(mutableSetOf()) { it.id }
             posts.addAll(response.toUiPosts().filter { existing.add(it.id) })
             nextFeedPage = nextPageIndex(page, response.nextCursor)
         } catch (exception: Exception) {
-            feedError = exception.requestError("게시글을 불러오지 못했습니다", ::sessionExpired)
+            val message = exception.requestError("게시글을 불러오지 못했습니다", ::sessionExpired)
+            if (append) feedAppendError = message else feedError = message
         } finally {
             feedLoading = false
         }
@@ -248,12 +251,16 @@ fun App() {
             val index = items.indexOfFirst { it.id == id }
             if (index >= 0) items[index] = change(items[index])
         }
+        navigation.boardSearch?.updatePost(id, change)
         navigation.postPage?.let { page ->
             page.detail?.takeIf { it.post.id == id }?.let { page.detail = it.copy(post = change(it.post)) }
         }
     }
 
-    fun findPost(id: Long): Post? = navigation.postPage?.detail?.post?.takeIf { it.id == id } ?: posts.firstOrNull { it.id == id }
+    fun findPost(id: Long): Post? = navigation.postPage?.detail?.post?.takeIf { it.id == id }
+        ?: navigation.boardSearch?.findPost(id)
+        ?: posts.firstOrNull { it.id == id }
+        ?: navigation.memberProfile?.posts?.firstOrNull { it.id == id }
 
     fun openComments(id: Long) {
         val discussion = PostDiscussionState(
@@ -513,6 +520,27 @@ fun App() {
 
     KwanwooTheme(darkTheme = themeMode.isDark(systemDarkMode)) {
         val feature = features.lastOrNull()
+        val bottomNavigation: @Composable () -> Unit = {
+            BottomNavigation(
+                current = navigation.screen,
+                unreadNotifications = notifications.unreadCount,
+                onNavigate = navigation::openScreen,
+                onSettings = { visibilityError = null; settingsOpen = true },
+                profileName = currentMember?.name.orEmpty(),
+                profileUrl = currentMember?.profile,
+            )
+        }
+        val boardActions = BoardActions(
+            viewerEmail = currentMember?.email,
+            onLike = ::toggleLike,
+            onBookmark = ::toggleBookmark,
+            onSaveTask = { taskBoardId = it },
+            onComments = ::openComments,
+            onLikes = { navigation.openPostSheet(PostSheet.Favorites(it)) },
+            onOpen = navigation::openPost,
+            onAuthorClick = { post -> scope.launch { openMemberDetail(post.toAuthor()) } },
+            onReport = { post -> reportTarget = ReportTarget(ReportTargetType.BOARD, post.id.toString(), post.content) },
+        )
         if (loggedIn && feature == null && navigation.backScreen != null && !settingsOpen && navigation.postSheet == null) {
             SystemBackHandler(onBack = navigation::back)
         }
@@ -523,7 +551,11 @@ fun App() {
                     FeatureRoute.Collection -> CollectionScreen(api, openExternalUrl, navigation::closeFeature, ::sessionExpired)
                     FeatureRoute.BookReviews -> BookReviewsScreen(api, currentMember?.role == "ADMIN", navigation::closeFeature, ::sessionExpired)
                     FeatureRoute.Week -> WeekReviewScreen(api, weekOffset, { weekOffset = it }, navigation::closeFeature, { features.add(FeatureRoute.Diary(it)) }, ::sessionExpired)
-                    is FeatureRoute.BoardSearch -> BoardSearchScreen(feature.state, api, navigation::closeFeature, navigation::openPost, ::sessionExpired)
+                    is FeatureRoute.BoardSearch -> Scaffold(bottomBar = bottomNavigation, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+                        BoardSearchScreen(
+                            padding, feature.state, api, navigation::back, { navigation.openScreen(Screen.Feed) }, boardActions, ::sessionExpired,
+                        )
+                    }
                     FeatureRoute.SavedBoards -> SavedBoardsScreen(
                         api, navigation::closeFeature, navigation::openPost, { id -> updatePost(id) { it.copy(bookmarked = false) } }, ::sessionExpired,
                     )
@@ -593,12 +625,7 @@ fun App() {
                     snackbarHost = { SnackbarHost(snackbar) },
                     bottomBar = {
                         if (navigation.screen !in setOf(Screen.ChatRoom, Screen.MemberDetail, Screen.PostDetail, Screen.Todos, Screen.Memos, Screen.AccountTransactions)) {
-                            BottomNavigation(
-                                current = navigation.screen,
-                                unreadNotifications = notifications.unreadCount,
-                                onNavigate = { navigation.screen = it },
-                                onSettings = { visibilityError = null; settingsOpen = true },
-                            )
+                            bottomNavigation()
                         }
                     },
                 ) { padding ->
@@ -609,23 +636,15 @@ fun App() {
                             posts = posts,
                             isLoading = feedLoading,
                             errorMessage = feedError,
-                            hasMore = nextFeedPage != null,
+                            appendError = feedAppendError,
+                            nextPage = nextFeedPage,
                             onRefresh = { scope.launch { loadFeed() } },
                             onLoadMore = { scope.launch { loadFeed(append = true) } },
-                            onLike = ::toggleLike,
-                            onBookmark = ::toggleBookmark,
-                            onComments = ::openComments,
-                            onLikes = { id -> navigation.openPostSheet(PostSheet.Favorites(id)) },
-                            onOpen = navigation::openPost,
+                            actions = boardActions,
                             onBookReviews = { features.add(FeatureRoute.BookReviews) },
                             onSavedBoards = { features.add(FeatureRoute.SavedBoards) },
                             onSearch = { features.add(FeatureRoute.BoardSearch()) },
                             onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
-                            onAuthorClick = { post ->
-                                scope.launch {
-                                    openMemberDetail(post.toAuthor())
-                                }
-                            },
                         )
                         Screen.PostDetail -> navigation.postPage?.let { page ->
                             val detail = page.detail
@@ -665,6 +684,7 @@ fun App() {
                                     if (post == null) "게시글을 다시 열어 주세요" else try {
                                         api.deletePost(post.id)
                                         posts.removeAll { it.id == post.id }
+                                        navigation.boardSearch?.postDeleted(post.id)
                                         navigation.memberProfile?.takeIf { it.member.email == post.memberEmail }?.let { profile ->
                                             profile.posts.removeAll { it.id == post.id }
                                             profile.postCount = profile.postCount?.minus(1)?.coerceAtLeast(0)
@@ -697,8 +717,6 @@ fun App() {
                         )
                         Screen.Write -> WriteScreen(
                             contentPadding = padding,
-                            name = currentMember?.name.orEmpty(),
-                            profileUrl = currentMember?.profile?.absoluteServerUrl().orEmpty(),
                             api = api,
                             memberId = currentMember?.id ?: 0,
                             onPublished = { id ->
@@ -747,40 +765,37 @@ fun App() {
                             onOpen = ::openNotification,
                             onUnauthorized = ::sessionExpired,
                         )
-                        Screen.Profile -> ProfileScreen(
-                            contentPadding = padding,
-                            name = currentMember?.name ?: "회원",
-                            email = currentMember?.email.orEmpty(),
-                            profileUrl = currentMember?.profile?.absoluteServerUrl() ?: "",
-                            onOpenPosts = { currentMember?.let { member -> scope.launch { openMemberDetail(member) } } },
-                            onOpenTodos = { navigation.screen = Screen.Todos },
-                            onOpenMemos = { navigation.screen = Screen.Memos },
-                            onOpenBookmarks = { features.add(FeatureRoute.SavedBoards) },
-                            onOpenAccount = { navigation.screen = Screen.Account },
-                            additionalActions = {
-                                val pages = listOf(
-                                    "일기" to FeatureRoute.Diary(), "컬렉션" to FeatureRoute.Collection,
-                                    "독후감" to FeatureRoute.BookReviews,
-                                    "내 신고 내역" to FeatureRoute.Reports,
-                                    "제재·이의제기 내역" to FeatureRoute.AppealHistory,
-                                    "금지어" to FeatureRoute.Forbidden, "개발 포트폴리오" to FeatureRoute.Web(EmbeddedPage.PORTFOLIO),
-                                )
-                                pages.forEach { (label, destination) ->
-                                    OutlinedButton(
-                                        enabled = destination !is FeatureRoute.Diary || currentMember != null,
-                                        onClick = { features.add(destination) }, modifier = Modifier.fillMaxWidth(),
-                                    ) { Text(label) }
-                                }
-                                OutlinedButton(onClick = ::openWeekReview, modifier = Modifier.fillMaxWidth()) { Text("주간 회고") }
-                                currentMember?.let { member ->
-                                    OutlinedButton(onClick = { editingProfilePhoto = true }, modifier = Modifier.fillMaxWidth()) { Text("프로필 사진 변경") }
-                                    OutlinedButton(onClick = { features.add(FeatureRoute.Contact) }, modifier = Modifier.fillMaxWidth()) { Text("전화번호·생년월일") }
-                                    OutlinedButton(onClick = { features.add(FeatureRoute.Follow(member, FollowListType.FOLLOWERS)) }, modifier = Modifier.fillMaxWidth()) {
-                                        Text("팔로워·팔로잉")
+                        Screen.Profile -> {
+                            val member = currentMember
+                            ProfileScreen(
+                                contentPadding = padding,
+                                name = member?.name ?: "회원",
+                                email = member?.email.orEmpty(),
+                                profileUrl = member?.profile?.absoluteServerUrl().orEmpty(),
+                                onOpenPosts = member?.let { { scope.launch { openMemberDetail(it) } } },
+                                onOpenFollowers = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWERS)) } },
+                                onOpenFollowing = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWING)) } },
+                                onEditPhoto = member?.let { { editingProfilePhoto = true } },
+                                menuActions = buildList {
+                                    if (member != null) add("내 일기" to { features.add(FeatureRoute.Diary()) })
+                                    add("할 일" to { navigation.screen = Screen.Todos })
+                                    add("내 메모" to { navigation.screen = Screen.Memos })
+                                    add("계좌 조회" to { navigation.screen = Screen.Account })
+                                    add("컬렉션" to { features.add(FeatureRoute.Collection) })
+                                    add("금지어 확인" to { features.add(FeatureRoute.Forbidden) })
+                                    add("내 신고 내역" to { features.add(FeatureRoute.Reports) })
+                                    add("제재·이의제기 내역" to { features.add(FeatureRoute.AppealHistory) })
+                                    add("저장한 게시글" to { features.add(FeatureRoute.SavedBoards) })
+                                    add("독후감" to { features.add(FeatureRoute.BookReviews) })
+                                    add("주간 회고" to ::openWeekReview)
+                                    if (member != null) {
+                                        add("프로필 사진 변경" to { editingProfilePhoto = true })
+                                        add("전화번호·생년월일" to { features.add(FeatureRoute.Contact) })
                                     }
-                                }
-                            },
-                        )
+                                    add("개발 포트폴리오" to { features.add(FeatureRoute.Web(EmbeddedPage.PORTFOLIO)) })
+                                },
+                            )
+                        }
                         Screen.MemberDetail -> navigation.memberProfile?.let { profile ->
                             val member = profile.member
                             MemberDetailScreen(
@@ -846,6 +861,9 @@ fun App() {
                         Screen.Memos -> MemoScreen(api, onBack = { navigation.screen = Screen.Profile }, onUnauthorized = ::sessionExpired)
                     }
                 }
+            }
+
+            if (loggedIn) {
                 navigation.postSheet?.let { sheet ->
                     val id = sheet.postId
                     key(sheet) {
@@ -876,9 +894,6 @@ fun App() {
                         }
                     }
                 }
-            }
-
-            if (loggedIn) {
                 val currentBanner = notifications.banner
                 if (currentBanner != null && appInForeground && feature !is FeatureRoute.Web && voiceCall == null &&
                     !settingsOpen && navigation.postSheet == null && notifications.incomingCall == null
@@ -994,11 +1009,14 @@ fun App() {
                     },
                     audioSettings = {
                         AudioCallSetting(api, ::sessionExpired, callAlerts::requestPermission)
+                    },
+                    deviceSettings = {
                         TextButton(onClick = { settingsOpen = false; deviceSettingsOpen = true }) { Text("내 로그인 기기") }
                         if (requestPush != null) {
                             TextButton(onClick = requestPush) { Text("채팅·할 일 푸시 알림 허용") }
                         }
                     },
+                    onMemos = { settingsOpen = false; navigation.openScreen(Screen.Memos) },
                     onPassword = { settingsOpen = false; features.add(FeatureRoute.Password) },
                     onAdmin = if (currentMember?.role == "ADMIN") ({ settingsOpen = false; features.add(FeatureRoute.Web(EmbeddedPage.ADMIN)) }) else null,
                     onWithdrawal = { settingsOpen = false; confirmingWithdrawal = true },

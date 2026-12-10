@@ -12,6 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.ChatSearchHit
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.LoginDevice
@@ -43,10 +44,10 @@ internal fun ChatSearchDialog(
         title = { Text("채팅방 검색") },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                PushOptionSwitch(api, "/api/mobile/push/rooms/$roomId/mute", "이 채팅방 푸시 음소거", onUnauthorized)
                 OutlinedTextField(query, { query = it.take(80) }, singleLine = true, label = { Text("검색어") })
                 OutlinedTextField(from, { from = it.take(10) }, singleLine = true, label = { Text("시작일 YYYY-MM-DD") })
                 OutlinedTextField(to, { to = it.take(10) }, singleLine = true, label = { Text("종료일 YYYY-MM-DD") })
-                PushOptionButton(api, "/api/mobile/push/rooms/$roomId/mute", "이 방 푸시 음소거", onUnauthorized)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (results?.isEmpty() == true) Text("검색 결과가 없습니다")
                 results.orEmpty().forEach { hit ->
@@ -63,7 +64,8 @@ internal fun ChatSearchDialog(
                     try {
                         results = api.searchChat(roomId, query, from.trim(), to.trim())
                     } catch (exception: Exception) {
-                        error = exception.requestError("채팅을 검색하지 못했습니다", onUnauthorized)
+                        error = if (exception is ApiException && exception.statusCode == 404) "이 채팅방에서는 대화 검색을 사용할 수 없습니다."
+                        else exception.requestError("채팅을 검색하지 못했습니다", onUnauthorized)
                     } finally {
                         busy = false
                     }
@@ -127,7 +129,8 @@ internal fun DeviceSessionsDialog(api: KwanwooApi, onUnauthorized: () -> Unit, o
         try {
             devices = api.loginDevices()
         } catch (exception: Exception) {
-            error = exception.requestError("로그인 기기를 불러오지 못했습니다", onUnauthorized)
+            error = if (exception is ApiException && exception.statusCode == 404) "현재 서버에서는 로그인 기기 관리를 사용할 수 없습니다."
+            else exception.requestError("로그인 기기를 불러오지 못했습니다", onUnauthorized)
         }
     }
 
@@ -137,7 +140,9 @@ internal fun DeviceSessionsDialog(api: KwanwooApi, onUnauthorized: () -> Unit, o
         title = { Text("내 로그인 기기") },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                PushOptionButton(api, "/api/mobile/push/preview", "잠금화면 알림 내용 표시", onUnauthorized)
+                if (devices != null) {
+                    PushOptionSwitch(api, "/api/mobile/push/preview", "잠금화면 알림 내용 표시", onUnauthorized)
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (devices?.isEmpty() == true) Text("다시 로그인하면 이 기기가 목록에 표시됩니다.")
                 devices.orEmpty().forEach { device ->
@@ -183,11 +188,12 @@ internal fun DeviceSessionsDialog(api: KwanwooApi, onUnauthorized: () -> Unit, o
 }
 
 @Composable
-private fun PushOptionButton(api: KwanwooApi, path: String, label: String, onUnauthorized: () -> Unit) {
+internal fun PushOptionSwitch(api: KwanwooApi, path: String, label: String, onUnauthorized: () -> Unit) {
     val scope = rememberCoroutineScope()
     var enabled by remember(path) { mutableStateOf<Boolean?>(null) }
     var busy by remember(path) { mutableStateOf(false) }
     var error by remember(path) { mutableStateOf<String?>(null) }
+    var unavailable by remember(path) { mutableStateOf(false) }
 
     suspend fun update(value: Boolean?) {
         busy = true
@@ -195,15 +201,21 @@ private fun PushOptionButton(api: KwanwooApi, path: String, label: String, onUna
         try {
             enabled = api.pushOption(path, value)
         } catch (exception: Exception) {
-            error = exception.requestError("푸시 알림 설정을 확인하지 못했습니다", onUnauthorized)
+            if (exception is ApiException && exception.statusCode == 404) {
+                unavailable = true
+            } else {
+                error = exception.requestError("푸시 알림 설정을 확인하지 못했습니다", onUnauthorized)
+            }
         } finally {
             busy = false
         }
     }
 
     LaunchedEffect(api, path) { update(null) }
-    TextButton(enabled = !busy, onClick = { scope.launch { update(enabled?.not()) } }) {
-        Text(label + when (enabled) { true -> " · 켜짐"; false -> " · 꺼짐"; null -> "" })
+    if (!unavailable) {
+        enabled?.let { value ->
+            PreferenceSwitch(label, value, !busy) { next -> scope.launch { update(next) } }
+        }
+        FeatureError(error) { if (!busy) scope.launch { update(null) } }
     }
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }

@@ -19,10 +19,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import com.kwanwoo.app.data.TodoSource
@@ -403,14 +406,11 @@ internal fun ChatRoomScreen(
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        AppHeader(
-            title = room.name,
-            leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
-            trailing = {
-                TextButton(onClick = { searching = true }) { Text("검색") }
-                TextButton(onClick = { roomFeature = RoomFeature.DETAILS }) { Text("방 정보") }
-            },
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {
+        ChatRoomHeader(
+            room, onBack, onVoiceCall,
+            onSearch = { searching = true },
+            onDetails = { roomFeature = RoomFeature.DETAILS },
         )
         HorizontalDivider()
         if (connectionError != null || send == null) {
@@ -486,10 +486,11 @@ internal fun ChatRoomScreen(
                 if (pendingPhoto != null) TextButton(enabled = !sending, onClick = ::clearPhotoDraft) { Text("첨부 취소") }
             }
         }
+        HorizontalDivider()
         Row(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             IconButton(enabled = !sending && pendingPhoto == null && photos.size < MAX_ATTACHMENTS, onClick = pickPhotos) {
                 Icon(Icons.Outlined.AddPhotoAlternate, "사진 첨부")
@@ -499,12 +500,12 @@ internal fun ChatRoomScreen(
                 onValueChange = { if (it.length <= 255) input = it },
                 enabled = !sending && photos.isEmpty(),
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(if (photos.isEmpty()) "메시지 입력" else "사진 ${photos.size}장") },
+                placeholder = { Text(if (photos.isEmpty()) "보낼 메시지를 입력하세요." else "사진 ${photos.size}장") },
                 maxLines = 4,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(6.dp),
             )
-            IconButton(enabled = canSendDraft(), onClick = ::sendDraft) {
-                Icon(Icons.AutoMirrored.Outlined.Send, if (sending) "전송 중" else "전송")
+            Button(enabled = canSendDraft(), onClick = ::sendDraft, shape = RoundedCornerShape(6.dp)) {
+                Text(if (sending) "전송 중" else "전송")
             }
         }
     }
@@ -606,6 +607,28 @@ private class ChatServerClock(private val baseline: Instant, private val receive
 private val chatMessageOrder = compareByDescending<ChatMessage> { it.registeredAt }.thenByDescending { it.id }
 
 @Composable
+private fun ChatRoomHeader(
+    room: ChatRoom,
+    onBack: () -> Unit,
+    onCall: () -> Unit,
+    onSearch: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") }
+        Text(room.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (room.participants.isNotEmpty()) {
+            IconButton(onClick = onCall) { Icon(Icons.Outlined.Call, "음성·영상 통화", tint = MaterialTheme.colorScheme.primary) }
+        }
+        IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "채팅방 검색") }
+        IconButton(onClick = onDetails) { Icon(Icons.Outlined.Menu, "채팅방 상세") }
+    }
+}
+
+@Composable
 private fun MessageBubble(
     message: ChatMessage,
     quoted: ChatMessage?,
@@ -622,7 +645,9 @@ private fun MessageBubble(
     onReport: (() -> Unit)?,
 ) {
     if (message.deleted || message.type == "ENTER" || message.type == "QUIT") {
-        Text(message.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            Text(message.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         return
     }
 
@@ -639,11 +664,11 @@ private fun MessageBubble(
         ) {
             if (!message.mine) Text(message.sender, profileClick, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
             Surface(
-                color = if (message.mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = if (message.mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                shape = RoundedCornerShape(16.dp),
+                color = if (message.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = if (message.mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(12.dp),
             ) {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     message.replyToId?.let { id ->
                         Column(Modifier.fillMaxWidth().clickable { onOpenQuote(id) }.padding(vertical = 2.dp)) {
                             Text(quoted?.sender?.takeIf { it.isNotBlank() } ?: "인용한 메시지", style = MaterialTheme.typography.labelMedium)

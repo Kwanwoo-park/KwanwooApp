@@ -367,7 +367,7 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
             } else if (error != null) {
                 Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
             } else if (saved?.pending == true) {
-                Text("임시 저장됨 · DB 반영 대기", style = MaterialTheme.typography.labelMedium)
+                Text("임시 저장됨", style = MaterialTheme.typography.labelMedium)
             } else if (saved != null && !textChanged() && !settingsChanged()) {
                 Text("저장됨", style = MaterialTheme.typography.labelMedium)
             }
@@ -378,8 +378,10 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
                 modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp),
             )
             val canChangeSettings = !writeInProgress && !conflict
+            PreferenceSwitch("상단 고정", fields.pinned, canChangeSettings) { pinned ->
+                changeSettings(fields.copy(pinned = pinned))
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(fields.pinned, { changeSettings(fields.copy(pinned = !fields.pinned)) }, enabled = canChangeSettings, label = { Text("고정") }) }
                 items(MemoColor.entries) { option ->
                     MemoColorChip(option, fields.color == option, enabled = canChangeSettings) { changeSettings(fields.copy(color = option)) }
                 }

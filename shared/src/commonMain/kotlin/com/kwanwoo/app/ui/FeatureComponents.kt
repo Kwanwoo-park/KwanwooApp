@@ -1,5 +1,10 @@
 package com.kwanwoo.app.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -133,6 +138,11 @@ internal class FeaturePagerState<T>(
         request = Request(failedRequest.page)
     }
 
+    fun updateFirst(matches: (T) -> Boolean, change: (T) -> T) {
+        val index = records.indexOfFirst(matches)
+        if (index >= 0) records[index] = change(records[index])
+    }
+
     suspend fun load(
         pending: Request,
         key: (T) -> Any,
@@ -236,4 +246,32 @@ internal fun ConfirmFeatureAction(
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("취소") } },
     )
+}
+
+@Composable
+internal fun PreferenceSwitch(
+    label: String,
+    checked: Boolean?,
+    enabled: Boolean,
+    onText: String = "켜짐",
+    offText: String = "꺼짐",
+    onChange: (Boolean) -> Unit,
+) {
+    val interactive = enabled && checked != null
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = checked == true, enabled = interactive, role = Role.Switch, onValueChange = onChange,
+        ).padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(
+                when (checked) { true -> onText; false -> offText; null -> "상태 미확인" },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked == true, onCheckedChange = null, enabled = interactive)
+    }
 }
