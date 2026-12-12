@@ -36,7 +36,7 @@ internal actual fun rememberPushPermission(): (() -> Unit)? {
 }
 
 @Composable
-internal actual fun rememberPushInstallation(): String {
+internal actual fun rememberPushInstallId(): String {
     val context = LocalContext.current.applicationContext
     return remember(context) {
         val prefs = context.getSharedPreferences("study_push", Context.MODE_PRIVATE)

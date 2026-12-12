@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.ApiException
+import com.kwanwoo.app.data.retryDelayMillis
+import com.kwanwoo.app.data.IncomingShare
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MemoColor
 import com.kwanwoo.app.data.MemoPage
@@ -205,11 +207,11 @@ private data class MemoSave(val id: Long?, val request: MemoRequest, val kind: M
 
 @OptIn(ExperimentalUuidApi::class, FlowPreview::class)
 @Composable
-private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: () -> Unit, onBack: () -> Unit) {
+internal fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: () -> Unit, share: IncomingShare? = null, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val creationKey = remember { Uuid.random().toString() }
+    val creationKey = remember { share?.id ?: Uuid.random().toString() }
     var saved by remember { mutableStateOf(initial) }
-    var fields by remember { mutableStateOf(initial?.fields() ?: MemoFields()) }
+    var fields by remember { mutableStateOf(initial?.fields() ?: MemoFields(content = share?.payload?.text.orEmpty())) }
     var writeInProgress by remember { mutableStateOf(false) }
     var unconfirmedSave by remember { mutableStateOf<MemoSave?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -252,6 +254,7 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
                 )
             }
         }
+        share?.finish()
         unconfirmedSave = null
         conflict = saved?.conflicted == true
     }
@@ -315,8 +318,10 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
     val pending = saved?.takeIf { it.pending && !conflict }
     LaunchedEffect(pending?.id, pending?.version) {
         if (pending == null) return@LaunchedEffect
+        var wait = 2_500L
         repeat(20) {
-            delay(2_500)
+            delay(wait)
+            wait = 2_500L
             if (writeInProgress) return@repeat
             try {
                 val status = api.loadMemoStatus(pending.id)
@@ -337,6 +342,7 @@ private fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: ()
                     return@LaunchedEffect
                 }
                 if (exception is ApiException && exception.statusCode == 401) return@LaunchedEffect
+                wait = exception.retryDelayMillis(wait)
             }
         }
     }

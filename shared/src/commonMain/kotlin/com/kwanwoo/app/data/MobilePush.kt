@@ -12,11 +12,11 @@ internal data class PushToken(val platform: String, val token: String)
 internal val pushToken = MutableStateFlow<PushToken?>(null)
 internal val openedPush = MutableStateFlow<Long?>(null)
 
-internal var requestIosPushToken: (() -> Unit)? = null
+internal var requestApnsToken: (() -> Unit)? = null
     private set
 
 fun configureIosPush(requestToken: () -> Unit) {
-    requestIosPushToken = requestToken
+    requestApnsToken = requestToken
 }
 
 fun registerPushToken(platform: String, token: String) {
@@ -25,7 +25,7 @@ fun registerPushToken(platform: String, token: String) {
     }
 }
 
-fun openPushNotification(id: String) {
+fun onPushOpened(id: String) {
     id.toLongOrNull()?.takeIf { it > 0 }?.let { openedPush.value = it }
 }
 
@@ -33,7 +33,7 @@ fun openPushNotification(id: String) {
 internal expect fun rememberPushPermission(): (() -> Unit)?
 
 @Composable
-internal expect fun rememberPushInstallation(): String
+internal expect fun rememberPushInstallId(): String
 
 @Serializable
 private data class DeviceRegistration(val platform: String, val token: String)
@@ -48,5 +48,5 @@ internal suspend fun KwanwooApi.unregisterPush(installation: String) {
     authorizedRequest("/api/mobile/push/devices/$installation", HttpMethod.Delete)
 }
 
-internal suspend fun KwanwooApi.readPushNotification(id: Long): RemoteNotification =
+internal suspend fun KwanwooApi.loadNotification(id: Long): RemoteNotification =
     authorizedGet("/api/mobile/push/notifications/$id").body()

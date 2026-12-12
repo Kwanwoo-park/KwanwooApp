@@ -15,6 +15,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
+@Serializable
+internal enum class TodoFrequency(val label: String) { DAILY("매일"), WEEKLY("매주") }
+
 internal enum class TodoDueFilter { OVERDUE, TODAY, UPCOMING }
 
 @Serializable
@@ -25,6 +28,9 @@ internal data class RemoteTodo(
     val dueDate: String? = null,
     val completedAt: String? = null,
     val sourceUrl: String? = null,
+    val seriesId: Long? = null,
+    val frequency: TodoFrequency? = null,
+    val repeatActive: Boolean = false,
 )
 
 @Serializable
@@ -34,6 +40,7 @@ internal data class TodoPage(val list: List<RemoteTodo>, val hasNext: Boolean)
 private data class TodoRequest(
     val content: String, val dueDate: String? = null,
     val boardId: Long? = null, val roomId: String? = null, val messageId: String? = null,
+    val frequency: TodoFrequency? = null,
 )
 
 internal data class TodoSource(val boardId: Long? = null, val roomId: String? = null, val messageId: String? = null)
@@ -48,26 +55,41 @@ internal suspend fun KwanwooApi.loadTodos(completed: Boolean?, due: TodoDueFilte
         due?.let { parameter("due", it.name) }
     }.body()
 
-internal suspend fun KwanwooApi.createTodo(content: String, dueDate: String?, source: TodoSource? = null) {
-    authorizedPost("/api/todo", TodoRequest(content.trim(), dueDate, source?.boardId, source?.roomId, source?.messageId))
+internal suspend fun KwanwooApi.createTodo(content: String, dueDate: String?, source: TodoSource? = null, frequency: TodoFrequency? = null) {
+    val path = if (frequency == null) "/api/todo" else "/api/todo/series"
+    if (frequency != null) {
+        if (dueDate == null) throw ApiException("반복할 첫 마감일을 선택해주세요")
+        if (!supports(MobileFeature.RECURRING_TODOS)) throw ApiException("서버가 반복 할 일을 지원하지 않습니다")
+    }
+    authorizedPost(path, TodoRequest(content.trim(), dueDate, source?.boardId, source?.roomId, source?.messageId, frequency))
+    todoChanged()
+}
+
+internal suspend fun KwanwooApi.stopTodoSeries(id: Long) {
+    authorizedRequest("/api/todo/series/$id", HttpMethod.Delete)
+    todoChanged()
 }
 
 internal suspend fun KwanwooApi.updateTodo(id: Long, content: String) {
     authorizedRequest("/api/todo/$id", HttpMethod.Patch) { setBody(TodoRequest(content.trim())) }
+    todoChanged()
 }
 
 internal suspend fun KwanwooApi.updateTodoDueDate(id: Long, dueDate: String?) {
     authorizedRequest("/api/todo/$id/due-date", HttpMethod.Patch) {
         setBody(buildJsonObject { put("dueDate", dueDate?.let(::JsonPrimitive) ?: JsonNull) })
     }
+    todoChanged()
 }
 
-internal suspend fun KwanwooApi.updateTodoCompletion(id: Long, completed: Boolean) {
+internal suspend fun KwanwooApi.setTodoDone(id: Long, completed: Boolean) {
     authorizedRequest("/api/todo/$id/completion", HttpMethod.Patch) { setBody(TodoCompletionRequest(completed)) }
+    todoChanged()
 }
 
 internal suspend fun KwanwooApi.deleteTodo(id: Long) {
     authorizedRequest("/api/todo/$id", HttpMethod.Delete)
+    todoChanged()
 }
 
 @Serializable

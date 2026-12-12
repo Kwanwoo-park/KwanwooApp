@@ -33,13 +33,13 @@ internal suspend fun KwanwooApi.verifyPasswordCode(code: String): ResultResponse
     authorizedPost("/api/member/password-verification/verify", VerificationCode(code)).body()
 
 internal suspend fun KwanwooApi.changePassword(password: String) {
-    finishAccountSession("/api/member/updatePassword/authenticated", HttpMethod.Patch) {
+    endSession("/api/member/updatePassword/authenticated", HttpMethod.Patch) {
         setBody(MemberPassword(password))
     }
 }
 
 internal suspend fun KwanwooApi.withdrawMembership() {
-    finishAccountSession("/api/member/withdrawal", HttpMethod.Delete)
+    endSession("/api/member/withdrawal", HttpMethod.Delete)
 }
 
 @Serializable

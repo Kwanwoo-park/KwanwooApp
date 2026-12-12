@@ -13,7 +13,21 @@ import kotlin.test.assertTrue
 
 class AppNavigationTest {
     @Test
-    fun leavingBoardSearchOpensTheSelectedScreen() {
+    fun sharedPostBackRestoresChatThenPost() {
+        val navigation = AppNavigation()
+        navigation.openPost(5)
+        val source = navigation.postPage
+        navigation.openChatRoom()
+        navigation.openPost(12)
+        navigation.back()
+        assertEquals(Screen.ChatRoom, navigation.screen)
+        navigation.back()
+        assertEquals(Screen.PostDetail, navigation.screen)
+        assertSame(source, navigation.postPage)
+    }
+
+    @Test
+    fun tabSwitchClosesBoardSearch() {
         for (destination in listOf(Screen.Feed, Screen.Chats, Screen.Memos)) {
             val navigation = AppNavigation()
             navigation.features.add(FeatureRoute.BoardSearch())
@@ -65,6 +79,9 @@ class AppNavigationTest {
             id = 1, message = "", notiGroup = group, url = target,
         ).destination()
 
+        val reply = RemoteNotification(9, "답글", notiGroup = "REPLY", url = "42", commentId = 7, replyId = 8)
+        assertEquals(NotificationDestination.Post(42, true, 7, 8), reply.destination())
+        assertEquals(NotificationDestination.Post(42, true, 7), reply.copy(notiGroup = "COMMENT").destination())
         assertEquals(NotificationDestination.Followers, destination("FOLLOW"))
         assertEquals(NotificationDestination.Post(42, showComments = false), destination("FAVORITE", "42"))
         assertEquals(NotificationDestination.Post(42, showComments = true), destination("REPLY", "/comment?id=42"))
@@ -84,9 +101,18 @@ class AppNavigationTest {
         val navigation = AppNavigation()
         val game = FeatureRoute.Web(EmbeddedPage.GAMES)
         navigation.features.add(game)
-        assertTrue(navigation.features.lastOrNull().canShowIncomingCall())
+        assertTrue(navigation.features.lastOrNull().allowsCallPrompt())
         assertSame(game, navigation.features.single())
-        assertFalse(FeatureRoute.Web(EmbeddedPage.ADMIN).canShowIncomingCall())
+        val rooftop = FeatureRoute.Web(EmbeddedPage.ROOFTOP)
+        assertFalse(rooftop.guestAccessible())
+        navigation.features.add(rooftop)
+        assertTrue(rooftop.allowsCallPrompt())
+        navigation.back()
+        assertSame(game, navigation.features.single())
+        navigation.features.add(rooftop)
+        navigation.openScreen(Screen.Feed)
+        assertTrue(navigation.features.isEmpty())
+        assertFalse(FeatureRoute.Web(EmbeddedPage.ADMIN).allowsCallPrompt())
     }
 
     @Test

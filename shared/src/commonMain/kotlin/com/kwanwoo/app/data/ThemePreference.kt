@@ -21,4 +21,4 @@ internal class ThemePreference(private val read: () -> String?, private val writ
 }
 
 @Composable
-internal expect fun rememberThemePreference(): ThemePreference
+internal expect fun rememberThemeStore(): ThemePreference

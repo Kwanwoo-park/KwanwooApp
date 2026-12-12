@@ -1,0 +1,29 @@
+package com.kwanwoo.app.data
+
+import androidx.compose.runtime.Composable
+import com.liftric.kvault.KVault
+import kotlinx.io.files.Path
+
+private var groupPath: String? = null
+private var installed = false
+private var widgetReload: () -> Unit = {}
+
+fun configureIosExtensions(path: String?, reload: () -> Unit) {
+    groupPath = path
+    widgetReload = reload
+}
+
+fun setIosWidgetInstalled(value: Boolean) {
+    if (installed == value) return
+    installed = value
+    if (value) todoChanged()
+}
+
+private val iosHost by lazy {
+    MobileHost(VaultTokenStore(KVault(serviceName = "com.kwanwoo.app")), groupPath?.let(::Path), widgetInstalled = { installed }) { widgetReload() }
+}
+
+@Composable
+internal actual fun rememberMobileHost() = iosHost
+
+suspend fun refreshIosWidget() = iosHost.refreshWidget()

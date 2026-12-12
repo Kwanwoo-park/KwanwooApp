@@ -2,8 +2,10 @@ package com.kwanwoo.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
@@ -26,54 +30,67 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kwanwoo.app.data.AdminChatRoom
 import com.kwanwoo.app.ui.model.ChatRoom
+import kotlinx.coroutines.launch
 
 @Composable
-fun ChatListScreen(
+internal fun ChatListScreen(
     contentPadding: PaddingValues,
     rooms: List<ChatRoom>,
+    adminRooms: List<AdminChatRoom>?,
     isLoading: Boolean,
     errorMessage: String?,
-    onRetry: () -> Unit,
+    onRefresh: () -> Unit,
     onOpenRoom: (ChatRoom) -> Unit,
+    onOpenAdminRoom: suspend (String) -> Unit,
     onCreateRoom: () -> Unit,
     onJoinRoom: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface)) {
-        AppHeader("채팅", trailing = {
+        AppHeader(if (adminRooms == null) "채팅" else "채팅방 목록", trailing = {
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "채팅 메뉴") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (adminRooms != null) {
+                        DropdownMenuItem(text = { Text("새로고침") }, onClick = { menuOpen = false; onRefresh() })
+                    }
                     DropdownMenuItem(text = { Text("단체 채팅방 만들기") }, onClick = { menuOpen = false; onCreateRoom() })
                     DropdownMenuItem(text = { Text("채팅방 참여") }, onClick = { menuOpen = false; onJoinRoom() })
                 }
             }
         })
         HorizontalDivider()
-        LazyColumn(Modifier.weight(1f)) {
+        if (isLoading) {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
+        if (errorMessage != null) {
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                FeatureError(errorMessage, onRefresh)
+            }
+        }
+        if (adminRooms != null) {
+            if (!isLoading && errorMessage == null) AdminChatTable(adminRooms, onOpenAdminRoom)
+        } else LazyColumn(Modifier.weight(1f)) {
             if (!isLoading && errorMessage == null && rooms.isEmpty()) item {
                 Text("참여 중인 채팅방이 없습니다", modifier = Modifier.padding(20.dp))
-            }
-            if (isLoading) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-            if (errorMessage != null) item {
-                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(errorMessage, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = onRetry) { Text("다시 시도") }
-                }
             }
             items(rooms, key = { it.roomId }) { room ->
                 ChatListRow(room) { onOpenRoom(room) }
@@ -81,6 +98,81 @@ fun ChatListScreen(
             }
         }
     }
+}
+
+@Composable
+private fun AdminChatTable(rooms: List<AdminChatRoom>, onOpen: suspend (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var openingId by remember { mutableStateOf<String?>(null) }
+    val colors = MaterialTheme.colorScheme
+    fun openRoom(roomId: String) {
+        if (openingId != null) return
+        openingId = roomId
+        scope.launch {
+            try {
+                onOpen(roomId)
+            } finally {
+                openingId = null
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        val tableWidth = maxOf(maxWidth, 520.dp)
+        val needsScroll = maxWidth < tableWidth
+        Column {
+            if (needsScroll) {
+                Text(
+                    "표를 좌우로 밀어 전체 내용을 확인할 수 있어요.", Modifier.padding(vertical = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                )
+            }
+            Column(Modifier.horizontalScroll(rememberScrollState()).width(tableWidth)) {
+                ChatTableRow(
+                    "방 번호", "방 이름", "참여 인원",
+                    Modifier.background(colors.surfaceVariant).semantics { heading() }, header = true,
+                )
+                LazyColumn {
+                    if (rooms.isEmpty()) item { Text("채팅방이 없습니다", Modifier.padding(16.dp)) }
+                    items(rooms, key = { it.roomId }) { room ->
+                        val background = if (room.number % 2 == 0) colors.surface else colors.surfaceContainerLow
+                        ChatTableRow(
+                            room.number.toString(), room.name, room.participantCount.toString(),
+                            Modifier.background(background).clickable(enabled = openingId == null, role = Role.Button) {
+                                openRoom(room.roomId)
+                            },
+                            opening = openingId == room.roomId,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatTableRow(
+    number: String, name: String, count: String, modifier: Modifier, header: Boolean = false, opening: Boolean = false,
+) {
+    val style = if (header) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(number, Modifier.weight(2f), style = style)
+        Row(
+            Modifier.weight(5f).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                name, Modifier.weight(1f, fill = false), style = style,
+                color = if (header) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+            )
+            if (opening) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        }
+        Text(count, Modifier.weight(3f), style = style)
+    }
+    HorizontalDivider()
 }
 
 @Composable
@@ -94,11 +186,11 @@ private fun ChatListRow(room: ChatRoom, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (room.participants.size < 2) {
-            Avatar(room.name, Modifier.size(54.dp), Color(room.color), room.profileUrl)
+            Avatar(room.name, Modifier.size(54.dp), StudyBlue, room.participants.firstOrNull()?.profile)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
                 room.participants.take(3).forEach { member ->
-                    Avatar(member.name, Modifier.size(34.dp), Color(member.color), member.profileUrl)
+                    Avatar(member.name, Modifier.size(34.dp), StudyBlue, member.profile)
                 }
             }
         }

@@ -6,8 +6,10 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
+internal val StudyBlue = Color(0xFF2563EB)
+
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF2563EB),
+    primary = StudyBlue,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFDBEAFE),
     onPrimaryContainer = Color(0xFF111827),

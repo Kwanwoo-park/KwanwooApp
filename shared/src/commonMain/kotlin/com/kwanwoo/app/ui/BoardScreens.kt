@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -62,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,11 +87,15 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.BoardVisibility
+import com.kwanwoo.app.data.BoardSearchGroup
+import com.kwanwoo.app.data.BoardMatchCard
 import com.kwanwoo.app.data.EditorText
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MAX_ATTACHMENTS
 import com.kwanwoo.app.data.PhotoAttachment
 import com.kwanwoo.app.data.nextPageIndex
+import com.kwanwoo.app.data.loadBoardMatches
+import com.kwanwoo.app.data.IncomingShare
 import com.kwanwoo.app.data.rememberBoardDraft
 import com.kwanwoo.app.data.rememberEditorDraft
 import com.kwanwoo.app.data.rememberPhotoPicker
@@ -103,6 +110,7 @@ internal class BoardActions(
     val onLike: (Long) -> Unit,
     val onBookmark: (Long) -> Unit,
     val onSaveTask: (Long) -> Unit,
+    val onShare: (Long) -> Unit,
     val onComments: (Long) -> Unit,
     val onLikes: (Long) -> Unit,
     val onOpen: (Long) -> Unit,
@@ -125,6 +133,8 @@ internal fun FeedScreen(
     onSavedBoards: () -> Unit,
     onSearch: () -> Unit,
     onGames: () -> Unit,
+    rooftopCount: Int?,
+    onRooftop: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -152,6 +162,11 @@ internal fun FeedScreen(
             OutlinedButton(onClick = onBookReviews, shape = RoundedCornerShape(6.dp)) { Text("독후감") }
             OutlinedButton(onClick = onSavedBoards, shape = RoundedCornerShape(6.dp)) { Text("저장한 글") }
             OutlinedButton(onClick = onGames, shape = RoundedCornerShape(6.dp)) { Text("미니게임") }
+            if (rooftopCount != null) {
+                OutlinedButton(onClick = onRooftop, shape = RoundedCornerShape(6.dp)) {
+                    Text("옥상 놀이터 · ${rooftopCount}명 접속 중")
+                }
+            }
         }
         HorizontalDivider()
         LazyColumn(
@@ -209,7 +224,14 @@ internal fun BoardSearchScreen(
         focus.clearFocus()
         state.search()
     }
-    SystemBackHandler(onBack = onBack)
+    SystemBackHandler {
+        val page = state.matchPage
+        when {
+            page.group == null -> onBack()
+            page.index > 1 -> state.showMatches(page.group, page.index - 1)
+            else -> state.showMatches()
+        }
+    }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
         .padding(contentPadding).consumeWindowInsets(contentPadding).imePadding()) {
         AppHeader("게시글 검색", trailing = {
@@ -220,7 +242,7 @@ internal fun BoardSearchScreen(
                 OutlinedTextField(
                     value = state.input,
                     onValueChange = { if (it.length <= 255) state.input = it },
-                    label = { Text("검색어") },
+                    label = { Text("본문·작성자·댓글·답글 검색") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(6.dp),
@@ -245,6 +267,8 @@ internal fun BoardSearchScreen(
         val filters = state.filters
         if (!filters.active) {
             Text("검색어를 입력하거나 저장한 글만 선택해 주세요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (!state.usePostList) {
+            BoardMatchResults(state, api, actions.onOpen, onUnauthorized)
         } else {
             FeaturePager(state.pager, "일치하는 게시글이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
                 val result = try {
@@ -261,6 +285,62 @@ internal fun BoardSearchScreen(
     }
 }
 
+@Composable
+private fun BoardMatchResults(
+    state: BoardSearchState, api: KwanwooApi, onOpen: (Long) -> Unit, onUnauthorized: () -> Unit,
+) {
+    val page = state.matchPage
+    val filters = state.filters
+    var error by remember(page) { mutableStateOf<String?>(null) }
+    var attempt by remember(page) { mutableIntStateOf(0) }
+    LaunchedEffect(api, page, attempt) {
+        error = null
+        try {
+            val cards = api.loadBoardMatches(filters.query, filters.savedOnly, page.group, page.index)
+            if (state.matchPage !== page) return@LaunchedEffect
+            if (cards == null) state.usePostList = true else page.cards = cards
+        } catch (exception: Exception) {
+            error = exception.requestError("검색 결과를 불러오지 못했습니다", onUnauthorized)
+        }
+    }
+    LazyColumn(
+        state = page.listState, contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (page.group != null) item {
+            TextButton(onClick = { state.showMatches() }) { Text("전체 검색 결과") }
+        }
+        val cards = page.cards
+        if (error != null) item { FeatureError(error) { attempt++ } }
+        else if (cards == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        else if (cards.isEmpty()) item { Text("검색 결과가 없습니다.") }
+        items(cards.orEmpty(), key = { it.group.name }) { card ->
+            val title = if (filters.query.isEmpty()) "저장한 글" else card.group.label
+            Column {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                card.hits.forEach { hit ->
+                    Column(Modifier.fillMaxWidth().clickable { onOpen(hit.boardId) }.padding(vertical = 8.dp)) {
+                        Text(hit.author, style = MaterialTheme.typography.labelLarge)
+                        Text(hit.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                    HorizontalDivider()
+                }
+                if (card.hasNext) TextButton(onClick = { state.showMatches(card.group, page.index + 1) }) {
+                    Text("$title 더 보기")
+                }
+            }
+        }
+        if (page.group != null && page.index > 0) item {
+            TextButton(onClick = { state.showMatches(page.group, page.index - 1) }) { Text("이전 결과") }
+        }
+    }
+}
+
+internal class BoardMatchPage(val group: BoardSearchGroup?, val index: Int) {
+    val listState = LazyListState()
+    var cards by mutableStateOf<List<BoardMatchCard>?>(null)
+}
+
 internal data class BoardSearchFilters(val query: String = "", val savedOnly: Boolean = false) {
     val active: Boolean get() = query.isNotEmpty() || savedOnly
 }
@@ -272,6 +352,13 @@ internal class BoardSearchState {
         private set
     var pager by mutableStateOf(FeaturePagerState<Post>(loadImmediately = false))
         private set
+    var usePostList by mutableStateOf(false)
+    var matchPage by mutableStateOf(BoardMatchPage(null, 0))
+        private set
+
+    fun showMatches(group: BoardSearchGroup? = null, page: Int = 0) {
+        matchPage = BoardMatchPage(group, page)
+    }
 
     fun search() {
         filters = BoardSearchFilters(input.trim(), savedInput)
@@ -286,22 +373,28 @@ internal class BoardSearchState {
 
     fun findPost(id: Long): Post? = pager.entries.firstOrNull { it.id == id }
 
-    fun updatePost(id: Long, change: (Post) -> Post) {
-        val previous = findPost(id) ?: return
+    fun updatePost(id: Long, loadedPost: Post? = null, change: (Post) -> Post) {
+        val previous = findPost(id) ?: loadedPost ?: return
         val updated = change(previous)
-        if ((filters.savedOnly && !updated.bookmarked) || previous.content != updated.content || previous.visibility != updated.visibility) {
+        val removedBookmark = filters.savedOnly && previous.bookmarked && !updated.bookmarked
+        if (removedBookmark || previous.content != updated.content || previous.visibility != updated.visibility) {
             // Mutations can change membership and shift the server's offset-based pages.
-            reload()
+            invalidatePost(id)
         } else {
             pager.updateFirst({ it.id == id }) { updated }
         }
     }
 
-    fun postDeleted(id: Long) {
-        if (findPost(id) != null) reload()
+    fun invalidatePost(id: Long) {
+        if (findPost(id) != null) {
+            reload()
+        } else if (matchPage.cards.orEmpty().any { card -> card.hits.any { it.boardId == id } }) {
+            showMatches(matchPage.group, matchPage.index)
+        }
     }
 
     private fun reload() {
+        showMatches()
         pager = FeaturePagerState(loadImmediately = filters.active)
     }
 }
@@ -314,6 +407,7 @@ private fun BoardListPost(post: Post, actions: BoardActions) {
         onLike = { actions.onLike(post.id) },
         onBookmark = { actions.onBookmark(post.id) },
         onSaveTask = { actions.onSaveTask(post.id) },
+        onShare = { actions.onShare(post.id) },
         onComments = { actions.onComments(post.id) },
         onLikes = { actions.onLikes(post.id) },
         onAuthorClick = { actions.onAuthorClick(post) },
@@ -329,6 +423,7 @@ private fun PostCard(
     onLike: () -> Unit,
     onBookmark: () -> Unit,
     onSaveTask: () -> Unit,
+    onShare: () -> Unit,
     onComments: () -> Unit,
     onLikes: () -> Unit,
     onAuthorClick: () -> Unit,
@@ -385,7 +480,7 @@ private fun PostCard(
                 }
             }
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(modifier = Modifier.fillMaxWidth()) {
                     IconButton(onClick = onLike) {
                         Icon(
                             if (post.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -401,6 +496,7 @@ private fun PostCard(
                         )
                     }
                     IconButton(onClick = onSaveTask) { Icon(Icons.Outlined.CheckBox, "할 일로 저장") }
+                    IconButton(onClick = onShare) { Icon(Icons.AutoMirrored.Outlined.Send, "채팅으로 공유") }
                     if (onReport != null) {
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = onReport) { Text("신고", color = MaterialTheme.colorScheme.error) }
@@ -446,6 +542,7 @@ internal fun PostDetailScreen(
     onDelete: suspend () -> String?,
     onReport: (() -> Unit)?,
     onSaveTask: () -> Unit,
+    onShare: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var editing by remember(post?.id) { mutableStateOf(false) }
@@ -476,7 +573,7 @@ internal fun PostDetailScreen(
         }
         if (post != null) item {
             PostCard(
-                post, onLike, onBookmark, onSaveTask, onComments, onLikes, onAuthorClick,
+                post, onLike, onBookmark, onSaveTask, onShare, onComments, onLikes, onAuthorClick,
                 modifier = Modifier.padding(horizontal = 14.dp),
             )
             if (onPrevious != null || onNext != null) {
@@ -549,17 +646,30 @@ internal fun WriteScreen(
     contentPadding: PaddingValues,
     api: KwanwooApi,
     memberId: Long,
+    share: IncomingShare?,
+    onShareImported: () -> Unit,
     onPublished: (Long) -> Unit,
     onUnauthorized: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val draft = rememberEditorDraft(memberId, "board", EditorText(visibility = BoardVisibility.PUBLIC), automaticallySave = true)
+    val draft = rememberEditorDraft(memberId, "board", EditorText(visibility = BoardVisibility.PUBLIC), autoSave = true)
     val content = draft.text.content
     val visibility = draft.text.visibility
     var publishing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val canEdit = memberId > 0 && !publishing
+    val canEdit = memberId > 0 && !publishing && share == null
     val boardDraft = rememberBoardDraft(memberId)
+    LaunchedEffect(boardDraft, share, publishing) {
+        if (share != null && memberId > 0 && !publishing) {
+            error = boardDraft.importShare(share)
+            val caption = share.payload.text.trim()
+            val existing = draft.text.content
+            if (caption.isNotEmpty() && existing != caption && !existing.endsWith("\n\n$caption")) {
+                draft.update(draft.text.copy(content = if (existing.isBlank()) caption else "$existing\n\n$caption"))
+            }
+            onShareImported()
+        }
+    }
     val photos = boardDraft.photos
     val pickPhotos = rememberPhotoPicker(MAX_ATTACHMENTS - photos.size, boardDraft.directory) { selection ->
         if (memberId > 0 && !publishing) boardDraft.add(selection.photos)
@@ -571,7 +681,7 @@ internal fun WriteScreen(
     }
 
     fun canPublish(): Boolean =
-        memberId > 0 && !publishing && photos.isNotEmpty() && draft.text.content.isNotBlank()
+        canEdit && photos.isNotEmpty() && draft.text.content.isNotBlank()
 
     fun publish() {
         if (!canPublish()) return
@@ -603,6 +713,7 @@ internal fun WriteScreen(
                 .fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (share != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             OutlinedButton(onClick = pickPhotos, enabled = canEdit && photos.size < MAX_ATTACHMENTS, shape = RoundedCornerShape(6.dp)) {
                 Text(if (photos.isEmpty()) "사진 선택" else "사진 추가 (${photos.size}/$MAX_ATTACHMENTS)")
             }

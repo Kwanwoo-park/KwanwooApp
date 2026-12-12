@@ -3,7 +3,6 @@ package com.kwanwoo.app.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -144,7 +143,7 @@ private fun DiaryEditor(
     val initial = diary
     val scope = rememberCoroutineScope()
     val original = EditorText(initial?.title.orEmpty(), initial?.content.orEmpty(), initial?.visibility ?: BoardVisibility.PRIVATE)
-    val draft = rememberEditorDraft(memberId, "diary:${id ?: "new"}", original, automaticallySave = false, restoreVisibility = id == null)
+    val draft = rememberEditorDraft(memberId, "diary:${id ?: "new"}", original, autoSave = false, restoreVisibility = id == null)
     val (title, body, visibility) = draft.text
     val images = remember(initial) { mutableStateListOf<DiaryImage>().apply { addAll(initial?.images.orEmpty()) } }
     val attachments = remember(initial) { mutableStateListOf<PhotoAttachment>() }
@@ -163,9 +162,9 @@ private fun DiaryEditor(
 
     fun leave() {
         if (busy) return
-        val textNeedsConfirmation = !draft.enabled && draft.text != original
+        val unsavedText = !draft.enabled && draft.text != original
         val unsavedVisibility = id != null && visibility != original.visibility
-        if (textNeedsConfirmation || attachments.isNotEmpty() ||
+        if (unsavedText || attachments.isNotEmpty() ||
             images.toList() != initial?.images.orEmpty() || unsavedVisibility
         ) confirmLeave = true else onBack()
     }
@@ -233,7 +232,7 @@ private fun DiaryEditor(
         confirmButton = { TextButton(onClick = onBack) { Text("닫기") } },
         dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("계속 작성") } },
     )
-    if (confirmDelete && id != null) ConfirmFeatureAction(
+    if (confirmDelete && id != null) ConfirmAction(
         "이 일기를 삭제할까요?", confirmLabel = "삭제",
         onDismiss = { confirmDelete = false }, onUnauthorized = onUnauthorized, action = { api.deleteDiary(id) },
         onSuccess = {

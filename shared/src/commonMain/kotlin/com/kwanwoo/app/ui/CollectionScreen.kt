@@ -165,7 +165,7 @@ internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, o
     deletion?.let { items ->
         val item = items.singleOrNull()
         val ids = items.mapTo(linkedSetOf()) { it.id }
-        ConfirmFeatureAction(
+        ConfirmAction(
             title = if (item != null) "이 소장본을 삭제할까요?" else "소장본 ${ids.size}개를 삭제할까요?",
             message = item?.description?.trim()?.ifEmpty { "선택한 소장본" },
             confirmLabel = "삭제",

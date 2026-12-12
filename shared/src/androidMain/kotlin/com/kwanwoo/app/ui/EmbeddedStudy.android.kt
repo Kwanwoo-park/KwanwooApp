@@ -6,10 +6,12 @@ import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.MimeTypeMap
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +32,7 @@ import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.StudyFile
 import com.kwanwoo.app.data.expiredStudyCookie
+import com.kwanwoo.app.data.requestLimitError
 import com.kwanwoo.app.data.studyAccessCookie
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +46,7 @@ internal actual fun EmbeddedStudyContent(
     val actions by rememberUpdatedState(callbacks)
     var released by remember { mutableStateOf(false) }
     var requestedToken by remember { mutableStateOf(token) }
+    val microphone = rememberMediaAccess(allowCamera = false)
     var chooser by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         chooser?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
@@ -56,11 +60,13 @@ internal actual fun EmbeddedStudyContent(
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
+                if (page == EmbeddedPage.ROOFTOP) settings.mediaPlaybackRequiresUserGesture = false
+                var pageError = false
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         if (!request.isForMainFrame) return false
                         val original = request.url.toString()
-                        val destination = embeddedNavigationUrl(original)
+                        val destination = upgradeStudyUrl(original)
                         if (!actions.permitsPage(page, destination, request.hasGesture())) return true
                         if (destination == original) return false
                         if (request.method == "GET") view.post { if (!released) view.loadUrl(destination) }
@@ -69,22 +75,42 @@ internal actual fun EmbeddedStudyContent(
                     }
 
                     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        pageError = false
                         if (!released) actions.onLoading(true)
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         if (released) return
                         if (page == EmbeddedPage.PORTFOLIO && url?.let(page::permits) == true) {
-                            view.evaluateJavascript(portfolioSaveScript, null)
+                            view.evaluateJavascript(savePdfScript, null)
                         }
                         actions.onLoading(false)
                     }
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame && !released) actions.onError("페이지를 열지 못했습니다")
+                        if (request.isForMainFrame && !released) {
+                            pageError = true
+                            actions.onError("페이지를 열지 못했습니다")
+                        }
+                    }
+
+                    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                        if (!request.isForMainFrame || released) return
+                        pageError = true
+                        val retryAfter = errorResponse.responseHeaders.orEmpty().entries
+                            .firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }?.value
+                        requestLimitError(errorResponse.statusCode, retryAfter)?.let(actions.onLimited)
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
+                    override fun onPermissionRequest(request: PermissionRequest) {
+                        microphone.request(request) {
+                            !released && !pageError && page == EmbeddedPage.ROOFTOP && this@apply.url?.let(page::permits) == true
+                        }
+                    }
+
+                    override fun onPermissionRequestCanceled(request: PermissionRequest) = microphone.cancel(request)
+
                     override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                         if (!released && page == EmbeddedPage.ADMIN && view.url?.let(page::permits) == true) {
                             chooser?.onReceiveValue(null)
@@ -128,12 +154,14 @@ internal actual fun EmbeddedStudyContent(
             }
         },
         update = { view ->
-            if (page == EmbeddedPage.GAMES && token != null && token != requestedToken) {
+            if (page.isGame && token != null && token != requestedToken) {
                 requestedToken = token
                 CookieManager.getInstance().setCookie(KwanwooApi.BASE_URL, studyAccessCookie(token)) { installed ->
                     if (!released && requestedToken == token) {
                         if (!installed) actions.onSessionError("게임 로그인 세션을 갱신하지 못했습니다")
-                        else if (view.url?.let(page::permits) == true) view.evaluateJavascript(retryGameRecordScript, null)
+                        else if (page == EmbeddedPage.GAMES && view.url?.let(page::permits) == true) {
+                            view.evaluateJavascript(retryRankingScript, null)
+                        }
                     }
                 }
             }
@@ -142,8 +170,7 @@ internal actual fun EmbeddedStudyContent(
             released = true
             chooser?.onReceiveValue(null)
             chooser = null
-            view.stopLoading()
-            view.destroy()
+            view.closeStudyPage(page == EmbeddedPage.ROOFTOP && view.url?.let(page::permits) == true)
             CookieManager.getInstance().clearStudyCookies()
         },
     )

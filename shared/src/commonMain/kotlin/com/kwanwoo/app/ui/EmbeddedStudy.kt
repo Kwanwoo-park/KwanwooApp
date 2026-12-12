@@ -29,6 +29,7 @@ import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MemberWebSession
 import com.kwanwoo.app.data.StudyFile
 import com.kwanwoo.app.data.gameRenewalDelayMs
+import com.kwanwoo.app.data.retryDelayMillis
 import com.kwanwoo.app.data.safeHttpLink
 import com.kwanwoo.app.data.secureStudyUrl
 import com.kwanwoo.app.data.studyUrl
@@ -52,10 +53,21 @@ internal class SiteCallbacks(
     val onLogin: () -> Unit,
     val onExternal: (String) -> Unit,
     val onBack: () -> Unit,
+    val onRooftop: () -> Unit,
+    val onBoardHome: () -> Unit,
     val onSessionError: (String) -> Unit = onError,
+    val onLimited: (ApiException) -> Unit = { onError(it.message.orEmpty()) },
 ) {
     fun permitsPage(page: EmbeddedPage, url: String, userInitiated: Boolean): Boolean {
         val path = studyUrl(url)?.encodedPath
+        if ((page == EmbeddedPage.GAMES || page == EmbeddedPage.ADMIN) && path == EmbeddedPage.ROOFTOP.path) {
+            onRooftop()
+            return false
+        }
+        if (page == EmbeddedPage.ROOFTOP && path == "/board/main") {
+            onBoardHome()
+            return false
+        }
         if (page == EmbeddedPage.GAMES && path == "/") {
             onBack()
             return false
@@ -75,10 +87,12 @@ internal class SiteCallbacks(
     }
 }
 
-internal fun embeddedNavigationUrl(url: String): String =
+internal fun upgradeStudyUrl(url: String): String =
     if (url.startsWith("http://", ignoreCase = true)) secureStudyUrl(url)?.toString() ?: url else url
 
-internal val portfolioSaveScript = """
+internal const val dispatchPageHide = "window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));"
+
+internal val savePdfScript = """
     (() => {
         const button = document.getElementById('savePdfBtn');
         if (!button || button.dataset.appDownload) return;
@@ -91,7 +105,7 @@ internal val portfolioSaveScript = """
     })();
 """.trimIndent()
 
-internal val retryGameRecordScript = """
+internal val retryRankingScript = """
     (() => {
         const retry = document.getElementById('game-ranking-retry');
         if (retry && !retry.hidden) retry.click();
@@ -106,12 +120,14 @@ internal fun EmbeddedStudyScreen(
     onBack: () -> Unit,
     openExternal: (String) -> Unit,
     onUnauthorized: () -> Unit,
+    onRooftop: () -> Unit,
+    onBoardHome: () -> Unit,
     signedIn: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val save = rememberFileSaver()
     var revision by remember(page, path) { mutableIntStateOf(0) }
-    val memberGame = page == EmbeddedPage.GAMES && signedIn
+    val memberGame = page == EmbeddedPage.ROOFTOP || (page == EmbeddedPage.GAMES && signedIn)
     val requiresSession = page.authenticated || memberGame
     var adminToken by remember(page, revision) { mutableStateOf<String?>(null) }
     var gameSession by remember(page, memberGame, revision) { mutableStateOf<MemberWebSession?>(null) }
@@ -119,33 +135,38 @@ internal fun EmbeddedStudyScreen(
     var renewing by remember(page, memberGame, revision) { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var pageFailed by remember(page, path, revision) { mutableStateOf(false) }
+    var limit by remember(page, path, revision) { mutableStateOf<ApiException?>(null) }
+    val canRetry = canRetryRequest(limit)
     var failure by remember { mutableStateOf<String?>(null) }
     var downloadStatus by remember { mutableStateOf<String?>(null) }
-    var downloadInProgress by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf<SitePrompt?>(null) }
     LaunchedEffect(api, page, requiresSession, revision) {
         failure = null
         loading = true
         if (requiresSession) {
             try {
-                if (memberGame) gameSession = api.openMemberWebSession()
+                if (memberGame) gameSession = api.openWebSession()
                 else adminToken = api.adminWebToken()
             } catch (exception: Exception) {
+                limit = exception as? ApiException
                 failure = exception.requestError("로그인 세션을 준비하지 못했습니다", onUnauthorized)
                 loading = false
             }
         }
     }
-    suspend fun renewGameSession(session: MemberWebSession): Boolean {
-        if (gameSession !== session || renewing) return false
+    suspend fun renewGameSession(session: MemberWebSession): Long? {
+        if (gameSession !== session) return null
+        if (renewing) return 30_000L
         renewing = true
         return try {
-            gameSession = api.renewMemberWebSession(session)
+            gameSession = api.renewWebSession(session)
             failure = null
-            true
+            null
         } catch (exception: Exception) {
+            limit = exception as? ApiException
             failure = exception.requestError("게임 로그인 세션을 갱신하지 못했습니다") {}
-            (exception as? ApiException)?.statusCode?.let { it in 400..499 } == true
+            if (exception is ApiException && exception.statusCode in setOf(401, 403)) null else exception.retryDelayMillis(30_000)
         } finally {
             renewing = false
         }
@@ -156,31 +177,32 @@ internal fun EmbeddedStudyScreen(
         val session = activeGameSession ?: return@LaunchedEffect
         delay(gameRenewalDelayMs(session.token, Clock.System.now().epochSeconds))
         while (gameSession === session) {
-            if (renewGameSession(session)) break
-            delay(30_000)
+            val retryIn = renewGameSession(session) ?: break
+            delay(retryIn)
         }
     }
 
     fun reconnect() {
+        if (!canRetry) return
         val session = gameSession
-        if (session != null && !pageFailed) scope.launch { renewGameSession(session) }
+        if (page == EmbeddedPage.GAMES && session != null && !pageFailed) scope.launch { renewGameSession(session) }
         else revision++
     }
 
     DisposableEffect(Unit) { onDispose { prompt?.cancel() } }
     fun download(file: StudyFile) {
-        if (downloadInProgress) return
-        downloadInProgress = true
+        if (downloading) return
+        downloading = true
         downloadStatus = "파일을 내려받는 중…"
         scope.launch {
             try {
                 save(api.downloadStudyFile(file)) { result ->
                     downloadStatus = result
-                    downloadInProgress = false
+                    downloading = false
                 }
             } catch (exception: Exception) {
                 downloadStatus = exception.requestError("파일을 내려받지 못했습니다", onUnauthorized)
-                downloadInProgress = false
+                downloading = false
             }
         }
     }
@@ -199,22 +221,30 @@ internal fun EmbeddedStudyScreen(
         },
         onExternal = openExternal,
         onBack = onBack,
+        onRooftop = if (signedIn) onRooftop else onBack,
+        onBoardHome = onBoardHome,
         onSessionError = { failure = it },
+        onLimited = { error ->
+            limit = error
+            failure = error.message
+            loading = false
+            pageFailed = true
+        },
     )
     FeaturePage(page.title, onBack, trailing = {
         if (page == EmbeddedPage.PORTFOLIO) {
-            TextButton(enabled = !downloadInProgress, onClick = { download(StudyFile.portfolioPdf) }) { Text("PDF 저장") }
+            TextButton(enabled = !downloading, onClick = { download(StudyFile.portfolioPdf) }) { Text("PDF 저장") }
         }
-        TextButton(enabled = !downloadInProgress && !renewing, onClick = ::reconnect) { Text("다시 연결") }
+        TextButton(enabled = !downloading && !renewing && canRetry, onClick = ::reconnect) { Text("다시 연결") }
     }) {
-        if (loading || downloadInProgress || renewing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading || downloading || renewing) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failure != null || downloadStatus != null) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FeatureError(failure, ::reconnect)
+                FeatureError(failure, if (canRetry) ::reconnect else null)
                 downloadStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        if (!requiresSession || token != null) key(page, path, requiresSession, revision) {
+        if (!pageFailed && (!requiresSession || token != null)) key(page, path, requiresSession, revision) {
             EmbeddedStudyContent(page, KwanwooApi.BASE_URL + path, token, callbacks, Modifier.fillMaxSize())
         }
     }

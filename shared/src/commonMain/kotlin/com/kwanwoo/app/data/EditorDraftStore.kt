@@ -28,14 +28,14 @@ internal class EditorDraft(
     private val store: EditorDraftStore,
     private val key: String?,
     private val original: EditorText,
-    automaticallySave: Boolean,
+    autoSave: Boolean,
     restoreVisibility: Boolean,
 ) {
     private val saved = key?.let(store::read)?.let { runCatching { Json.decodeFromString<EditorText>(it) }.getOrNull() }
 
     var text by mutableStateOf(saved?.let { if (restoreVisibility) it else it.copy(visibility = original.visibility) } ?: original)
         private set
-    var enabled by mutableStateOf(key != null && (automaticallySave || saved != null))
+    var enabled by mutableStateOf(key != null && (autoSave || saved != null))
         private set
     var hasStoredDraft by mutableStateOf(saved != null)
         private set
@@ -66,10 +66,10 @@ internal class EditorDraft(
 
 @Composable
 internal fun rememberEditorDraft(
-    memberId: Long, kind: String, original: EditorText, automaticallySave: Boolean, restoreVisibility: Boolean = true,
+    memberId: Long, kind: String, original: EditorText, autoSave: Boolean, restoreVisibility: Boolean = true,
 ): EditorDraft {
     val store = rememberDraftStore()
     return remember(store, memberId, kind, original) {
-        EditorDraft(store, memberId.takeIf { it > 0 }?.let { editorDraftKey(it, kind) }, original, automaticallySave, restoreVisibility)
+        EditorDraft(store, memberId.takeIf { it > 0 }?.let { editorDraftKey(it, kind) }, original, autoSave, restoreVisibility)
     }
 }

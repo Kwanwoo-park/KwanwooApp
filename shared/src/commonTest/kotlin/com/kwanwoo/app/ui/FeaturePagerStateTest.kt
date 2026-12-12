@@ -12,6 +12,29 @@ import kotlin.test.assertTrue
 
 class FeaturePagerStateTest {
     @Test
+    fun roomEventsRefreshMembersAndDropDeletedPhotos() {
+        val activity = RoomActivity()
+        activity.posted("TALK")
+        assertEquals(0, activity.members)
+        assertEquals(0, activity.photos)
+        activity.posted("ENTER")
+        activity.posted("QUIT")
+        activity.posted("IMAGE")
+        assertEquals(2, activity.members)
+        assertEquals(1, activity.photos)
+        val pager = FeaturePagerState(initialItems = FeatureItems(listOf("a", "b"), 1), loadImmediately = false)
+        repeat(2) { activity.removeMessage("b") }
+        pager.removeAll { it in activity.removed }
+        assertEquals(setOf("b"), activity.removed)
+        assertEquals(listOf("a"), pager.entries)
+        assertEquals(1, pager.nextPage)
+        activity.reconnected()
+        assertEquals(1, activity.polls)
+        assertEquals(3, activity.members)
+        assertEquals(2, activity.photos)
+    }
+
+    @Test
     fun failedPageRetryKeepsUniqueEntries() = runTest {
         val pager = FeaturePagerState<Int>()
         val onUnauthorized = { error("Unexpected logout") }

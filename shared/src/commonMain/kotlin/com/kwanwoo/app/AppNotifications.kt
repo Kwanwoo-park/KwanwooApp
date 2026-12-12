@@ -13,6 +13,8 @@ import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.IncomingCall
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteNotification
+import com.kwanwoo.app.data.RECONNECT_DELAY_MS
+import com.kwanwoo.app.data.retryDelayMillis
 import com.kwanwoo.app.data.countUnread
 import com.kwanwoo.app.data.isTodoReminder
 import com.kwanwoo.app.data.loadIncomingCall
@@ -46,7 +48,7 @@ internal class AppNotifications(private val api: KwanwooApi) {
         if (banner === notification) banner = null
     }
 
-    suspend fun refreshUnreadCount(onUnauthorized: () -> Unit) {
+    suspend fun refreshUnread(onUnauthorized: () -> Unit) {
         try {
             readUnreadCount()
         } catch (exception: Exception) {
@@ -61,13 +63,15 @@ internal class AppNotifications(private val api: KwanwooApi) {
 
     suspend fun pollIncomingCalls(foreground: Boolean, onUnauthorized: () -> Unit) {
         do {
+            var wait = 8_000L
             try {
                 incomingCall = api.loadIncomingCall()?.takeUnless { it.callId == dismissedCallId }
             } catch (exception: Exception) {
                 exception.requestError("수신 통화를 확인하지 못했습니다", onUnauthorized)
                 if (exception is ApiException && exception.statusCode in setOf(401, 403, 404)) return
+                wait = exception.retryDelayMillis(wait)
             }
-            if (foreground) delay(8_000)
+            if (foreground) delay(wait)
         } while (foreground)
     }
 
@@ -77,11 +81,11 @@ internal class AppNotifications(private val api: KwanwooApi) {
         val refresh = launch {
             for (change in changes) {
                 delay(300)
-                refreshUnreadCount(onUnauthorized)
+                refreshUnread(onUnauthorized)
                 listRevision++
             }
         }
-        var backoff = 1_000L
+        var backoff = RECONNECT_DELAY_MS
         try {
             while (true) {
                 try {
@@ -104,13 +108,14 @@ internal class AppNotifications(private val api: KwanwooApi) {
                             if (event.notiGroup == "CALL") callRevision++
                         },
                         onChanged = {
-                            backoff = 1_000L
+                            backoff = RECONNECT_DELAY_MS
                             changes.trySend(Unit)
                         },
                     )
                 } catch (exception: Exception) {
                     exception.requestError("실시간 알림에 연결하지 못했습니다", onUnauthorized)
                     if (exception is ApiException && exception.statusCode in setOf(401, 403)) break
+                    backoff = exception.retryDelayMillis(backoff)
                 }
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(30_000)
@@ -159,7 +164,7 @@ internal fun rememberNotifications(
 internal sealed interface NotificationDestination {
     data object Followers : NotificationDestination
     data object TodoReminder : NotificationDestination
-    data class Post(val id: Long, val showComments: Boolean) : NotificationDestination
+    data class Post(val id: Long, val showComments: Boolean, val commentId: Long? = null, val replyId: Long? = null) : NotificationDestination
     data class Chat(val roomId: String) : NotificationDestination
     data class Account(val number: String) : NotificationDestination
     data class Admin(val path: String) : NotificationDestination
@@ -175,7 +180,9 @@ internal fun RemoteNotification.destination(): NotificationDestination? {
             val postId = target.toLongOrNull() ?: secureStudyUrl(target)
                 ?.takeIf { it.encodedPath in setOf("/board/view", "/comment") }
                 ?.parameters?.get("id")?.toLongOrNull()
-            postId?.takeIf { it > 0 }?.let { NotificationDestination.Post(it, showComments = notiGroup != "FAVORITE") }
+            postId?.takeIf { it > 0 }?.let { NotificationDestination.Post(it, notiGroup != "FAVORITE",
+                commentId?.takeIf { id -> id > 0 && notiGroup != "FAVORITE" },
+                replyId?.takeIf { id -> id > 0 && notiGroup == "REPLY" && commentId != null }) }
         }
         "CHAT", "CALL" -> {
             val roomId = target.takeIf(roomIdPattern::matches)

@@ -12,6 +12,12 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
+    <key>StudyAppGroup</key>
+    <string>$(APP_GROUP_ID)</string>
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array><string>$(PRODUCT_BUNDLE_IDENTIFIER).todos-refresh</string></array>
+    <key>UIBackgroundModes</key>
+    <array><string>fetch</string></array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -32,7 +38,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>채팅방 음성·영상 통화에서 내 목소리를 전달하는 데 마이크를 사용합니다.</string>
+	<string>채팅방 통화와 옥상 놀이터 음성 채팅에서 내 목소리를 전달하는 데 마이크를 사용합니다.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>채팅방 영상 통화에서 내 영상을 전달하는 데 카메라를 사용합니다.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

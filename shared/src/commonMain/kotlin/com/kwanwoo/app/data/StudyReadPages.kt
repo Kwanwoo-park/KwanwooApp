@@ -11,9 +11,14 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
 import kotlinx.serialization.Serializable
 
+internal enum class MobileFeature(val key: String) {
+    BOOKMARKS("bookmarks"), WEEK("weekReview"), COLLECTION("collectionTotal"), CONTACT("memberContact"),
+    RECIPIENTS("transferRecipients"), ADMIN_ROOMS("adminChatRooms"), RECURRING_TODOS("recurringTodos"),
+}
+
 internal data class SavedBoard(val id: Long, val author: String, val preview: String, val thumbnail: String?)
 internal data class SavedBoardPage(val entries: List<SavedBoard>, val hasNext: Boolean)
-internal data class WeekTodo(val content: String, val completedAt: String)
+internal data class WeekTodo(val content: String, val completedAt: String, val frequency: TodoFrequency? = null)
 internal data class WeekDiary(val id: Long, val title: String, val createdAt: String)
 internal data class WeekReview(
     val period: String,
@@ -24,10 +29,10 @@ internal data class WeekReview(
 )
 
 @Serializable
-private data class BookmarkEntry(val boardId: Long, val author: String, val content: String, val thumbnailUrl: String? = null)
+internal data class BoardPreview(val boardId: Long, val author: String, val content: String, val thumbnailUrl: String? = null)
 
 @Serializable
-private data class BookmarkList(val entries: List<BookmarkEntry>, val hasNext: Boolean)
+private data class BookmarkList(val entries: List<BoardPreview>, val hasNext: Boolean)
 
 @Serializable
 private data class WeekSummary(
@@ -39,7 +44,7 @@ private data class WeekSummary(
 )
 
 @Serializable
-private data class CompletedTodo(val content: String, val completedAt: String)
+private data class CompletedTodo(val content: String, val completedAt: String, val frequency: TodoFrequency? = null)
 
 @Serializable
 private data class WrittenDiary(val id: Long, val title: String, val registerTime: String)
@@ -48,7 +53,7 @@ private data class WrittenDiary(val id: Long, val title: String, val registerTim
 private data class CollectionTotal(val total: Long)
 
 internal suspend fun KwanwooApi.loadSavedBoards(page: Int): SavedBoardPage {
-    val result = mobileRead<BookmarkList>("/api/mobile/bookmarks", mapOf("page" to page.toString()))
+    val result = mobileRead<BookmarkList>(MobileFeature.BOOKMARKS, "/api/mobile/bookmarks", mapOf("page" to page.toString()))
         ?: return parseSavedBoards(loadMemberPage("/board/bookmarks") { parameter("page", page) }.bodyAsText(), page)
     return SavedBoardPage(
         result.entries.map { SavedBoard(it.boardId, it.author, it.content, it.thumbnailUrl) },
@@ -57,45 +62,49 @@ internal suspend fun KwanwooApi.loadSavedBoards(page: Int): SavedBoardPage {
 }
 
 internal suspend fun KwanwooApi.loadWeekReview(weeksAgo: Int): WeekReview {
-    val result = mobileRead<WeekSummary>("/api/mobile/week", mapOf("weeksAgo" to weeksAgo.toString()))
+    val result = mobileRead<WeekSummary>(MobileFeature.WEEK, "/api/mobile/week", mapOf("weeksAgo" to weeksAgo.toString()))
         ?: return parseWeekReview(loadMemberPage("/todo/week") { parameter("weeksAgo", weeksAgo) }.bodyAsText())
     return WeekReview(
         result.period, result.completedCount.toString(), result.diaryCount.toString(),
-        result.todos.map { WeekTodo(it.content, it.completedAt.replace('T', ' ').take(16)) },
+        result.todos.map { WeekTodo(it.content, it.completedAt.replace('T', ' ').take(16), it.frequency) },
         result.diaries.map { WeekDiary(it.id, it.title, it.registerTime.replace('T', ' ').take(16)) },
     )
 }
 
 internal suspend fun KwanwooApi.loadCollectionTotal(): Long =
-    mobileRead<CollectionTotal>("/api/mobile/collection/total")?.total
+    mobileRead<CollectionTotal>(MobileFeature.COLLECTION, "/api/mobile/collection/total")?.total
         ?: parseCollectionTotal(loadMemberPage(COLLECTION_PAGE_PATH).bodyAsText())
 
 @Serializable
 internal data class MemberContact(val phone: String, val birth: String? = null)
 
 internal suspend fun KwanwooApi.loadMemberContact(): MemberContact =
-    mobileRead<MemberContact>("/api/mobile/contact")
+    mobileRead<MemberContact>(MobileFeature.CONTACT, "/api/mobile/contact")
         ?: parseMemberContact(loadMemberPage("/member/updatePhone").bodyAsText())
 
 @Serializable
 internal data class TransferRecipient(val account: String, val name: String, val type: String)
 
 internal suspend fun KwanwooApi.loadRecipients(email: String): List<TransferRecipient> {
-    mobileRead<List<TransferRecipient>>("/api/mobile/transfer/recipients", mapOf("email" to email))?.let { return it }
+    mobileRead<List<TransferRecipient>>(MobileFeature.RECIPIENTS, "/api/mobile/transfer/recipients", mapOf("email" to email))?.let { return it }
     val response = loadMemberPage("/account/transfer") { parameter("email", email) }
     return response.secureRedirect()?.let(::recipientFromRedirect)?.let(::listOf)
         ?: parseRecipients(response.bodyAsText())
 }
 
 private suspend inline fun <reified T> KwanwooApi.mobileRead(
+    feature: MobileFeature,
     path: String,
     parameters: Map<String, String> = emptyMap(),
-): T? = try {
-    authorizedGet(path, parameters).body<T>()
-} catch (exception: ApiException) {
-    // Older server deployments still expose these reads as HTML pages.
-    if (exception.statusCode != 404) throw exception
-    null
+): T? {
+    if (!supports(feature)) return null
+    return try {
+        authorizedGet(path, parameters).body<T>()
+    } catch (exception: ApiException) {
+        if (exception.statusCode != 404) throw exception
+        markUnsupported(feature)
+        null
+    }
 }
 
 private suspend fun KwanwooApi.loadMemberPage(path: String, configure: HttpRequestBuilder.() -> Unit = {}): HttpResponse {
@@ -116,10 +125,116 @@ private fun HttpResponse.secureRedirect(): Url? = headers[HttpHeaders.Location]
     ?.takeIf { status.value in 300..399 }?.let(::secureStudyUrl)
 
 private val htmlOptions = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-private val accessDenialHeading = Regex("""<h1\b[^>]*>\s*([^<>]+?)\s*</h1>""", htmlOptions)
+
+internal data class AdminChatRoom(val number: Int, val roomId: String, val name: String, val participantCount: Long)
+
+@Serializable
+private data class AdminRoomList(val rooms: List<RoomRow>)
+
+@Serializable
+private data class RoomRow(val roomId: String, val name: String, val participantCount: Long)
+
+// Legacy servers expose this directory through the chat list page.
+private val adminChatBody = Regex(
+    """<div\b[^>]*\baria-labelledby=["']admin-chat-list-title["'][^>]*>\s*<table\b[^>]*>\s*<thead\b[^>]*>.*?</thead>\s*<tbody\b[^>]*>(.*?)</tbody>""",
+    htmlOptions,
+)
+private val adminChatRow = Regex(
+    """<tr\b[^>]*>\s*<td\b[^>]*>\s*<span\b[^>]*>\s*(\d+)\s*</span>\s*</td>\s*""" +
+        """<td\b[^>]*>\s*<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>([^<]*)</a>\s*</td>\s*""" +
+        """<td\b[^>]*>\s*<span\b[^>]*>\s*(\d+)\s*</span>\s*</td>\s*</tr>\s*""",
+    htmlOptions,
+)
+
+internal suspend fun KwanwooApi.loadAdminChatRooms(): List<AdminChatRoom> {
+    val result = mobileRead<AdminRoomList>(MobileFeature.ADMIN_ROOMS, "/api/admin/chat/rooms")
+    if (result != null) return result.rooms.mapIndexed { index, room ->
+        AdminChatRoom(index + 1, room.roomId, room.name, room.participantCount)
+    }
+    val response = loadMemberPage("/chat/chatList")
+    if (response.secureRedirect()?.encodedPath == "/member/login") throw ApiException("로그인이 필요합니다", 401)
+    return parseAdminChatRooms(response.bodyAsText())
+}
+
+internal fun parseAdminChatRooms(html: String): List<AdminChatRoom> {
+    val body = adminChatBody.find(html)?.groupValues?.get(1)?.trim()
+        ?: throw ApiException("관리자 채팅방 목록을 불러오지 못했습니다")
+    return buildList {
+        var offset = 0
+        while (offset < body.length) {
+            val row = adminChatRow.matchAt(body, offset) ?: throw ApiException("채팅방 정보를 읽지 못했습니다")
+            val (number, href, name, count) = row.destructured
+            val link = href.decodeHtml()
+            val path = if (link.startsWith("chatRoom?")) "/chat/$link" else link
+            val roomId = secureStudyUrl(path)?.let(::chatRoomId) ?: throw ApiException("채팅방 링크를 읽지 못했습니다")
+            add(AdminChatRoom(number.toInt(), roomId, name.decodeHtml(), count.toLong()))
+            offset = row.range.last + 1
+        }
+    }
+}
+
+private val rooftopCount = Regex("""<a\b[^>]*\bhref="/playground"[^>]*>[^<]*<span\b[^>]*>\s*(\d+)명\s*접속 중\s*</span>""", htmlOptions)
+
+internal suspend fun KwanwooApi.loadRooftopCount(): Int? =
+    rooftopCount.find(loadMemberPage("/board/main").bodyAsText())?.groupValues?.get(1)?.toIntOrNull()
+
+internal enum class BoardSearchGroup(val label: String) {
+    CONTENT("게시글 본문"), AUTHOR("게시글 작성자"), COMMENT("댓글"), REPLY("답글"),
+}
+
+internal data class BoardMatch(val boardId: Long, val author: String, val text: String)
+internal data class BoardMatchCard(val group: BoardSearchGroup, val hits: List<BoardMatch>, val hasNext: Boolean)
+
+// The grouped view includes matching comment and reply text. The older JSON API only returns posts.
+internal suspend fun KwanwooApi.loadBoardMatches(
+    query: String, savedOnly: Boolean, group: BoardSearchGroup?, page: Int,
+): List<BoardMatchCard>? {
+    val response = try {
+        loadMemberPage("/board/search") {
+            parameter("query", query)
+            parameter("savedOnly", savedOnly)
+            if (group != null) {
+                parameter("group", group.name)
+                parameter("page", page)
+            }
+        }
+    } catch (exception: ApiException) {
+        if (exception.statusCode == 404) return null
+        throw exception
+    }
+    if (response.secureRedirect()?.encodedPath == "/member/login") throw ApiException("로그인이 필요합니다", 401)
+    return parseBoardMatches(response.bodyAsText())
+}
+
+private val matchSection = Regex("""<section\b[^>]*\bid="board-search-results"[^>]*>(.*?)</section>""", htmlOptions)
+private val matchCard = Regex("""<article\b[^>]*\bclass="board-match-card"[^>]*>(.*?)</article>""", htmlOptions)
+private val matchHeading = Regex("""<h2\b[^>]*>(.*?)</h2>""", htmlOptions)
+private val nextMatches = Regex("""<a\b[^>]*\brel="next"[^>]*>""", htmlOptions)
+private val matchHit = Regex(
+    """<li>\s*<a\b[^>]*\bhref="/board/view\?id=(\d+)"[^>]*>\s*<strong>(.*?)</strong>\s*<span>(.*?)</span>\s*</a>\s*</li>""", htmlOptions,
+)
+
+internal fun parseBoardMatches(html: String): List<BoardMatchCard>? {
+    val section = matchSection.find(html)?.groupValues?.get(1) ?: throw ApiException("게시글 검색 결과를 읽지 못했습니다")
+    if (section.isBlank() && html.contains("id=\"board-search-more\"")) return null
+    return matchCard.findAll(section).map { article ->
+        val card = article.groupValues[1]
+        val heading = matchHeading.textFrom(card)
+        val group = if (heading == "저장한 글") BoardSearchGroup.CONTENT else
+            BoardSearchGroup.entries.firstOrNull { it.label == heading } ?: throw ApiException("검색 결과 분류를 읽지 못했습니다")
+        val hits = matchHit.findAll(card).map { row ->
+            val (id, author, text) = row.destructured
+            BoardMatch(id.toLong(), author.decodeHtml(), text.decodeHtml())
+        }.toList()
+        if (hits.isEmpty()) throw ApiException("게시글 검색 결과를 읽지 못했습니다")
+        BoardMatchCard(group, hits, nextMatches.containsMatchIn(card))
+    }.toList()
+}
+
+private val denialHeading = Regex("""<h1\b[^>]*>\s*([^<>]+?)\s*</h1>""", htmlOptions)
 
 internal fun parseDenialHeading(html: String): String? =
-    accessDenialHeading.textFrom(html).takeIf(String::isNotBlank)
+    denialHeading.textFrom(html).takeIf(String::isNotBlank)
 
 private val collectionCount = Regex(
     """<label\b[^>]*\bid\s*=\s*["']collection-count["'][^>]*>\s*([0-9]+)\s*</label>""",
@@ -147,7 +262,7 @@ internal fun parseMemberContact(html: String): MemberContact {
     return MemberContact(phone, birth)
 }
 
-internal fun recipientFromRedirect(url: Url): TransferRecipient? {
+private fun recipientFromRedirect(url: Url): TransferRecipient? {
     if (url.encodedPath != "/account") return null
     val account = url.parameters["tranAccount"]?.takeIf(::isAccountNumber) ?: return null
     return TransferRecipient(account, url.parameters["tranName"].orEmpty(), "")

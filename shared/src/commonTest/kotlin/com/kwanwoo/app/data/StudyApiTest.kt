@@ -1,8 +1,8 @@
 package com.kwanwoo.app.data
 
+import com.kwanwoo.app.ui.CommentSheetState
 import com.kwanwoo.app.ui.model.PostDiscussionState
 import com.kwanwoo.app.ui.model.toUiPostComment
-import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -11,13 +11,11 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
-import io.ktor.websocket.Frame
 import kotlin.io.encoding.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
@@ -43,6 +41,44 @@ class StudyApiTest {
     }
 
     @Test
+    fun loginOnlyReplacesTokensOnSuccess() = runTest {
+        val tokens = MemoryTokens(access = null, refresh = null)
+        MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            val payload = Json.parseToJsonElement(request.body.toByteArray().decodeToString())
+            val account = when (request.url.encodedPath) {
+                "/api/mobile/auth/login" -> {
+                    assertEquals(Json.parseToJsonElement("""{"email":"user@example.invalid","password":"pass"}"""), payload)
+                    "email"
+                }
+                "/api/mobile/auth/oauth/exchange" -> {
+                    if (payload == Json.parseToJsonElement("""{"code":"expired"}""")) {
+                        return@MockEngine respond("""{"message":"코드 만료"}""", HttpStatusCode.Unauthorized, jsonHeaders)
+                    }
+                    assertEquals(Json.parseToJsonElement("""{"code":"valid"}"""), payload)
+                    "oauth"
+                }
+                else -> error("Unexpected login path: ${request.url.encodedPath}")
+            }
+            respond(
+                """{"result":1,"accessToken":"$account-access","refreshToken":"$account-refresh",
+                    "accessTokenExpiresAt":"2030-01-01T00:00:00Z","member":{"name":"$account"}}""",
+                headers = jsonHeaders,
+            )
+        }.use { engine ->
+            val api = engine.testApi(tokens)
+            assertEquals("email", api.login(" user@example.invalid ", "pass").name)
+            val failure = assertFailsWith<ApiException> { api.exchangeOAuthCode("expired") }
+            assertEquals(401, failure.statusCode)
+            assertEquals("email-access", tokens.accessToken())
+            assertEquals("email-refresh", tokens.refreshToken())
+            assertEquals("oauth", api.exchangeOAuthCode("valid").name)
+            assertEquals("oauth-access", tokens.accessToken())
+            assertEquals("oauth-refresh", tokens.refreshToken())
+        }
+    }
+
+    @Test
     fun favoritesMergeLatestFollowState() = runTest {
         val requested = mutableListOf<Int>()
         val pages = listOf(listOf(1, 2), listOf(2, 3), listOf(4))
@@ -55,7 +91,7 @@ class StudyApiTest {
             val cursor = if (page < pages.lastIndex) page + 2 else 0
             respond("""{"result":1,"totalCount":4,"nextCursor":$cursor,"list":[$list],"following":{"2":${page > 0}}}""", headers = jsonHeaders)
         }.use { engine ->
-            val favorites = KwanwooApi(MemoryTokens(), HttpClient(engine)).loadFavorites(19, limit = 2)
+            val favorites = engine.testApi().loadFavorites(19, limit = 2)
             assertEquals(listOf(1L, 2L, 3L, 4L), favorites.list.map { it.id })
             assertEquals(true, favorites.following["2"])
         }
@@ -78,13 +114,38 @@ class StudyApiTest {
                 headers = jsonHeaders,
             )
         }.use { engine ->
-            val comments = KwanwooApi(MemoryTokens(), HttpClient(engine)).loadComments(19).list.map { it.toUiPostComment() }
+            val comments = engine.testApi().loadComments(19).list.map { it.toUiPostComment() }
             assertEquals(listOf(3, 1), comments.map { it.replyCount })
             assertEquals("작성자", comments.first().author)
             assertEquals("member@example.invalid", comments.first().authorEmail)
             assertEquals("알 수 없는 회원", comments.last().author)
             assertEquals("", comments.last().authorEmail)
             assertEquals("둘째 댓글", comments.last().body)
+        }
+    }
+
+    @Test
+    fun replyNotificationExpandsAndScrollsToItsExactRow() = runTest {
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/comment/list" -> respond("""{"result":1,"totalCount":2,"list":[{"id":10},{"id":20,"replyCount":2}]}""", headers = jsonHeaders)
+                "/api/reply/list" -> {
+                    assertEquals("20", request.url.parameters["id"])
+                    respond("""{"result":1,"totalCount":2,"list":[{"id":31,"member":{},"commentMember":{}},{"id":32,"member":{},"commentMember":{}}]}""", headers = jsonHeaders)
+                }
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            val discussion = PostDiscussionState(engine.testApi(), 42, {}, {})
+            val sheet = CommentSheetState(discussion, 20, 32)
+            sheet.reload()
+            assertTrue(discussion.comments.last().repliesExpanded)
+            assertEquals(4, sheet.listState.firstVisibleItemIndex)
+            assertNull(sheet.notice)
+            val missing = CommentSheetState(discussion, 20, 33)
+            missing.reload()
+            assertEquals(2, missing.listState.firstVisibleItemIndex)
+            assertTrue(missing.notice.orEmpty().contains("답글"))
         }
     }
 
@@ -115,7 +176,7 @@ class StudyApiTest {
                 else -> error("Unexpected discussion request")
             }
         }.use { engine ->
-            val discussion = PostDiscussionState(KwanwooApi(MemoryTokens(), HttpClient(engine)), 19, { change -> count = change(count) }) {
+            val discussion = PostDiscussionState(engine.testApi(), 19, { change -> count = change(count) }) {
                 error("Unexpected logout")
             }
             discussion.reload()
@@ -154,7 +215,7 @@ class StudyApiTest {
                 else -> error("Unexpected discussion request")
             }
         }.use { engine ->
-            val discussion = PostDiscussionState(KwanwooApi(MemoryTokens(), HttpClient(engine)), 19, {}) {
+            val discussion = PostDiscussionState(engine.testApi(), 19, {}) {
                 error("Unexpected logout")
             }
             discussion.reload()
@@ -188,7 +249,7 @@ class StudyApiTest {
                 else -> error("Unexpected request")
             }
         }.use { engine ->
-            assertEquals("회원", KwanwooApi(store, HttpClient(engine)).me().name)
+            assertEquals("회원", engine.testApi(store).me().name)
         }
         assertEquals(listOf("/api/mobile/auth/refresh", "/api/mobile/auth/me"), paths)
         assertEquals("rotated", store.refreshToken())
@@ -206,18 +267,39 @@ class StudyApiTest {
                 headersOf(HttpHeaders.ContentType to listOf("application/json"), HttpHeaders.ContentLanguage to listOf("ko")),
             )
         }.use { engine ->
-            val failure = assertFailsWith<ApiException> { KwanwooApi(store, HttpClient(engine)).me() }
+            val failure = assertFailsWith<ApiException> { engine.testApi(store).me() }
             assertEquals(403, failure.statusCode)
             assertEquals("접속이 차단되었습니다", failure.message)
-            assertEquals("old-access", store.accessToken())
+            assertEquals("test-access", store.accessToken())
+        }
+    }
+
+    @Test
+    fun retryAfterKeepsSessionWithoutWriteReplay() = runTest {
+        for (status in listOf(HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable)) {
+            var requests = 0
+            val store = MemoryTokens()
+            MockEngine { request ->
+                requests++
+                assertEquals(HttpMethod.Post, request.method)
+                assertEquals("/api/favorite/like", request.url.encodedPath)
+                respond("", status, headersOf(HttpHeaders.RetryAfter, "27"))
+            }.use { engine ->
+                val failure = assertFailsWith<ApiException> { engine.testApi(store).likePost(3) }
+                assertEquals(status.value, failure.statusCode)
+                assertEquals(27_000L, failure.retryDelayMillis(6_100))
+                assertTrue(failure.message.orEmpty().contains("27초"))
+                assertEquals("test-access", store.accessToken())
+                assertEquals(1, requests)
+            }
         }
     }
 
     @Test
     fun htmlReadersShowAccessDenial() = runTest {
         MockEngine { request ->
-            if (request.url.encodedPath == "/api/mobile/collection/total") {
-                return@MockEngine respond("", HttpStatusCode.NotFound)
+            if (request.url.encodedPath == "/api/mobile/auth/me") {
+                return@MockEngine respond("{}", headers = jsonHeaders)
             }
             assertEquals("/collection", request.url.encodedPath)
             assertEquals(acceptLanguageValue(deviceLanguages()), request.headers[HttpHeaders.AcceptLanguage])
@@ -227,7 +309,7 @@ class StudyApiTest {
                 headersOf(HttpHeaders.ContentType to listOf("text/html;charset=UTF-8"), HttpHeaders.ContentLanguage to listOf("ko")),
             )
         }.use { engine ->
-            val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
+            val api = engine.testApi()
             assertEquals("접속 제한 & 안내", assertFailsWith<ApiException> { api.loadCollectionTotal() }.message)
         }
         assertEquals("ko-KR, zh-Hant;q=0.9, en;q=0.8",
@@ -250,7 +332,7 @@ class StudyApiTest {
                     requestCounts.withLock { refreshes++ }
                     respond("""{"result":1,"accessToken":"new-access","refreshToken":"new-refresh"}""", headers = jsonHeaders)
                 }
-                request.headers[HttpHeaders.Authorization] == "Bearer old-access" -> {
+                request.headers[HttpHeaders.Authorization] == "Bearer test-access" -> {
                     requestCounts.withLock { if (++expiredRequests == 2) bothRequestsStarted.complete(Unit) }
                     bothRequestsStarted.await()
                     respond("""{"message":"expired"}""", HttpStatusCode.Unauthorized, jsonHeaders)
@@ -262,7 +344,7 @@ class StudyApiTest {
             }
         }
         try {
-            val api = KwanwooApi(store, HttpClient(engine))
+            val api = engine.testApi(store)
             val first = async { api.me() }
             val second = async { api.me() }
             assertEquals("회원", first.await().name)
@@ -280,7 +362,7 @@ class StudyApiTest {
         var draftRequests = 0
         val operationKey = "8bcb98c2-aaf0-4446-945b-38224a955330"
         val engine = MockEngine { request ->
-            assertEquals("Bearer old-access", request.headers[HttpHeaders.Authorization])
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
             when (request.url.encodedPath) {
                 "/api/memos/csrf" -> {
                     csrfRequests++
@@ -310,50 +392,12 @@ class StudyApiTest {
             }
         }
         try {
-            val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
+            val api = engine.testApi()
             val result = api.saveMemoDraft(9, MemoRequest("제목", "내용", MemoColor.MINT, false, 3, operationKey = operationKey))
             assertEquals(4L, result.version)
             assertTrue(result.pending)
             assertEquals(2, csrfRequests)
             assertEquals(2, draftRequests)
-        } finally {
-            engine.close()
-        }
-    }
-
-    @Test
-    fun stompUsesUtf8LengthAndJoinsChunks() = runTest {
-        val body = """{"message":"안녕 👋"}"""
-        val encoded = stompFrame("SEND", mapOf("destination" to "/api/chat/message/send"), body)
-        assertTrue("content-length:${body.encodeToByteArray().size}\n" in encoded)
-        assertTrue(encoded.endsWith("\n\n$body\u0000"))
-
-        val websocket = Channel<Frame>(Channel.UNLIMITED)
-        websocket.send(Frame.Text("\nCONNEC"))
-        websocket.send(Frame.Text("TED\nversion:1.2\n\n\u0000\nMESSAGE\n\n$body\u0000"))
-        websocket.close()
-        val reader = StompReader(websocket)
-        assertEquals(StompFrame("CONNECTED", ""), reader.nextFrame())
-        assertEquals(StompFrame("MESSAGE", body), reader.nextFrame())
-        assertNull(reader.nextFrame())
-    }
-
-    @Test
-    fun chatHistoryDecodesImagesKeyedByMessageId() = runTest {
-        val engine = MockEngine { request ->
-            assertEquals("/api/chat/load", request.url.encodedPath)
-            assertEquals("room-1", request.url.parameters["roomId"])
-            respond(
-                """{"message":[{"id":"image-1","type":"IMAGE"}],"img":{"image-1":[{"imgSrc":"/img/chat.png","messageId":"image-1"}]},"nextCursor":2,"lastReadAt":"2026-12-02T19:00"}""",
-                headers = jsonHeaders,
-            )
-        }
-        try {
-            val page = KwanwooApi(MemoryTokens(), HttpClient(engine)).loadChatPage("room-1")
-            val message = page.message.single()
-            assertEquals("IMAGE", message.type)
-            assertEquals("/img/chat.png", page.img[message.id]?.single()?.imgSrc)
-            assertEquals("2026-12-02T19:00", page.lastReadAt)
         } finally {
             engine.close()
         }
@@ -369,7 +413,7 @@ class StudyApiTest {
             respond("""{"result":9004001002}""", headers = jsonHeaders)
         }
         try {
-            KwanwooApi(MemoryTokens(), HttpClient(engine)).deleteComment(9004001001, 9004001002)
+            engine.testApi().deleteComment(9004001001, 9004001002)
         } finally {
             engine.close()
         }
@@ -397,7 +441,7 @@ class StudyApiTest {
             }
         }
         try {
-            val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
+            val api = engine.testApi()
             val memo = api.saveMemoSettings(9, MemoRequest("편집 중 제목", "편집 중 본문", MemoColor.MINT, true, 6, operationKey = "operation"))
             assertEquals("기존 본문", memo.content)
             assertEquals(7L, memo.version)
@@ -428,7 +472,7 @@ class StudyApiTest {
             respond("""{"result":17}""", headers = jsonHeaders)
         }
         try {
-            val api = KwanwooApi(MemoryTokens(), HttpClient(engine))
+            val api = engine.testApi()
             assertFailsWith<ApiException> { api.writePost("본문", BoardVisibility.PRIVATE, emptyList()) }
             assertFailsWith<ApiException> { api.writePost(" \n ", BoardVisibility.PRIVATE, listOf(photo)) }
             assertEquals(0, requests)
@@ -452,14 +496,4 @@ class StudyApiTest {
         stored = "unknown"
         assertEquals(ThemeMode.SYSTEM, preference.load())
     }
-
-    private class MemoryTokens : TokenStore {
-        private var tokens: AuthTokens? = AuthTokens("old-access", "old-refresh")
-        override fun accessToken(): String? = tokens?.accessToken
-        override fun refreshToken(): String? = tokens?.refreshToken
-        override fun save(tokens: AuthTokens) { this.tokens = tokens }
-        override fun clear() { tokens = null }
-    }
-
-    private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
 }

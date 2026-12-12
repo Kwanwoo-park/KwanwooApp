@@ -1,27 +1,80 @@
+import BackgroundTasks
+import WidgetKit
 import SwiftUI
 import UIKit
 import UserNotifications
 import Shared
 
+@MainActor
+private func checkWidgetInstallation() async {
+    let result = await withCheckedContinuation { continuation in
+        WidgetCenter.shared.getCurrentConfigurations { continuation.resume(returning: $0) }
+    }
+    if case let .success(widgets) = result {
+        IosExtensionsKt.setIosWidgetInstalled(value: widgets.contains { $0.kind == "TodoWidget" })
+    }
+}
+
 @main
 struct iOSApp: App {
     @UIApplicationDelegateAdaptor(StudyAppDelegate.self) private var delegate
 
+    @Environment(\.scenePhase) private var phase
+
+    init() {
+        IosExtensionsKt.configureIosExtensions(path: SharedStorage.directory?.path) {
+            WidgetCenter.shared.reloadTimelines(ofKind: "TodoWidget")
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .ignoresSafeArea()
                 .onOpenURL { url in
-                    OAuthCallbackKt.handleOAuthCallback(url: url.absoluteString)
+                    if url.scheme == "kwanwooapp", url.host == "todos", ["/today", "/overdue"].contains(url.path) {
+                        MobileHostKt.openTodoWidget(filter: String(url.path.dropFirst()))
+                    } else {
+                        OAuthCallbackKt.handleOAuthCallback(url: url.absoluteString)
+                    }
+                }
+                .task(id: phase) {
+                    if phase == .active {
+                        ShareInboxKt.checkSharedItems()
+                        await checkWidgetInstallation()
+                    }
                 }
         }
     }
 }
 
 final class StudyAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    private let refreshId = Bundle.main.bundleIdentifier! + ".todos-refresh"
+
+    private func scheduleWidgetRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: refreshId)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 3600)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshId, using: nil) { task in
+            self.scheduleWidgetRefresh()
+            let work = Task { @MainActor in
+                do {
+                    await checkWidgetInstallation()
+                    let refreshed = try await IosExtensionsKt.refreshIosWidget()
+                    task.setTaskCompleted(success: refreshed.boolValue && !Task.isCancelled)
+                } catch {
+                    task.setTaskCompleted(success: false)
+                }
+            }
+            task.expirationHandler = { work.cancel() }
+        }
+        scheduleWidgetRefresh()
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         MobilePushKt.configureIosPush {
@@ -57,7 +110,7 @@ final class StudyAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         withCompletionHandler completion: @escaping () -> Void
     ) {
         if let id = response.notification.request.content.userInfo["studyNotificationId"] as? String {
-            MobilePushKt.openPushNotification(id: id)
+            MobilePushKt.onPushOpened(id: id)
         }
         completion()
     }

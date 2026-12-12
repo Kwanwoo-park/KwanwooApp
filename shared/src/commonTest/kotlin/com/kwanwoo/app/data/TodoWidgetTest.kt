@@ -1,0 +1,61 @@
+package com.kwanwoo.app.data
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.files.SystemTemporaryDirectory
+import kotlinx.io.readString
+import kotlinx.serialization.json.Json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
+
+class TodoWidgetTest {
+    @Test
+    fun widgetRefreshKeepsOfflineDataAndClearsItOnAccountChange() = runTest {
+        val folder = Path(SystemTemporaryDirectory, "widget-${Uuid.random()}")
+        val file = Path(folder, "todos.json")
+        val calls = mutableListOf<String>()
+        var offline = false
+        var reloads = 0
+        MockEngine { request ->
+            assertEquals("/api/todo", request.url.encodedPath)
+            assertEquals("false", request.url.parameters["completed"])
+            val due = request.url.parameters["due"]!!
+            calls += due
+            if (offline) return@MockEngine respond("", HttpStatusCode.ServiceUnavailable)
+            val id = TodoDueFilter.valueOf(due).ordinal + 1
+            respond("""{"hasNext":false,"list":[{"id":$id,"content":"$due","completed":false,"dueDate":"2026-12-12"}]}""", headers = jsonHeaders)
+        }.use { engine ->
+            val host = MobileHost(MemoryTokens(), folder, { true }, HttpClient(engine)) { reloads++ }
+            try {
+                assertTrue(host.refreshWidget(7))
+                val first = SystemFileSystem.source(file).buffered().use { it.readString() }
+                val snapshot = Json.decodeFromString<TodoSnapshot>(first)
+                assertEquals(7L, snapshot.memberId)
+                assertEquals(TodoDueFilter.entries.map { it.name }, calls)
+                assertEquals(calls, snapshot.items.map { it.title })
+                offline = true
+                assertFalse(host.refreshWidget(7))
+                assertEquals(first, SystemFileSystem.source(file).buffered().use { it.readString() })
+                host.selectMember(8)
+                assertFalse(SystemFileSystem.exists(file))
+                offline = false
+                assertTrue(host.refreshWidget(8))
+                host.tokens.clear()
+                assertFalse(SystemFileSystem.exists(file))
+                assertEquals(4, reloads)
+            } finally {
+                host.clearWidget()
+                SystemFileSystem.delete(folder, mustExist = false)
+            }
+        }
+    }
+}

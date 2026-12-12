@@ -4,20 +4,17 @@ import com.kwanwoo.app.ui.FeatureItems
 import com.kwanwoo.app.ui.FeaturePagerState
 import com.kwanwoo.app.ui.SiteCallbacks
 import com.kwanwoo.app.ui.afterDeletion
-import com.kwanwoo.app.ui.isVoicePage
-import com.kwanwoo.app.ui.mediaLabel
-import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.Url
 import io.ktor.http.headersOf
 import kotlin.io.encoding.Base64
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -30,53 +27,81 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class StudyFeaturesApiTest {
-    private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
-    private val tokenStore = object : TokenStore {
-        override fun accessToken() = "test-access"
-        override fun refreshToken() = "test-refresh"
-        override fun save(tokens: AuthTokens) = Unit
-        override fun clear() = Unit
+    @Test
+    fun missingAdvertisedEndpointIsSkippedForTheRestOfTheCacheWindow() = runTest {
+        var jsonReads = 0
+        var webReads = 0
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("""{"features":["bookmarks"]}""", headers = jsonHeaders)
+                "/api/mobile/bookmarks" -> {
+                    jsonReads++
+                    respond("", HttpStatusCode.NotFound)
+                }
+                "/board/bookmarks" -> {
+                    webReads++
+                    respond("<main>저장 게시글 페이지</main>", headers = headersOf(HttpHeaders.ContentType, "text/html"))
+                }
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            api.loadSavedBoards(0)
+            api.me()
+            api.loadSavedBoards(1)
+        }
+        assertEquals(1, jsonReads)
+        assertEquals(2, webReads)
     }
 
     @Test
-    fun roomMembershipAndVotingUseTheServerMethods() = runTest {
-        val requests = mutableListOf<Pair<HttpMethod, String>>()
+    fun recurringTodoUsesSeriesRouteAndKeepsItsSource() = runTest {
+        val paths = mutableListOf<String>()
         MockEngine { request ->
-            val path = request.url.encodedPath
-            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
-            requests.add(request.method to path)
-            when (path) {
-                "/api/chat/createRoom" -> {
-                    assertEquals("스터디 & 독서", request.url.parameters["name"])
-                    respond("""{"result":7}""", headers = jsonHeaders)
+            paths += request.url.encodedPath
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("""{"features":["recurringTodos"]}""", headers = jsonHeaders)
+                "/api/todo/series" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    val dto = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                    assertEquals("독서", dto["content"]?.jsonPrimitive?.content)
+                    assertEquals("2026-12-13", dto["dueDate"]?.jsonPrimitive?.content)
+                    assertEquals("WEEKLY", dto["frequency"]?.jsonPrimitive?.content)
+                    assertEquals("7", dto["boardId"]?.jsonPrimitive?.content)
+                    respond("{}", headers = jsonHeaders)
                 }
-                "/api/chat/rooms/room-1/membership" -> respond("""{"result":1}""", headers = jsonHeaders)
-                "/api/chat/rooms/room-1/polls" -> {
-                    if (request.method == HttpMethod.Post) {
-                        val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
-                        assertEquals(24, body.getValue("durationHours").jsonPrimitive.content.toInt())
-                        assertEquals(2, body.getValue("options").jsonArray.size)
-                        respond("", HttpStatusCode.NoContent)
-                    } else respond("""[{"id":11,"title":"언제 만날까요?","options":["월","금"],"counts":[1,4],"myChoice":1,"closed":false}]""", headers = jsonHeaders)
+                "/api/todo/series/8" -> {
+                    assertEquals(HttpMethod.Delete, request.method)
+                    respond("{}", headers = jsonHeaders)
                 }
-                "/api/chat/rooms/room-1/polls/11/vote" -> {
-                    assertEquals("""{"optionIndex":0}""", request.body.toByteArray().decodeToString())
-                    respond("", HttpStatusCode.NoContent)
-                }
-                else -> error("Unexpected path $path")
+                else -> error("Unexpected request")
             }
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
-            assertEquals(7L, api.createGroupChat("스터디 & 독서").result)
-            api.setRoomMembership("room-1", join = true)
-            api.createRoomPoll("room-1", ChatPollDraft("언제 만날까요?", listOf("월", "금"), 24))
-            val poll = api.loadRoomPolls("room-1").single()
-            assertEquals(1, poll.myChoice)
-            assertEquals(listOf(1L, 4L), poll.counts)
-            api.voteInRoomPoll("room-1", poll.id, 0)
-            api.setRoomMembership("room-1", join = false)
+            val api = engine.testApi()
+            assertFailsWith<ApiException> { api.createTodo("독서", null, frequency = TodoFrequency.WEEKLY) }
+            api.createTodo(" 독서 ", "2026-12-13", TodoSource(boardId = 7), TodoFrequency.WEEKLY)
+            api.stopTodoSeries(8)
         }
-        assertEquals(listOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Post, HttpMethod.Get, HttpMethod.Put, HttpMethod.Delete), requests.map { it.first })
+        assertEquals(listOf("/api/mobile/auth/me", "/api/todo/series", "/api/todo/series/8"), paths)
+    }
+
+    @Test
+    fun oldServerSkipsUnsupportedRecurringWriteAndUsesWebDirectly() = runTest {
+        val paths = mutableListOf<String>()
+        MockEngine { request ->
+            paths += request.url.encodedPath
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("{}", headers = jsonHeaders)
+                "/board/bookmarks" -> respond("<main>저장 게시글 페이지</main>", headers = headersOf(HttpHeaders.ContentType, "text/html"))
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            assertFailsWith<ApiException> { api.createTodo("독서", "2026-12-13", frequency = TodoFrequency.DAILY) }
+            api.loadSavedBoards(0)
+            api.loadSavedBoards(1)
+        }
+        assertEquals(listOf("/api/mobile/auth/me", "/board/bookmarks", "/board/bookmarks"), paths)
     }
 
     @Test
@@ -99,9 +124,14 @@ class StudyFeaturesApiTest {
 
     @Test
     fun mobileReadsAndSearchUseJsonEndpoints() = runTest {
+        var lookups = 0
         MockEngine { request ->
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
             val json = when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> {
+                    lookups++
+                    """{"features":["bookmarks","weekReview","memberContact","transferRecipients"]}"""
+                }
                 "/api/mobile/bookmarks" -> """{"entries":[{"boardId":3,"author":"회원","content":"기록"}],"hasNext":true}"""
                 "/api/mobile/week" -> """{"period":"이번 주","completedCount":5,"diaryCount":3,"todos":[{"content":"읽기","completedAt":"2026-12-09T12:30:00"}],"diaries":[{"id":3,"title":"일기","registerTime":"2026-12-09T13:00:00"}]}"""
                 "/api/mobile/contact" -> """{"phone":"01012345678","birth":null}"""
@@ -117,45 +147,61 @@ class StudyFeaturesApiTest {
             }
             respond(json, headers = jsonHeaders)
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val api = engine.testApi()
             assertEquals(3L, api.loadSavedBoards(0).entries.single().id)
             assertEquals("2026-12-09 12:30", api.loadWeekReview(0).todos.single().completedAt)
             assertNull(api.loadMemberContact().birth)
             assertEquals("0123456789", api.loadRecipients("member@example.invalid").single().account)
             assertEquals(0, api.searchPosts("dkssud", true, 1).nextCursor)
+            assertEquals(1, lookups)
         }
     }
 
     @Test
-    fun voiceRequiresRoomHttpsAndHttpOnlyCookie() {
-        val invitedUrl = chatRoomWebUrl("room-1", "invite&value")
-        assertEquals("room-1", roomIdFromInvitation(invitedUrl))
-        assertEquals("room-1", roomIdFromInvitation(" room-1 "))
-        assertTrue("acceptAudioCall=invite%26value" in invitedUrl)
-        assertTrue(isVoicePage(chatRoomWebUrl("room-1"), invitedUrl))
-        assertFalse(isVoicePage(chatRoomWebUrl("room-2"), invitedUrl))
-        assertNull(roomIdFromInvitation("https://example.invalid/chat/chatRoom?roomId=room-1"))
-        assertNull(roomIdFromInvitation("https://www.kwanwoo.site:444/chat/chatRoom?roomId=room-1"))
-        assertNull(roomIdFromInvitation("https://www.kwanwoo.site/chat/chatRoom?roomId=room%2F1"))
-        assertEquals("access_token=test; Path=/; Secure; HttpOnly; SameSite=Strict", studyAccessCookie("test"))
+    fun boardShowsRooftopCountAndSearchGroups() = runTest {
+        val html = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8")
+        MockEngine { request ->
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            when (request.url.encodedPath) {
+                "/board/main" -> respond("""<a href="/playground">옥상 놀이터 <span>0명 접속 중</span></a>""", headers = html)
+                "/board/search" -> {
+                    assertEquals(mapOf("query" to "C++ & 글", "savedOnly" to "true", "group" to "REPLY", "page" to "1"),
+                        request.url.parameters.entries().associate { it.key to it.value.single() })
+                    respond("""
+                        <section class="board-search-results" id="board-search-results">
+                            <article class="board-match-card"><h2>답글</h2><ul>
+                                <li><a href="/board/view?id=42"><strong>작성자 미상</strong><span>&lt;답글&gt; &amp; &#39;글&#39;</span></a></li>
+                                <li><a href="/board/view?id=42"><strong>회원</strong><span>두 번째 답글</span></a></li>
+                            </ul><a rel="next" href="/board/search?group=REPLY&amp;page=2">답글 더 보기</a></article>
+                        </section>
+                    """.trimIndent(), headers = html)
+                }
+                else -> error("Unexpected path")
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            assertEquals(0, api.loadRooftopCount())
+            val card = requireNotNull(api.loadBoardMatches("C++ & 글", true, BoardSearchGroup.REPLY, 1)).single()
+            assertEquals(BoardSearchGroup.REPLY, card.group)
+            assertEquals(listOf(BoardMatch(42, "작성자 미상", "<답글> & '글'"), BoardMatch(42, "회원", "두 번째 답글")), card.hits)
+            assertTrue(card.hasNext)
+        }
+        assertTrue(parseBoardMatches("""<section id="board-search-results"><p>검색 결과가 없습니다.</p></section>""")!!.isEmpty())
+        assertNull(parseBoardMatches("""<section id="board-search-results"></section><button id="board-search-more">더 보기</button>"""))
     }
 
     @Test
-    fun incomingCallsDecodeInvitationType() = runTest {
-        var index = 0
+    fun legacyBoardFallbackSkipsRooftop() = runTest {
         MockEngine { request ->
-            assertEquals("/api/chat/audio/incoming", request.url.encodedPath)
-            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
-            when (index++) {
-                0 -> respond("""{"callId":"one","roomId":"room-1","video":true}""", headers = jsonHeaders)
-                1 -> respond("""{"callId":"two","roomId":"room-2"}""", headers = jsonHeaders)
-                else -> respond("", HttpStatusCode.NoContent)
+            when (request.url.encodedPath) {
+                "/board/main" -> respond("""<a href="/games">미니게임</a>""")
+                "/board/search" -> respond("", HttpStatusCode.NotFound)
+                else -> error("Unexpected path")
             }
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
-            assertEquals("영상 통화", api.loadIncomingCall()?.mediaLabel)
-            assertEquals("음성 통화", api.loadIncomingCall()?.mediaLabel)
-            assertNull(api.loadIncomingCall())
+            val api = engine.testApi()
+            assertNull(api.loadRooftopCount())
+            assertNull(api.loadBoardMatches("그림", false, null, 0))
         }
     }
 
@@ -166,10 +212,12 @@ class StudyFeaturesApiTest {
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
             respond("""{"email":"player@example.invalid","role":"USER"}""", headers = jsonHeaders)
         }.use { engine ->
-            assertEquals("test-access", KwanwooApi(tokenStore, HttpClient(engine)).openMemberWebSession().token)
+            assertEquals("test-access", engine.testApi().openWebSession().token)
         }
         var wentBack = false
         var openedLogin = false
+        var enteredRooftop = false
+        var openedFeed = false
         val callbacks = SiteCallbacks(
             onLoading = {},
             onError = { error(it) },
@@ -178,9 +226,19 @@ class StudyFeaturesApiTest {
             onLogin = { openedLogin = true },
             onExternal = { error("Unexpected external navigation") },
             onBack = { wentBack = true },
+            onRooftop = { enteredRooftop = true },
+            onBoardHome = { openedFeed = true },
         )
         val base = KwanwooApi.BASE_URL
         assertTrue(callbacks.permitsPage(EmbeddedPage.GAMES, "$base/games", false))
+        assertFalse(callbacks.permitsPage(EmbeddedPage.GAMES, "$base/playground", true))
+        assertTrue(enteredRooftop)
+        enteredRooftop = false
+        assertFalse(callbacks.permitsPage(EmbeddedPage.ADMIN, "$base/playground", true))
+        assertTrue(enteredRooftop)
+        assertTrue(callbacks.permitsPage(EmbeddedPage.ROOFTOP, "$base/playground", false))
+        assertFalse(callbacks.permitsPage(EmbeddedPage.ROOFTOP, "$base/board/main", true))
+        assertTrue(openedFeed)
         assertFalse(callbacks.permitsPage(EmbeddedPage.GAMES, "https://example.invalid/games", false))
         assertFalse(callbacks.permitsPage(EmbeddedPage.GAMES, "$base/admin/administrator", false))
         assertFalse(callbacks.permitsPage(EmbeddedPage.GAMES, "$base/", false))
@@ -191,13 +249,7 @@ class StudyFeaturesApiTest {
 
     @Test
     fun gameRenewalStaysOnSameAccount() = runTest {
-        var savedTokens: AuthTokens? = AuthTokens("test-access", "test-refresh")
-        val store = object : TokenStore {
-            override fun accessToken() = savedTokens?.accessToken
-            override fun refreshToken() = savedTokens?.refreshToken
-            override fun save(tokens: AuthTokens) { savedTokens = tokens }
-            override fun clear() { savedTokens = null }
-        }
+        val store = MemoryTokens()
         var refreshes = 0
         MockEngine { request ->
             when (request.url.encodedPath) {
@@ -214,21 +266,21 @@ class StudyFeaturesApiTest {
                 else -> error("Unexpected request")
             }
         }.use { engine ->
-            val api = KwanwooApi(store, HttpClient(engine))
-            val game = api.openMemberWebSession()
-            val renewed = api.renewMemberWebSession(game)
+            val api = engine.testApi(store)
+            val game = api.openWebSession()
+            val renewed = api.renewWebSession(game)
             assertEquals("renewed", renewed.token)
             assertEquals(game.version, renewed.version)
-            assertEquals("renewed", api.renewMemberWebSession(game).token)
+            assertEquals("renewed", api.renewWebSession(game).token)
             api.login("second@example.invalid", "example")
-            assertEquals(401, assertFailsWith<ApiException> { api.renewMemberWebSession(game) }.statusCode)
+            assertEquals(401, assertFailsWith<ApiException> { api.renewWebSession(game) }.statusCode)
             assertEquals("second", store.accessToken())
         }
         assertEquals(1, refreshes)
     }
 
     @Test
-    fun theGameRenewsShortlyBeforeTheTokenExpires() {
+    fun gameTokenRenewsBeforeExpiry() {
         val claims = Base64.UrlSafe.encode("""{"exp":1200}""".encodeToByteArray()).trimEnd('=')
         val token = "header.$claims.signature"
         assertEquals(170_000L, gameRenewalDelayMs(token, nowSeconds = 1000))
@@ -276,7 +328,7 @@ class StudyFeaturesApiTest {
                 else -> error("Unexpected appeal request")
             }
         }.use { engine ->
-            val guest = GuestAppeal(KwanwooApi(tokenStore, HttpClient(engine)))
+            val guest = GuestAppeal(engine.testApi())
             val receipt = guest.sendCode(email)
             assertEquals(300L, receipt.expiresInSeconds)
             assertEquals("차단된 계정의 이메일이라면 인증번호가 발송됩니다", receipt.message)
@@ -291,7 +343,7 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun signedInMembersCanReadTheirAppealHistory() = runTest {
+    fun memberLoadsOwnAppealHistory() = runTest {
         MockEngine { request ->
             assertEquals(HttpMethod.Get, request.method)
             assertEquals("/api/appeal/context", request.url.encodedPath)
@@ -301,7 +353,7 @@ class StudyFeaturesApiTest {
                 headers = jsonHeaders,
             )
         }.use { engine ->
-            val history = KwanwooApi(tokenStore, HttpClient(engine)).loadAppealContext()
+            val history = engine.testApi().loadAppealContext()
             assertEquals("member@example.invalid", history.memberEmail)
             assertEquals("PENDING", history.appeals.single().status)
         }
@@ -331,7 +383,7 @@ class StudyFeaturesApiTest {
                 )
             }
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val api = engine.testApi()
             val list = api.loadDiaries("", 0)
             assertEquals(30, list.diaries.size)
             assertEquals(31L, list.totalCount)
@@ -349,11 +401,12 @@ class StudyFeaturesApiTest {
     @Test
     fun collectionLoadsTotalAndLegacyLinks() = runTest {
         MockEngine { request ->
+            if (request.url.encodedPath == "/api/mobile/auth/me") return@MockEngine respond("""{"features":["collectionTotal"]}""", headers = jsonHeaders)
             assertEquals("/api/mobile/collection/total", request.url.encodedPath)
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
             respond("""{"total":64}""", headers = jsonHeaders)
         }.use { engine ->
-            assertEquals(64L, KwanwooApi(tokenStore, HttpClient(engine)).loadCollectionTotal())
+            assertEquals(64L, engine.testApi().loadCollectionTotal())
         }
         assertEquals(0L, parseCollectionTotal("<label id='collection-count'>0</label>"))
         assertFailsWith<ApiException> { parseCollectionTotal("<h1>로그인</h1>") }
@@ -379,7 +432,7 @@ class StudyFeaturesApiTest {
             val ids = ((page * 30 + 1)..(page * 30 + 30)).joinToString(",") { """{"id":$it}""" }
             respond("""{"result":10,"nextCursor":${if (page == 0) 2 else 0},"collection":[$ids]}""", headers = jsonHeaders)
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val api = engine.testApi()
             val first = api.loadCollection(0, query)
             val next = requireNotNull(first.nextPage(0))
             val last = api.loadCollection(next, query)
@@ -412,7 +465,7 @@ class StudyFeaturesApiTest {
                 else -> error("Unexpected collection request")
             }
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val api = engine.testApi()
             suspend fun loadPage(state: FeaturePagerState<RemoteCollection>) {
                 assertTrue(state.load(requireNotNull(state.request), RemoteCollection::id, { error("Unexpected logout") }) { page ->
                     val result = api.loadCollection(page)
@@ -444,7 +497,7 @@ class StudyFeaturesApiTest {
             assertEquals("/api/collection/delete", request.url.encodedPath)
             respond("""{"result":-1,"message":"삭제하지 못했습니다"}""", headers = jsonHeaders)
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val api = engine.testApi()
             val failure = assertFailsWith<ApiException> { api.deleteCollections(listOf(35L)) }
             assertEquals("삭제하지 못했습니다", failure.message)
         }
@@ -481,7 +534,7 @@ class StudyFeaturesApiTest {
                 else -> error("Unexpected recovery request $path")
             }
         }.use { engine ->
-            val recovery = PasswordRecovery(KwanwooApi(tokenStore, HttpClient(engine)))
+            val recovery = PasswordRecovery(engine.testApi())
             assertEquals(67L, recovery.send(email).resendAfterSeconds)
             val proof = requireNotNull(recovery.verify(email, "012345").verificationToken)
             recovery.change(email, "example-password", proof)
@@ -491,14 +544,8 @@ class StudyFeaturesApiTest {
 
     @Test
     fun passwordChangeClearsSessionOnSuccess() = runTest {
-        var saved: AuthTokens? = AuthTokens("test-access", "test-refresh")
         var accepted = false
-        val store = object : TokenStore {
-            override fun accessToken() = saved?.accessToken
-            override fun refreshToken() = saved?.refreshToken
-            override fun save(tokens: AuthTokens) { saved = tokens }
-            override fun clear() { saved = null }
-        }
+        val store = MemoryTokens()
         MockEngine { request ->
             assertEquals(HttpMethod.Patch, request.method)
             assertEquals("/api/member/updatePassword/authenticated", request.url.encodedPath)
@@ -507,7 +554,7 @@ class StudyFeaturesApiTest {
             if (accepted) respond("""{"result":7}""", headers = jsonHeaders)
             else respond("""{"message":"인증이 필요합니다"}""", HttpStatusCode.Forbidden, jsonHeaders)
         }.use { engine ->
-            val api = KwanwooApi(store, HttpClient(engine))
+            val api = engine.testApi(store)
             assertFailsWith<ApiException> { api.changePassword("example-password") }
             assertTrue(store.hasSession())
             accepted = true
@@ -558,14 +605,14 @@ class StudyFeaturesApiTest {
             assertNull(request.headers[HttpHeaders.Authorization])
             respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://example.invalid/file.pdf"))
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val api = engine.testApi()
             assertEquals(302, assertFailsWith<ApiException> { api.downloadStudyFile(StudyFile.portfolioPdf) }.statusCode)
         }
         assertEquals(1, requests)
     }
 
     @Test
-    fun transferParsesChoicesAndRedirect() {
+    fun transferParsesAccountChoices() {
         val html = """
             <p class="account-page-description">이체할 상대 계좌를 선택해주세요</p>
             <form class="account-page-row" method="get" action="/account">
@@ -576,28 +623,24 @@ class StudyFeaturesApiTest {
             </form>
         """.trimIndent()
         assertEquals(TransferRecipient("0123456789", "생활 & 기록", "입출금"), parseRecipients(html).single())
-        val recipient = recipientFromRedirect(Url("${KwanwooApi.BASE_URL}/account?tranAccount=0123456789&tranName=%EA%B0%80%EB%9E%8C"))
-        assertEquals(TransferRecipient("0123456789", "가람", ""), recipient)
     }
 
     @Test
     fun transferParsesRedirectWithoutHttp() = runTest {
         var requests = 0
         MockEngine { request ->
-            if (request.url.encodedPath == "/api/mobile/transfer/recipients") {
-                return@MockEngine respond("", HttpStatusCode.NotFound)
-            }
+            if (request.url.encodedPath == "/api/mobile/auth/me") return@MockEngine respond("{}", headers = jsonHeaders)
             requests++
             assertEquals("https", request.url.protocol.name)
             assertEquals("/account/transfer", request.url.encodedPath)
             assertEquals("example@example.invalid", request.url.parameters["email"])
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
             respond("", HttpStatusCode.Found, headersOf(
-                HttpHeaders.Location, "http://www.kwanwoo.site/account?tranAccount=0123456789&tranName=Recipient",
+                HttpHeaders.Location, "http://www.kwanwoo.site/account?tranAccount=0123456789&tranName=%EA%B0%80%EB%9E%8C",
             ))
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
-            assertEquals(TransferRecipient("0123456789", "Recipient", ""), api.loadRecipients("example@example.invalid").single())
+            val api = engine.testApi()
+            assertEquals(TransferRecipient("0123456789", "가람", ""), api.loadRecipients("example@example.invalid").single())
         }
         assertEquals(1, requests)
     }
@@ -613,32 +656,6 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun draftsRestorePerMemberWithDiaryOptIn() {
-        val entries = mutableMapOf<String, String>()
-        val store = object : EditorDraftStore {
-            override fun read(key: String) = entries[key]
-            override fun write(key: String, value: String?) { if (value == null) entries.remove(key) else entries[key] = value }
-            override fun clearMember(memberId: Long) { entries.keys.removeAll { it.startsWith("editor.$memberId.") } }
-        }
-        val empty = EditorText(visibility = BoardVisibility.PUBLIC)
-        val updated = EditorText("일기", "보관할 글", BoardVisibility.PRIVATE)
-        fun draft(owner: Long, kind: String, autoSave: Boolean) = EditorDraft(store, editorDraftKey(owner, kind), empty, autoSave, true)
-        draft(7, "board", true).update(updated)
-        assertEquals(updated, draft(7, "board", true).text)
-        assertEquals(empty, draft(8, "board", true).text)
-        val diary = draft(7, "diary:new", false)
-        diary.update(updated)
-        assertFalse(diary.hasStoredDraft)
-        diary.enable(true)
-        assertEquals(updated, draft(7, "diary:new", false).text)
-        diary.clear(restoreOriginal = true)
-        assertEquals(empty, diary.text)
-        assertEquals(empty, draft(7, "diary:new", false).text)
-        store.clearMember(7)
-        assertTrue(entries.isEmpty())
-    }
-
-    @Test
     fun followLookupReadsNextPage() = runTest {
         val cursors = mutableListOf<String>()
         MockEngine { request ->
@@ -651,7 +668,7 @@ class StudyFeaturesApiTest {
                 headers = jsonHeaders,
             )
         }.use { engine ->
-            assertTrue(KwanwooApi(tokenStore, HttpClient(engine)).followsMember("me@example.invalid", "target@example.invalid"))
+            assertTrue(engine.testApi().followsMember("me@example.invalid", "target@example.invalid"))
         }
         assertEquals(listOf("0", "1"), cursors)
     }
@@ -668,12 +685,33 @@ class StudyFeaturesApiTest {
             imageCounts.add(body.getValue("images").jsonArray.size)
             respond("""{"diary":{"id":33,"title":"오늘"}}""", headers = jsonHeaders)
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val api = engine.testApi()
             val draft = DiaryDraft(33, "오늘", "기록", BoardVisibility.PRIVATE, listOf(DiaryImage("/photos/today.png")))
             assertEquals(33L, api.saveDiary(draft).id)
             api.saveDiary(draft.copy(images = emptyList()))
         }
         assertEquals(listOf(1, 0), imageCounts)
+    }
+
+    @Test
+    fun accountFieldsMatchServerJson() {
+        val savings = AccountDraft(AccountKind.INSTALLMENT_SAVINGS, savingsSource = "001", acceptsAutoClose = true)
+        val deposit = AccountDraft(AccountKind.TIME_DEPOSIT, timeDepositSource = "002")
+        assertEquals(
+            Json.parseToJsonElement("""{"accountType":"INSTALLMENT_SAVINGS","savingsSourceAccount":"001","autoTerminationAcknowledged":true}"""),
+            Json.encodeToJsonElement(savings),
+        )
+        assertEquals(
+            Json.parseToJsonElement("""{"accountType":"TIME_DEPOSIT","timeDepositSourceAccount":"002"}"""),
+            Json.encodeToJsonElement(deposit),
+        )
+
+        val account = Json.decodeFromString<RemoteAccount>(
+            """{"account":"003","annualInterestRatePercent":3.25,"savingsSourceAccount":"001","nextSavingsPaymentDate":"2027-01-15"}""",
+        )
+        assertEquals(3.25, account.annualRatePercent)
+        assertEquals("001", account.savingsSource)
+        assertEquals("2027-01-15", account.nextPaymentDate)
     }
 
     @Test
@@ -689,7 +727,7 @@ class StudyFeaturesApiTest {
             }
             respond(payload, headers = jsonHeaders)
         }.use { engine ->
-            val api = KwanwooApi(tokenStore, HttpClient(engine))
+            val api = engine.testApi()
             val estimate = api.previewSettlement("123", "456")
             assertEquals(9_007_199_254_740_995L, estimate.settlementAmount)
             assertEquals(listOf(HttpMethod.Get), requests)

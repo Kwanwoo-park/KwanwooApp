@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">Kwanwoo APP</string>
+    <string name="widget_title">오늘 할 일</string>
+    <string name="widget_today">오늘 마감</string>
+    <string name="widget_overdue">기한 지남</string>
 </resources>

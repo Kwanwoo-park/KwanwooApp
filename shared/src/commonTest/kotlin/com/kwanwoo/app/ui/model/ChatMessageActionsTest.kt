@@ -1,11 +1,22 @@
 package com.kwanwoo.app.ui.model
 
+import com.kwanwoo.app.data.ChatMessageChange
 import com.kwanwoo.app.data.serverLocalTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 
 class ChatMessageActionsTest {
+    @Test
+    fun lateEditsKeepTextAndPhotosDeleted() {
+        val photo = ChatMessage("id", "회원", "사진", "", false, type = "IMAGE", images = listOf("/photo.png"))
+        val removed = photo.withChange(ChatMessageChange("id", "DELETED_FOR_ALL", "삭제되었습니다"))
+        assertEquals(emptyList(), removed.images)
+        assertEquals(true, removed.deleted)
+        assertEquals("삭제되었습니다", removed.body)
+        assertEquals(removed, removed.withChange(ChatMessageChange("id", "UPDATED", "이전 수정")))
+    }
+
     private val message = ChatMessage(
         id = "message-1",
         sender = "회원",
@@ -35,6 +46,7 @@ class ChatMessageActionsTest {
 
     @Test
     fun messageTypeLimitsActionsWithoutClock() {
+        assertEquals(ChatMessageActions(false, true), message.copy(sharedBoardId = 42).availableActions(isAdmin = false, serverNow = null))
         assertEquals(ChatMessageActions(false, true), message.copy(type = "IMAGE").availableActions(isAdmin = false, serverNow = null))
         assertEquals(ChatMessageActions(false, true), message.copy(censored = true).availableActions(isAdmin = true, serverNow = null))
         assertEquals(ChatMessageActions(false, false), message.copy(deleted = true).availableActions(isAdmin = true, serverNow = null))

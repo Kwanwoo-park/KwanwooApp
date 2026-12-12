@@ -17,14 +17,17 @@ internal enum class EmbeddedPage(val title: String, val path: String, val authen
     SIGN_UP("회원가입", "/member/register"),
     PORTFOLIO("개발 포트폴리오", "/portfolio/"),
     GAMES("미니게임", "/games"),
+    ROOFTOP("옥상 놀이터", "/playground", authenticated = true),
     ADMIN("서비스 관리", "/admin/administrator", authenticated = true);
+
+    val isGame: Boolean get() = this == GAMES || this == ROOFTOP
 
     fun permits(url: String): Boolean {
         val path = studyUrl(url)?.encodedPath ?: return false
         return when (this) {
             SIGN_UP -> path == "/member/register" || path.startsWith("/member/register/")
             PORTFOLIO -> path == "/portfolio" || path.startsWith("/portfolio/")
-            GAMES -> path == this.path
+            GAMES, ROOFTOP -> path == this.path
             ADMIN -> path == "/admin" || path.startsWith("/admin/") ||
                 path in setOf("/board/all", "/board/main", "/board/search", "/board/view", "/comment", "/chat/chatList", "/chat/chatRoom",
                     "/member/detail", "/member/search", "/member/search/detail", "/memos", "/portfolio", "/portfolio/")

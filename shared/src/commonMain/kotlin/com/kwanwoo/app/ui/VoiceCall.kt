@@ -22,11 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.IncomingCall
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.chatRoomWebUrl
 import com.kwanwoo.app.data.rejectIncomingCall
-import com.kwanwoo.app.data.roomIdFromInvitation
+import com.kwanwoo.app.data.roomIdFromInvite
 import kotlinx.coroutines.launch
 
 internal data class VoiceCall(val roomId: String, val acceptCallId: String? = null, val video: Boolean? = null) {
@@ -53,14 +54,17 @@ internal fun VoiceCallWindow(
     var token by remember(call) { mutableStateOf<String?>(null) }
     var error by remember(call) { mutableStateOf<String?>(null) }
     var retry by remember(call) { mutableIntStateOf(0) }
+    var limit by remember(call, retry) { mutableStateOf<ApiException?>(null) }
+    val canRetry = canRetryRequest(limit)
     var loadingPage by remember(call) { mutableStateOf(true) }
     LaunchedEffect(call, retry) {
         token = null
         error = null
         loadingPage = true
         try {
-            token = api.chatWebAccessToken(call.roomId)
+            token = api.chatWebToken(call.roomId)
         } catch (exception: Exception) {
+            limit = exception as? ApiException
             error = exception.requestError("채팅방 통화에 연결하지 못했습니다", onUnauthorized)
         }
     }
@@ -70,14 +74,16 @@ internal fun VoiceCallWindow(
     ) {
         Surface(Modifier.fillMaxSize()) {
             FeaturePage(call.title, onClose) {
-                if (error != null) Column(Modifier.padding(16.dp)) { FeatureError(error) { retry++ } }
+                if (error != null) Column(Modifier.padding(16.dp)) {
+                    FeatureError(error, if (canRetry) ({ retry++ }) else null)
+                }
                 if (error == null && loadingPage) LinearProgressIndicator(Modifier.fillMaxWidth())
                 val accessToken = token
                 if (accessToken != null && error == null) key(call, retry) {
                     CallWebContent(
                         chatRoomWebUrl(call.roomId, call.acceptCallId), accessToken, Modifier.fillMaxSize(),
                         onReady = { loadingPage = false },
-                        onError = { loadingPage = false; error = it },
+                        onError = { cause -> loadingPage = false; limit = cause; error = cause.message },
                         keepGameSession = keepGameSession,
                     )
                 }
@@ -127,7 +133,7 @@ internal expect fun CallWebContent(
     token: String,
     modifier: Modifier,
     onReady: () -> Unit,
-    onError: (String) -> Unit,
+    onError: (ApiException) -> Unit,
     keepGameSession: Boolean,
 )
 
@@ -136,11 +142,10 @@ internal expect fun rememberShareLink(): (String) -> Unit
 
 internal fun isVoicePage(url: String?, intendedUrl: String): Boolean {
     val address = url?.takeIf { it.startsWith("https://") } ?: return false
-    val room = roomIdFromInvitation(address) ?: return false
-    return room == roomIdFromInvitation(intendedUrl)
+    val room = roomIdFromInvite(address) ?: return false
+    return room == roomIdFromInvite(intendedUrl)
 }
 
-internal const val closeVoicePage = "window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));"
 internal val voicePageStyle = """
     (() => {
       const style = document.createElement('style');

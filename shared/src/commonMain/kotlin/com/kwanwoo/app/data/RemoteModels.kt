@@ -1,6 +1,8 @@
 package com.kwanwoo.app.data
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlin.time.Instant
 
 @Serializable
@@ -20,6 +22,7 @@ data class RemoteMember(
     val role: String = "USER",
     val profile: String = "",
     val visibility: String = "PUBLIC",
+    val features: Set<String> = emptySet(),
 )
 
 @Serializable
@@ -27,8 +30,6 @@ data class LoginResponse(
     val result: Long,
     val accessToken: String,
     val refreshToken: String,
-    val accessTokenExpiresAt: String = "",
-    val refreshTokenExpiresAt: String = "",
     val member: RemoteMember,
 )
 
@@ -40,10 +41,10 @@ data class RefreshResponse(
 )
 
 @Serializable
-data class ErrorResponse(val message: String? = null, val code: String? = null)
+data class ErrorResponse(val message: String? = null, val code: String? = null, val result: JsonElement? = null)
 
 @Serializable
-data class RemoteBoardImage(val id: Long = 0, val imgSrc: String = "")
+data class RemoteBoardImage(val imgSrc: String = "")
 
 @Serializable
 data class RemoteBoard(
@@ -65,7 +66,6 @@ data class BoardLoadResponse(
     val comment_count: Map<String, Long> = emptyMap(),
     val bookmarkedIds: Set<Long> = emptySet(),
     val totalCount: Long? = null,
-    val email: String = "",
 )
 
 @Serializable
@@ -139,12 +139,12 @@ data class RemoteAccount(
     val accountType: String = "DEPOSIT_WITHDRAWAL",
     val accountTypeName: String = "입출금",
     val accountStatus: String = "ACTIVE",
-    val annualInterestRatePercent: Double = 0.0,
+    @SerialName("annualInterestRatePercent") val annualRatePercent: Double = 0.0,
     val maturityAt: String? = null,
     val monthlySavingsDay: Int? = null,
     val monthlySavingsAmount: Long? = null,
-    val savingsSourceAccount: String? = null,
-    val nextSavingsPaymentDate: String? = null,
+    @SerialName("savingsSourceAccount") val savingsSource: String? = null,
+    @SerialName("nextSavingsPaymentDate") val nextPaymentDate: String? = null,
     val maturityMonths: Int? = null,
     val estimatedInterest: Long? = null,
 )
@@ -152,7 +152,6 @@ data class RemoteAccount(
 @Serializable
 data class AccountListResponse(
     val result: Long,
-    val name: String = "",
     val list: List<RemoteAccount> = emptyList(),
 )
 
@@ -170,7 +169,10 @@ data class RemoteChatRoom(
     val lastChatTime: String? = null,
     val unreadCount: Long = 0,
     val participants: List<RemoteMember> = emptyList(),
-)
+    val groupName: String? = null,
+) {
+    val shareName: String get() = groupName?.takeIf(String::isNotBlank) ?: name
+}
 
 @Serializable
 data class ChatRoomListResponse(val result: Long, val list: List<RemoteChatRoom> = emptyList())
@@ -189,7 +191,11 @@ data class RemoteChatMessage(
     val deletedByAdmin: Boolean = false,
     val list: List<String> = emptyList(),
     val replyToId: String? = null,
-)
+    val email: String? = null,
+    val sharedBoardId: Long? = null,
+) {
+    val senderEmail: String? get() = member?.email?.takeIf(String::isNotBlank) ?: email
+}
 
 @Serializable
 data class RemoteChatImage(val imgSrc: String)
@@ -227,6 +233,8 @@ data class RemoteNotification(
     val url: String? = null,
     val registerTime: String = "",
     val updateTime: String? = null,
+    val commentId: Long? = null,
+    val replyId: Long? = null,
 )
 
 internal fun serverLocalTime(timestamp: String): Instant? {

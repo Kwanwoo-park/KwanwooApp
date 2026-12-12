@@ -50,7 +50,7 @@ import com.kwanwoo.app.data.terminateAccount
 import kotlinx.coroutines.launch
 
 private const val MINIMUM_AMOUNT = 10_000L
-private const val UNCONFIRMED_ACCOUNT_CHANGE = "서버 응답을 받지 못했습니다. 잔액과 거래 내역에서 처리 결과를 확인해 주세요."
+private const val UNCONFIRMED_CHANGE = "서버 응답을 받지 못했습니다. 잔액과 거래 내역에서 처리 결과를 확인해 주세요."
 private val numberKeyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
 private enum class AccountAction(val label: String) {
     TRANSFER("이체"), DEPOSIT("입금"), RENAME("이름 변경"), DELETE("계좌 삭제"), TERMINATE("해지"),
@@ -150,13 +150,13 @@ private fun AccountCreateDialog(
     if (draft != null) {
         val summary = when (draft.accountType) {
             AccountKind.DEPOSIT_WITHDRAWAL -> "초기 잔액 0원으로 개설합니다."
-            AccountKind.INSTALLMENT_SAVINGS -> "${draft.savingsSourceAccount}에서 ${draft.monthlySavingsAmount?.groupedDigits()}원을 먼저 납입합니다. 매월 ${draft.monthlySavingsDay}일에 자동이체됩니다."
-            AccountKind.TIME_DEPOSIT -> "${draft.timeDepositSourceAccount}에서 ${draft.timeDepositAmount?.groupedDigits()}원이 출금됩니다. 만기는 ${draft.maturityMonths}개월입니다."
+            AccountKind.INSTALLMENT_SAVINGS -> "${draft.savingsSource}에서 ${draft.monthlySavingsAmount?.groupedDigits()}원을 먼저 납입합니다. 매월 ${draft.monthlySavingsDay}일에 자동이체됩니다."
+            AccountKind.TIME_DEPOSIT -> "${draft.timeDepositSource}에서 ${draft.timeDepositAmount?.groupedDigits()}원이 출금됩니다. 만기는 ${draft.maturityMonths}개월입니다."
         }
-        ConfirmFeatureAction(
+        ConfirmAction(
             "${draft.accountType.label} 계좌를 개설할까요?", summary, "개설", { pending = null }, onUnauthorized,
             action = { api.createAccount(draft) }, onSuccess = { onSaved("계좌를 개설했습니다") },
-            onUnconfirmed = { onSaved(UNCONFIRMED_ACCOUNT_CHANGE) },
+            onUnconfirmed = { onSaved(UNCONFIRMED_CHANGE) },
         )
         return
     }
@@ -189,9 +189,9 @@ private fun AccountCreateDialog(
             TextButton(enabled = valid, onClick = {
                 pending = when (kind) {
                     AccountKind.DEPOSIT_WITHDRAWAL -> AccountDraft(kind)
-                    AccountKind.INSTALLMENT_SAVINGS -> AccountDraft(kind, savingsSourceAccount = sourceAccount?.account,
-                        monthlySavingsAmount = sum, monthlySavingsDay = paymentDay, autoTerminationAcknowledged = acknowledged)
-                    AccountKind.TIME_DEPOSIT -> AccountDraft(kind, timeDepositSourceAccount = sourceAccount?.account, timeDepositAmount = sum, maturityMonths = term)
+                    AccountKind.INSTALLMENT_SAVINGS -> AccountDraft(kind, savingsSource = sourceAccount?.account,
+                        monthlySavingsAmount = sum, monthlySavingsDay = paymentDay, acceptsAutoClose = acknowledged)
+                    AccountKind.TIME_DEPOSIT -> AccountDraft(kind, timeDepositSource = sourceAccount?.account, timeDepositAmount = sum, maturityMonths = term)
                 }
             }) { Text("개설 확인") }
         },
@@ -214,7 +214,7 @@ private fun AccountActionDialog(
     var previewing by remember(account.account) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val sum = amount.toLongOrNull()
-    val normalizedDestination = recipient?.account ?: destination.asciiDigits()
+    val recipientAccount = recipient?.account ?: destination.asciiDigits()
     val sink = settlementAccount
     val estimate = settlement
     if (confirmed) {
@@ -226,7 +226,7 @@ private fun AccountActionDialog(
             AccountAction.TERMINATE -> if (estimate?.matured == true) "만기 해지할까요?" else "중도 해지할까요?"
         }
         val summary = when (action) {
-            AccountAction.TRANSFER -> "출금 ${account.account}\n입금 $normalizedDestination\n${sum?.groupedDigits()}원"
+            AccountAction.TRANSFER -> "출금 ${account.account}\n입금 $recipientAccount\n${sum?.groupedDigits()}원"
             AccountAction.DEPOSIT -> "${account.account}에 ${sum?.groupedDigits()}원"
             AccountAction.RENAME -> name.trim()
             AccountAction.DELETE -> "${account.name} · ${account.account}"
@@ -236,11 +236,11 @@ private fun AccountActionDialog(
             }
         }
         var resultMessage by remember { mutableStateOf("요청을 완료했습니다") }
-        ConfirmFeatureAction(title, summary, action.label, {
+        ConfirmAction(title, summary, action.label, {
             if (action == AccountAction.DELETE) onDismiss() else confirmed = false
         }, onUnauthorized, action = {
             when (action) {
-                AccountAction.TRANSFER -> api.moveAccountFunds(account.account, requireNotNull(sum), normalizedDestination).message?.let { resultMessage = it }
+                AccountAction.TRANSFER -> api.moveAccountFunds(account.account, requireNotNull(sum), recipientAccount).message?.let { resultMessage = it }
                 AccountAction.DEPOSIT -> api.moveAccountFunds(account.account, requireNotNull(sum), null).message?.let { resultMessage = it }
                 AccountAction.RENAME -> api.renameAccount(account.account, name.trim())
                 AccountAction.DELETE -> api.removeAccount(account.account)
@@ -249,12 +249,12 @@ private fun AccountActionDialog(
                     resultMessage = "${settled.settlementAmount.groupedDigits()}원이 정산되었습니다"
                 }
             }
-        }, onSuccess = { onSaved(resultMessage) }, onUnconfirmed = { onSaved(UNCONFIRMED_ACCOUNT_CHANGE) })
+        }, onSuccess = { onSaved(resultMessage) }, onUnconfirmed = { onSaved(UNCONFIRMED_CHANGE) })
         return
     }
 
     val valid = when (action) {
-        AccountAction.TRANSFER -> normalizedDestination.isNotEmpty() && account.account != normalizedDestination && sum != null && sum in MINIMUM_AMOUNT..account.amount
+        AccountAction.TRANSFER -> recipientAccount.isNotEmpty() && account.account != recipientAccount && sum != null && sum in MINIMUM_AMOUNT..account.amount
         AccountAction.DEPOSIT -> sum != null && sum >= MINIMUM_AMOUNT
         AccountAction.RENAME -> name.isNotBlank() && name.trim() != account.name
         AccountAction.DELETE -> true

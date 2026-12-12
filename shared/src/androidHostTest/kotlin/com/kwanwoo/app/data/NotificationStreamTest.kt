@@ -7,18 +7,27 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class NotificationStreamTest {
     @Test
-    fun notificationStreamReportsChanges() = runBlocking {
+    fun streamsChangesAndHonorsRetryAfter() = runBlocking {
         val authorization = AtomicReference<String?>()
+        val rateLimited = AtomicBoolean(false)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/notification/stream") { exchange ->
             authorization.set(exchange.requestHeaders.getFirst("Authorization"))
+            if (rateLimited.get()) {
+                exchange.responseHeaders.set("Retry-After", "24")
+                exchange.sendResponseHeaders(429, -1)
+                exchange.close()
+                return@createContext
+            }
             exchange.responseHeaders.set("Content-Type", "text/event-stream; charset=utf-8")
             exchange.sendResponseHeaders(200, 0)
             exchange.responseBody.bufferedWriter().use { writer ->
@@ -44,12 +53,7 @@ class NotificationStreamTest {
                 }
             }
         }
-        val tokens = object : TokenStore {
-            override fun accessToken() = "local-access"
-            override fun refreshToken() = null
-            override fun save(tokens: AuthTokens) = Unit
-            override fun clear() = Unit
-        }
+        val tokens = MemoryTokens(access = "local-access", refresh = null)
         try {
             val api = KwanwooApi(tokens, transport)
             var invalidations = 0
@@ -68,6 +72,12 @@ class NotificationStreamTest {
             assertTrue(read.covers(notification))
             assertFalse(read.covers(notification.copy(updateTime = "2026-12-05T12:00:00.101")))
             assertFalse(read.covers(notification.copy(url = "/admin/report")))
+            rateLimited.set(true)
+            val failure = assertFailsWith<ApiException> {
+                withTimeout(5_000) { api.watchNotifications { error("Unexpected event") } }
+            }
+            assertEquals(429, failure.statusCode)
+            assertEquals(24_000L, failure.retryDelayMillis(RECONNECT_DELAY_MS))
         } finally {
             transport.close()
             server.stop(0)

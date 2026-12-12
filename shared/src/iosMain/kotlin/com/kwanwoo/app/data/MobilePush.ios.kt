@@ -14,13 +14,13 @@ internal actual fun rememberPushPermission(): (() -> Unit)? = remember {
         UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(
             UNAuthorizationOptionAlert or UNAuthorizationOptionSound,
         ) { granted, _ ->
-            if (granted) requestIosPushToken?.invoke()
+            if (granted) requestApnsToken?.invoke()
         }
     }
 }
 
 @Composable
-internal actual fun rememberPushInstallation(): String = remember {
+internal actual fun rememberPushInstallId(): String = remember {
     val defaults = NSUserDefaults.standardUserDefaults
     defaults.stringForKey("study-push-installation") ?: Uuid.random().toString().also {
         defaults.setObject(it, "study-push-installation")

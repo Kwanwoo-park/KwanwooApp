@@ -62,7 +62,7 @@ internal fun SavedBoardsScreen(api: KwanwooApi, onBack: () -> Unit, onOpen: (Lon
         }
     }
     removing?.let { entry ->
-        ConfirmFeatureAction(
+        ConfirmAction(
             "저장 목록에서 뺄까요?", confirmLabel = "저장 취소", onDismiss = { removing = null },
             onUnauthorized = onUnauthorized, action = { api.setBookmark(entry.id, saved = false) },
             onSuccess = { onRemoved(entry.id); removing = null; revision++ },
@@ -99,7 +99,7 @@ internal fun WeekReviewScreen(api: KwanwooApi, offset: Int, onOffsetChange: (Int
                 current.todos.forEach { todo ->
                     Column {
                         Text(todo.content)
-                        Text(todo.completedAt, style = MaterialTheme.typography.bodySmall)
+                        Text(listOfNotNull(todo.frequency?.let { "${it.label} 반복" }, todo.completedAt).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 HorizontalDivider()

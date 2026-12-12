@@ -11,12 +11,6 @@ import com.kwanwoo.app.data.RemoteReply
 import com.kwanwoo.app.data.absoluteServerUrl
 import com.kwanwoo.app.data.groupedDigits
 import com.kwanwoo.app.data.interestDetails
-import com.kwanwoo.app.ui.model.Account
-import com.kwanwoo.app.ui.model.ChatRoom
-import com.kwanwoo.app.ui.model.Member
-import com.kwanwoo.app.ui.model.Post
-import com.kwanwoo.app.ui.model.PostComment
-import com.kwanwoo.app.ui.model.PostReply
 
 internal data class PostDetail(val post: Post, val previous: Long, val next: Long)
 
@@ -44,13 +38,6 @@ private fun RemoteBoard.toUiPost(liked: Boolean, likeCount: Long, commentCount: 
 )
 
 internal fun Post.toAuthor() = RemoteMember(email = memberEmail, name = author, profile = profileUrl)
-
-internal fun RemoteMember.toUiMember(): Member = Member(
-    name = name,
-    color = 0xFF2563EB,
-    profileUrl = profile.absoluteServerUrl(),
-    email = email,
-)
 
 internal fun RemoteComment.toUiPostComment(): PostComment = PostComment(
     id = id,
@@ -84,7 +71,5 @@ internal fun RemoteChatRoom.toUiChatRoom(): ChatRoom = ChatRoom(
     message = lastMessage ?: "아직 메시지가 없습니다",
     time = lastChatTime?.replace('T', ' ')?.take(16) ?: "",
     unread = unreadCount.toInt(),
-    color = 0xFF2563EB,
-    profileUrl = participants.firstOrNull()?.profile?.absoluteServerUrl() ?: "",
-    participants = participants.map(RemoteMember::toUiMember),
+    participants = participants,
 )

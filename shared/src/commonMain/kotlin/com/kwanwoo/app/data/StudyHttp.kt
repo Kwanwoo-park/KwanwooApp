@@ -17,3 +17,14 @@ internal fun isLocalizedDenial(status: Int, contentType: String?, language: Stri
     status == HttpStatusCode.Forbidden.value &&
         contentType?.substringBefore(';')?.trim().equals("text/html", ignoreCase = true) &&
         language?.trim()?.let(languageTag::matches) == true
+
+internal fun requestLimitError(status: Int, retryAfter: String?): ApiException? {
+    val reason = when (status) {
+        429 -> "요청 한도를 초과했습니다."
+        503 -> "서버를 일시적으로 이용할 수 없습니다."
+        else -> return null
+    }
+    val seconds = retryAfter?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
+    val whenToRetry = if (seconds != null && seconds > 0) "${seconds}초 후" else "잠시 후"
+    return ApiException("$reason $whenToRetry 다시 시도해 주세요.", status, retryAfterSeconds = seconds)
+}

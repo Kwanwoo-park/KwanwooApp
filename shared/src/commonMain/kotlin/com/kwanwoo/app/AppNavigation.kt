@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.kwanwoo.app.data.IncomingShare
+import com.kwanwoo.app.data.TodoDueFilter
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.FollowListType
 import com.kwanwoo.app.data.RemoteMember
@@ -27,6 +29,7 @@ internal class AppNavigation {
     var accountHistory by mutableStateOf<AccountHistory?>(null)
         private set
     private var chatBackScreen by mutableStateOf(Screen.Chats)
+    private var postBeforeChat: PostPageState? = null
     private var chatReturn = emptyList<FeatureRoute>()
 
     val boardSearch: BoardSearchState?
@@ -113,10 +116,12 @@ internal class AppNavigation {
     }
 
     fun openChatRoom() {
-        if (screen != Screen.ChatRoom) {
+        val returningToChat = screen == Screen.PostDetail && postPage?.backScreen == Screen.ChatRoom
+        if (screen != Screen.ChatRoom && !returningToChat) {
             chatBackScreen = if (screen == Screen.MemberDetail && memberProfile?.backScreen == Screen.ChatRoom) {
                 Screen.Chats
             } else screen
+            postBeforeChat = postPage.takeIf { chatBackScreen == Screen.PostDetail }
         }
         if (features.isNotEmpty()) {
             chatReturn = features.toList()
@@ -126,6 +131,7 @@ internal class AppNavigation {
     }
 
     fun leaveChatRoom() {
+        postBeforeChat = null
         chatReturn = emptyList()
         screen = Screen.Chats
     }
@@ -154,6 +160,8 @@ internal class AppNavigation {
             Screen.MemberDetail -> backFromMember()
             Screen.ChatRoom -> {
                 screen = chatBackScreen
+                if (screen == Screen.PostDetail) postPage = postBeforeChat
+                postBeforeChat = null
                 features.addAll(chatReturn)
                 chatReturn = emptyList()
             }
@@ -168,6 +176,7 @@ internal class AppNavigation {
         memberProfile = null
         chatReturn = emptyList()
         chatBackScreen = Screen.Chats
+        postBeforeChat = null
         accountHistory = null
         screen = Screen.Feed
     }
@@ -191,6 +200,8 @@ internal sealed interface FeatureRoute {
     data object Password : FeatureRoute
     data object Recover : FeatureRoute
     data object Demo : FeatureRoute
+    class WidgetTodos(val due: TodoDueFilter) : FeatureRoute
+    data class SharedMemo(val share: IncomingShare) : FeatureRoute
     data object TodoReminder : FeatureRoute
     data class Web(val page: EmbeddedPage, val path: String = page.path) : FeatureRoute
     data class Transfer(val email: String, val name: String) : FeatureRoute
@@ -200,8 +211,8 @@ internal fun FeatureRoute.guestAccessible(): Boolean =
     this == FeatureRoute.Appeal || this == FeatureRoute.Recover || this == FeatureRoute.Demo ||
         (this is FeatureRoute.Web && !page.authenticated)
 
-internal fun FeatureRoute?.canShowIncomingCall(): Boolean =
-    this !is FeatureRoute.Web || page == EmbeddedPage.GAMES
+internal fun FeatureRoute?.allowsCallPrompt(): Boolean =
+    this !is FeatureRoute.Web || page.isGame
 
 internal data class AccountHistory(val number: String, val name: String?, val backScreen: Screen)
 

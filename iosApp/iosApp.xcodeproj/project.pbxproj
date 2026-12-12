@@ -11,7 +11,28 @@
 		058557D9273AAEEB004C7B11 /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 058557D8273AAEEB004C7B11 /* Preview Assets.xcassets */; };
 		2152FB042600AC8F00CF470E /* iOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2152FB032600AC8F00CF470E /* iOSApp.swift */; };
 		7555FF83242A565900829871 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7555FF82242A565900829871 /* ContentView.swift */; };
+		83BD9F9A0B237634220BF069 /* Extensions/SharedStorage.swift in iosApp */ = {isa = PBXBuildFile; fileRef = 8A1BCB3F9FF4FB9D5F5A2670 /* Extensions/SharedStorage.swift */; };
+		9DA7CCD34BEC3808F002C943 /* TodoWidget/TodoWidget.swift in TodoWidget */ = {isa = PBXBuildFile; fileRef = BC665C6D5607668F1DCF320B /* TodoWidget/TodoWidget.swift */; };
+		FF5C91A5802A7AF84FCA838B /* Extensions/SharedStorage.swift in TodoWidget */ = {isa = PBXBuildFile; fileRef = 8A1BCB3F9FF4FB9D5F5A2670 /* Extensions/SharedStorage.swift */; };
+		9B77D7538867B9886069105B /* TodoWidget in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C5B080EDE9B76AEA27B9E043 /* TodoWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		ECF9A513C054134DB05F95C9 /* ShareExtension/ShareViewController.swift in ShareExtension */ = {isa = PBXBuildFile; fileRef = 60F95E84C8E640324E5F8C7C /* ShareExtension/ShareViewController.swift */; };
+		5CDD24AC4F94950BD306FE05 /* Extensions/SharedStorage.swift in ShareExtension */ = {isa = PBXBuildFile; fileRef = 8A1BCB3F9FF4FB9D5F5A2670 /* Extensions/SharedStorage.swift */; };
+		FF319C2CF6269837AC10DEA5 /* ShareExtension in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = DFDE26D6CB84253BA011F7CF /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		91E806CDD016CF0FB0F287FA /* TodoWidget Proxy */ = {isa = PBXContainerItemProxy; containerPortal = 7555FF73242A565900829871; proxyType = 1; remoteGlobalIDString = B222E7571D571494542B07D7; remoteInfo = TodoWidget; };
+		9745FB85F9662A8862DC81CD /* ShareExtension Proxy */ = {isa = PBXContainerItemProxy; containerPortal = 7555FF73242A565900829871; proxyType = 1; remoteGlobalIDString = 4014122AE66BBFEBA148A0D7; remoteInfo = ShareExtension; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		CD608EB6F57C82F077E9BB81 /* TodoWidget Dependency */ = {isa = PBXTargetDependency; target = B222E7571D571494542B07D7 /* TodoWidget */; targetProxy = 91E806CDD016CF0FB0F287FA /* TodoWidget Proxy */; };
+		FCCCF2292093DA5CFB5083A9 /* ShareExtension Dependency */ = {isa = PBXTargetDependency; target = 4014122AE66BBFEBA148A0D7 /* ShareExtension */; targetProxy = 9745FB85F9662A8862DC81CD /* ShareExtension Proxy */; };
+/* End PBXTargetDependency section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C86078495C7A601B25F6712D /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (9B77D7538867B9886069105B /* TodoWidget in Embed App Extensions */, FF319C2CF6269837AC10DEA5 /* ShareExtension in Embed App Extensions */); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		058557BA273AAA24004C7B11 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -21,6 +42,14 @@
 		7555FF82242A565900829871 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		7555FF8C242A565B00829871 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AB3632DC29227652001CCB65 /* Config.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		8A1BCB3F9FF4FB9D5F5A2670 /* Extensions/SharedStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Extensions/SharedStorage.swift"; sourceTree = SOURCE_ROOT; };
+		9DE3880D56A2EF526AF8E8F0 /* Extensions/Extensions.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Extensions/Extensions.entitlements"; sourceTree = SOURCE_ROOT; };
+		BC665C6D5607668F1DCF320B /* TodoWidget/TodoWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TodoWidget/TodoWidget.swift"; sourceTree = SOURCE_ROOT; };
+		2DF322B58FAA23CD7F048257 /* TodoWidget/Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "TodoWidget/Info.plist"; sourceTree = SOURCE_ROOT; };
+		C5B080EDE9B76AEA27B9E043 /* TodoWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TodoWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		60F95E84C8E640324E5F8C7C /* ShareExtension/ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ShareExtension/ShareViewController.swift"; sourceTree = SOURCE_ROOT; };
+		3C753103D67D77877353D9D0 /* ShareExtension/Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "ShareExtension/Info.plist"; sourceTree = SOURCE_ROOT; };
+		DFDE26D6CB84253BA011F7CF /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -52,6 +81,9 @@
 		7555FF72242A565900829871 = {
 			isa = PBXGroup;
 			children = (
+				04D49DA85E4F2CA49DFA4FC4 /* ShareExtensionFiles */,
+				23ABF137FCE0A4F3C239EBA7 /* TodoWidgetFiles */,
+				91F4AAB79664C927968B545D /* Extensions */,
 				AB1DB47929225F7C00F7AF9C /* Configuration */,
 				7555FF7D242A565900829871 /* iosApp */,
 				7555FF7C242A565900829871 /* Products */,
@@ -63,6 +95,8 @@
 			isa = PBXGroup;
 			children = (
 				7555FF7B242A565900829871 /* Kwanwoo APP.app */,
+				DFDE26D6CB84253BA011F7CF /* ShareExtension.appex */,
+				C5B080EDE9B76AEA27B9E043 /* TodoWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -87,6 +121,9 @@
 			path = Configuration;
 			sourceTree = "<group>";
 		};
+		91F4AAB79664C927968B545D /* Extensions */ = {isa = PBXGroup; children = (8A1BCB3F9FF4FB9D5F5A2670 /* Extensions/SharedStorage.swift */, 9DE3880D56A2EF526AF8E8F0 /* Extensions/Extensions.entitlements */); name = Extensions; sourceTree = "<group>"; };
+		23ABF137FCE0A4F3C239EBA7 /* TodoWidgetFiles */ = {isa = PBXGroup; children = (BC665C6D5607668F1DCF320B /* TodoWidget/TodoWidget.swift */, 2DF322B58FAA23CD7F048257 /* TodoWidget/Info.plist */); name = TodoWidgetFiles; sourceTree = "<group>"; };
+		04D49DA85E4F2CA49DFA4FC4 /* ShareExtensionFiles */ = {isa = PBXGroup; children = (60F95E84C8E640324E5F8C7C /* ShareExtension/ShareViewController.swift */, 3C753103D67D77877353D9D0 /* ShareExtension/Info.plist */); name = ShareExtensionFiles; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -98,10 +135,13 @@
 				7555FF77242A565900829871 /* Sources */,
 				B92378962B6B1156000C7307 /* Frameworks */,
 				7555FF79242A565900829871 /* Resources */,
+				C86078495C7A601B25F6712D /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				FCCCF2292093DA5CFB5083A9 /* ShareExtension Dependency */,
+				CD608EB6F57C82F077E9BB81 /* TodoWidget Dependency */,
 			);
 			name = iosApp;
 			packageProductDependencies = (
@@ -110,6 +150,8 @@
 			productReference = 7555FF7B242A565900829871 /* Kwanwoo APP.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B222E7571D571494542B07D7 /* TodoWidget */ = {isa = PBXNativeTarget; buildConfigurationList = 8A8AFC3611C17B4DE6721501 /* TodoWidget Configurations */; buildPhases = (40C7AC4FD0E5E9CC63B034ED /* TodoWidget Sources */); buildRules = (); dependencies = (); name = TodoWidget; productName = TodoWidget; productReference = C5B080EDE9B76AEA27B9E043 /* TodoWidget.appex */; productType = "com.apple.product-type.app-extension"; };
+		4014122AE66BBFEBA148A0D7 /* ShareExtension */ = {isa = PBXNativeTarget; buildConfigurationList = 65B613ECBE5CF583A62CB674 /* ShareExtension Configurations */; buildPhases = (DF4E12575C5C2049F153625A /* ShareExtension Sources */); buildRules = (); dependencies = (); name = ShareExtension; productName = ShareExtension; productReference = DFDE26D6CB84253BA011F7CF /* ShareExtension.appex */; productType = "com.apple.product-type.app-extension"; };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -142,6 +184,8 @@
 			projectRoot = "";
 			targets = (
 				7555FF7A242A565900829871 /* iosApp */,
+				4014122AE66BBFEBA148A0D7 /* ShareExtension */,
+				B222E7571D571494542B07D7 /* TodoWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -185,10 +229,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				2152FB042600AC8F00CF470E /* iOSApp.swift in Sources */,
+				83BD9F9A0B237634220BF069 /* Extensions/SharedStorage.swift in iosApp */,
 				7555FF83242A565900829871 /* ContentView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		40C7AC4FD0E5E9CC63B034ED /* TodoWidget Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (9DA7CCD34BEC3808F002C943 /* TodoWidget/TodoWidget.swift in TodoWidget */, FF5C91A5802A7AF84FCA838B /* Extensions/SharedStorage.swift in TodoWidget */); runOnlyForDeploymentPostprocessing = 0; };
+		DF4E12575C5C2049F153625A /* ShareExtension Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (ECF9A513C054134DB05F95C9 /* ShareExtension/ShareViewController.swift in ShareExtension */, 5CDD24AC4F94950BD306FE05 /* Extensions/SharedStorage.swift in ShareExtension */); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
@@ -372,6 +419,54 @@
 			};
 			name = Release;
 		};
+		D76FC931A72BC263FC470726 /* TodoWidget Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Extensions/Extensions.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = TodoWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = "$(RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID)$(TEAM_ID).todos";
+				PRODUCT_NAME = TodoWidget;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}; name = Debug; };
+		B5187038555CA11A1A9A3310 /* TodoWidget Release */ = {isa = XCBuildConfiguration; buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Extensions/Extensions.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = TodoWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = "$(RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID)$(TEAM_ID).todos";
+				PRODUCT_NAME = TodoWidget;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}; name = Release; };
+		57A08438D3422C8CE05AD9FD /* ShareExtension Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Extensions/Extensions.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = "$(RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID)$(TEAM_ID).share";
+				PRODUCT_NAME = ShareExtension;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}; name = Debug; };
+		82FBE31A92FE529A2DF4EB9E /* ShareExtension Release */ = {isa = XCBuildConfiguration; buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Extensions/Extensions.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = "$(RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID)$(TEAM_ID).share";
+				PRODUCT_NAME = ShareExtension;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -393,6 +488,8 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		8A8AFC3611C17B4DE6721501 /* TodoWidget Configurations */ = {isa = XCConfigurationList; buildConfigurations = (D76FC931A72BC263FC470726 /* TodoWidget Debug */, B5187038555CA11A1A9A3310 /* TodoWidget Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		65B613ECBE5CF583A62CB674 /* ShareExtension Configurations */ = {isa = XCConfigurationList; buildConfigurations = (57A08438D3422C8CE05AD9FD /* ShareExtension Debug */, 82FBE31A92FE529A2DF4EB9E /* ShareExtension Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 	};
 	rootObject = 7555FF73242A565900829871 /* Project object */;

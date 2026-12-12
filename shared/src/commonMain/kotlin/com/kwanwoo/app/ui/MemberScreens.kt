@@ -44,11 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kwanwoo.app.ui.model.Member
+import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.ui.model.Post
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -58,11 +57,11 @@ import kotlinx.coroutines.ensureActive
 @Composable
 fun MemberSearchScreen(
     contentPadding: PaddingValues,
-    onSearch: suspend (String) -> List<Member>,
-    onMemberClick: (Member) -> Unit,
+    onSearch: suspend (String) -> List<RemoteMember>,
+    onMemberClick: (RemoteMember) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    var members by remember { mutableStateOf(emptyList<Member>()) }
+    var members by remember { mutableStateOf(emptyList<RemoteMember>()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -117,7 +116,7 @@ fun MemberSearchScreen(
                 tonalElevation = 2.dp,
             ) {
                 Row(modifier = Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(member.name, Modifier.size(56.dp), Color(member.color), member.profileUrl)
+                    Avatar(member.name, Modifier.size(56.dp), StudyBlue, member.profile)
                     Column(modifier = Modifier.padding(start = 13.dp).weight(1f)) {
                         Text(member.name, fontWeight = FontWeight.Bold)
                     }

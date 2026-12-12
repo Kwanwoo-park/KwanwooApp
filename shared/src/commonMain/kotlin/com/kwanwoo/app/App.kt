@@ -16,7 +16,7 @@ import androidx.compose.material3.TextButton
 import com.kwanwoo.app.data.TodoSource
 import com.kwanwoo.app.data.secureStudyUrl
 import com.kwanwoo.app.ui.DeviceSessionsDialog
-import com.kwanwoo.app.ui.TaskFromSourceDialog
+import com.kwanwoo.app.ui.LinkedTaskDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kwanwoo.app.data.AdminChatRoom
 import com.kwanwoo.app.data.ApiException
+import com.kwanwoo.app.data.loadAdminChatRooms
+import com.kwanwoo.app.data.loadRooftopCount
+import com.kwanwoo.app.data.openAdminRoom
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.FollowListType
 import com.kwanwoo.app.data.KwanwooApi
@@ -46,17 +50,25 @@ import com.kwanwoo.app.data.createDirectChat
 import com.kwanwoo.app.data.markNotificationRead
 import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.data.rememberDraftStore
-import com.kwanwoo.app.data.rememberTokenStore
+import com.kwanwoo.app.data.rememberMobileHost
+import com.kwanwoo.app.data.IncomingShare
+import com.kwanwoo.app.data.nextShare
+import com.kwanwoo.app.data.inboxChanges
+import com.kwanwoo.app.data.clearMemberShares
+import com.kwanwoo.app.data.checkSharedItems
+import com.kwanwoo.app.data.todoChanges
+import com.kwanwoo.app.data.widgetLink
+import com.kwanwoo.app.ui.MemoEditor
 import com.kwanwoo.app.data.oauthCallbacks
 import com.kwanwoo.app.data.openedPush
 import com.kwanwoo.app.data.pushToken
-import com.kwanwoo.app.data.readPushNotification
+import com.kwanwoo.app.data.loadNotification
 import com.kwanwoo.app.data.registerPush
-import com.kwanwoo.app.data.rememberPushInstallation
+import com.kwanwoo.app.data.rememberPushInstallId
 import com.kwanwoo.app.data.rememberPushPermission
 import com.kwanwoo.app.data.unregisterPush
 import com.kwanwoo.app.data.rememberUrlOpener
-import com.kwanwoo.app.data.rememberThemePreference
+import com.kwanwoo.app.data.rememberThemeStore
 import com.kwanwoo.app.data.withdrawMembership
 import com.kwanwoo.app.ui.AccountScreen
 import com.kwanwoo.app.ui.ManageAccountsScreen
@@ -64,6 +76,7 @@ import com.kwanwoo.app.ui.AppealHistoryScreen
 import com.kwanwoo.app.ui.GuestAppealScreen
 import com.kwanwoo.app.ui.AudioCallSetting
 import com.kwanwoo.app.ui.BoardActions
+import com.kwanwoo.app.ui.ShareBoardDialog
 import com.kwanwoo.app.ui.BoardSearchScreen
 import com.kwanwoo.app.ui.BookReviewsScreen
 import com.kwanwoo.app.ui.BottomNavigation
@@ -72,7 +85,7 @@ import com.kwanwoo.app.ui.ChatRoomScreen
 import com.kwanwoo.app.ui.CommentBottomSheet
 import com.kwanwoo.app.ui.CommentSheetState
 import com.kwanwoo.app.ui.CollectionScreen
-import com.kwanwoo.app.ui.ConfirmFeatureAction
+import com.kwanwoo.app.ui.ConfirmAction
 import com.kwanwoo.app.ui.ContactScreen
 import com.kwanwoo.app.ui.DiaryScreen
 import com.kwanwoo.app.ui.EmbeddedStudyScreen
@@ -115,7 +128,6 @@ import com.kwanwoo.app.ui.model.Account
 import com.kwanwoo.app.ui.model.Post
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.model.toUiPosts
-import com.kwanwoo.app.ui.model.toUiMember
 import com.kwanwoo.app.ui.model.toUiDetail
 import com.kwanwoo.app.ui.model.toUiChatRoom
 import com.kwanwoo.app.ui.model.toUiAccount
@@ -128,18 +140,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 fun App() {
     val systemDarkMode = isSystemInDarkTheme()
-    val tokenStore = rememberTokenStore()
+    val host = rememberMobileHost()
+    val tokenStore = host.tokens
     val editorDrafts = rememberDraftStore()
     val callAlerts = rememberCallAlerts()
-    val pushInstallation = rememberPushInstallation()
+    val pushInstallId = rememberPushInstallId()
     val requestPush = rememberPushPermission()
     val devicePushToken by pushToken.collectAsState()
-    val pushNotificationId by openedPush.collectAsState()
+    val openedPushId by openedPush.collectAsState()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val appInForeground = lifecycle.isAtLeast(Lifecycle.State.STARTED)
-    val themePreference = rememberThemePreference()
-    var themeMode by remember(themePreference) { mutableStateOf(themePreference.load()) }
-    val api = remember(tokenStore) { KwanwooApi(tokenStore) }
+    val themeStore = rememberThemeStore()
+    var themeMode by remember(themeStore) { mutableStateOf(themeStore.load()) }
+    val api = host.api
     val openExternalUrl = rememberUrlOpener()
     val shareLink = rememberShareLink()
     val scope = rememberCoroutineScope()
@@ -148,14 +161,15 @@ fun App() {
     val navigation = remember { AppNavigation() }
     val features = navigation.features
     var weekOffset by remember { mutableIntStateOf(0) }
-    var chatMembershipJoin by remember { mutableStateOf<Boolean?>(null) }
+    var joinRoomMode by remember { mutableStateOf<Boolean?>(null) }
     var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
     var voiceCall by remember { mutableStateOf<VoiceCall?>(null) }
-    var editingProfilePhoto by remember { mutableStateOf(false) }
-    var confirmingWithdrawal by remember { mutableStateOf(false) }
+    var photoEditorOpen by remember { mutableStateOf(false) }
+    var withdrawDialogOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var deviceSettingsOpen by remember { mutableStateOf(false) }
+    var deviceListOpen by remember { mutableStateOf(false) }
     var taskBoardId by remember { mutableStateOf<Long?>(null) }
+    var shareBoardId by remember(loggedIn) { mutableStateOf<Long?>(null) }
     var sourceMessageId by remember { mutableStateOf<String?>(null) }
     var loadingVisibility by remember { mutableStateOf(false) }
     var savingVisibility by remember { mutableStateOf(false) }
@@ -167,6 +181,7 @@ fun App() {
     val accounts = remember { mutableStateListOf<Account>() }
     val chatRooms = remember { mutableStateListOf<ChatRoom>() }
     var currentMember by remember { mutableStateOf<RemoteMember?>(null) }
+    var adminRooms by remember(currentMember?.id, currentMember?.role, loggedIn) { mutableStateOf(emptyList<AdminChatRoom>()) }
     var openingDirectChat by remember { mutableStateOf(false) }
     var currentRoom by remember { mutableStateOf<ChatRoom?>(null) }
     var loginLoading by remember { mutableStateOf(false) }
@@ -175,10 +190,13 @@ fun App() {
     var feedError by remember { mutableStateOf<String?>(null) }
     var feedAppendError by remember { mutableStateOf<String?>(null) }
     var nextFeedPage by remember { mutableStateOf<Int?>(null) }
+    var feedRevision by remember { mutableIntStateOf(0) }
+    var rooftopCount by remember { mutableStateOf<Int?>(null) }
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var chatLoading by remember { mutableStateOf(false) }
     var chatError by remember { mutableStateOf<String?>(null) }
+    var chatRevision by remember { mutableIntStateOf(0) }
 
     fun sessionExpired() { loggedIn = false }
 
@@ -200,7 +218,10 @@ fun App() {
         loginLoading = true
         loginError = null
         try {
-            currentMember = authenticate()
+            val member = authenticate()
+            if (currentMember?.id != member.id) navigation.clearSession()
+            host.selectMember(member.id)
+            currentMember = member
             navigation.screen = Screen.Feed
             loggedIn = true
         } catch (cancelled: CancellationException) {
@@ -243,17 +264,7 @@ fun App() {
             if (append) feedAppendError = message else feedError = message
         } finally {
             feedLoading = false
-        }
-    }
-
-    fun updatePost(id: Long, change: (Post) -> Post) {
-        for (items in listOfNotNull(posts, navigation.memberProfile?.posts)) {
-            val index = items.indexOfFirst { it.id == id }
-            if (index >= 0) items[index] = change(items[index])
-        }
-        navigation.boardSearch?.updatePost(id, change)
-        navigation.postPage?.let { page ->
-            page.detail?.takeIf { it.post.id == id }?.let { page.detail = it.copy(post = change(it.post)) }
+            if (!append) feedRevision++
         }
     }
 
@@ -262,13 +273,24 @@ fun App() {
         ?: posts.firstOrNull { it.id == id }
         ?: navigation.memberProfile?.posts?.firstOrNull { it.id == id }
 
-    fun openComments(id: Long) {
+    fun updatePost(id: Long, change: (Post) -> Post) {
+        navigation.boardSearch?.updatePost(id, findPost(id), change)
+        for (items in listOfNotNull(posts, navigation.memberProfile?.posts)) {
+            val index = items.indexOfFirst { it.id == id }
+            if (index >= 0) items[index] = change(items[index])
+        }
+        navigation.postPage?.let { page ->
+            page.detail?.takeIf { it.post.id == id }?.let { page.detail = it.copy(post = change(it.post)) }
+        }
+    }
+
+    fun openComments(id: Long, commentId: Long? = null, replyId: Long? = null) {
         val discussion = PostDiscussionState(
             api, id,
-            onCommentCountChanged = { change -> updatePost(id) { it.copy(commentCount = change(it.commentCount)) } },
+            updateCommentCount = { change -> updatePost(id) { it.copy(commentCount = change(it.commentCount)) } },
             onUnauthorized = ::sessionExpired,
         )
-        navigation.openPostSheet(PostSheet.Comments(id, CommentSheetState(discussion)))
+        navigation.openPostSheet(PostSheet.Comments(id, CommentSheetState(discussion, commentId, replyId)))
     }
 
     fun toggleLike(id: Long) {
@@ -318,7 +340,7 @@ fun App() {
         }
     }
 
-    suspend fun loadMemberPostPage(profile: MemberProfileState) {
+    suspend fun loadProfilePosts(profile: MemberProfileState) {
         val page = profile.nextPage ?: return
         if (profile.loading) return
         profile.loading = true
@@ -339,17 +361,23 @@ fun App() {
     }
 
     suspend fun openMemberDetail(member: RemoteMember, fromSheet: PostSheet? = null) {
-        navigation.openMember(member, fromSheet)?.let { loadMemberPostPage(it) }
+        navigation.openMember(member, fromSheet)?.let { loadProfilePosts(it) }
     }
 
     suspend fun loadChatRooms() {
-        if (chatLoading) return
         chatLoading = true
         chatError = null
         try {
-            val rooms = api.loadChatRooms().map { it.toUiChatRoom() }
-            chatRooms.clear()
-            chatRooms.addAll(rooms)
+            val member = currentMember
+            if (member == null) {
+                currentMember = api.me()
+            } else if (member.role == "ADMIN") {
+                adminRooms = api.loadAdminChatRooms()
+            } else {
+                val rooms = api.loadChatRooms().map { it.toUiChatRoom() }
+                chatRooms.clear()
+                chatRooms.addAll(rooms)
+            }
         } catch (exception: Exception) {
             chatError = exception.requestError("채팅 목록을 불러오지 못했습니다", ::sessionExpired)
         } finally {
@@ -363,6 +391,10 @@ fun App() {
         navigation.openChatRoom()
     }
 
+    suspend fun findJoinedRoom(roomId: String): ChatRoom? =
+        chatRooms.firstOrNull { it.roomId == roomId }
+            ?: api.loadChatRooms().firstOrNull { it.roomId == roomId }?.toUiChatRoom()
+
     fun openTodoSource(source: String) {
         val url = secureStudyUrl(source) ?: return
         when (url.encodedPath) {
@@ -373,8 +405,7 @@ fun App() {
             "/chat/chatRoom" -> scope.launch {
                 val roomId = url.parameters["roomId"] ?: return@launch
                 try {
-                    val room = chatRooms.firstOrNull { it.roomId == roomId }
-                        ?: api.loadChatRooms().firstOrNull { it.roomId == roomId }?.toUiChatRoom()
+                    val room = findJoinedRoom(roomId)
                     if (room == null) snackbar.showSnackbar("원문 채팅방을 열 수 없습니다")
                     else {
                         navigation.closeFeature()
@@ -396,13 +427,11 @@ fun App() {
             NotificationDestination.TodoReminder -> features.add(FeatureRoute.TodoReminder)
             is NotificationDestination.Post -> {
                 navigation.openPost(destination.id)
-                if (destination.showComments) openComments(destination.id)
+                if (destination.showComments) openComments(destination.id, destination.commentId, destination.replyId)
             }
             is NotificationDestination.Chat -> scope.launch {
                 try {
-                    val roomId = destination.roomId
-                    val cachedRoom = chatRooms.firstOrNull { it.roomId == roomId }
-                    val room = cachedRoom ?: api.loadChatRooms().firstOrNull { it.roomId == roomId }?.toUiChatRoom()
+                    val room = findJoinedRoom(destination.roomId)
                     if (!loggedIn) return@launch
                     if (room != null) openChatRoom(room)
                     else snackbar.showSnackbar("참여 중인 채팅방을 찾을 수 없습니다")
@@ -421,11 +450,53 @@ fun App() {
         }
     }
 
+    val incomingRevision by inboxChanges.collectAsState()
+    val widgetFilter by widgetLink.collectAsState()
+    val todoRevision by todoChanges.collectAsState()
+    val owner = currentMember?.id
+    var boardShare by remember(loggedIn, owner) { mutableStateOf<IncomingShare?>(null) }
+
+    LaunchedEffect(loggedIn, owner, appInForeground, todoRevision) {
+        if (!loggedIn) host.clearWidget()
+        else if (owner != null && appInForeground) {
+            host.selectMember(owner)
+            host.refreshWidget(owner)
+        }
+    }
+    LaunchedEffect(loggedIn, owner, appInForeground, incomingRevision) {
+        if (!loggedIn || owner == null || !appInForeground || boardShare != null || features.lastOrNull() is FeatureRoute.SharedMemo) return@LaunchedEffect
+        val share = nextShare(host.inbox, owner) ?: return@LaunchedEffect
+        settingsOpen = false
+        navigation.postSheet?.let(navigation::dismissPostSheet)
+        when {
+            share.payload.files.isNotEmpty() -> {
+                boardShare = share
+                navigation.openScreen(Screen.Write)
+            }
+            share.payload.error == null && share.payload.text.isNotBlank() && share.payload.text.length <= 20_000 ->
+                features.add(FeatureRoute.SharedMemo(share))
+            else -> {
+                share.finish()
+                snackbar.showSnackbar(share.payload.error ?: "공유할 텍스트는 1자부터 20,000자까지 입력할 수 있습니다.")
+                checkSharedItems()
+            }
+        }
+    }
+    LaunchedEffect(loggedIn, widgetFilter) {
+        val due = widgetFilter ?: return@LaunchedEffect
+        if (!loggedIn) return@LaunchedEffect
+        settingsOpen = false
+        navigation.postSheet?.let(navigation::dismissPostSheet)
+        if (features.lastOrNull() is FeatureRoute.WidgetTodos) navigation.closeFeature()
+        features.add(FeatureRoute.WidgetTodos(due))
+        widgetLink.compareAndSet(due, null)
+    }
+
     LaunchedEffect(loggedIn, appInForeground, devicePushToken) {
         val token = devicePushToken ?: return@LaunchedEffect
         if (loggedIn && appInForeground) {
             try {
-                api.registerPush(pushInstallation, token)
+                api.registerPush(pushInstallId, token)
             } catch (exception: CancellationException) {
                 throw exception
             } catch (_: Exception) {
@@ -434,11 +505,11 @@ fun App() {
         }
     }
 
-    LaunchedEffect(loggedIn, appInForeground, pushNotificationId) {
+    LaunchedEffect(loggedIn, appInForeground, openedPushId) {
         if (!loggedIn || !appInForeground) return@LaunchedEffect
-        val id = pushNotificationId ?: return@LaunchedEffect
+        val id = openedPushId ?: return@LaunchedEffect
         val notification = try {
-            api.readPushNotification(id)
+            api.loadNotification(id)
         } catch (exception: Exception) {
             if (exception is ApiException && exception.statusCode == 404) openedPush.compareAndSet(id, null)
             showError(exception, "푸시 알림을 열지 못했습니다")
@@ -449,7 +520,7 @@ fun App() {
         scope.launch {
             try {
                 if (notification.readStatus == "UNREAD") api.markNotificationRead(id)
-                notifications.refreshUnreadCount(::sessionExpired)
+                notifications.refreshUnread(::sessionExpired)
             } catch (exception: Exception) {
                 showError(exception, "알림을 읽음 처리하지 못했습니다")
             }
@@ -460,15 +531,17 @@ fun App() {
     LaunchedEffect(loggedIn) {
         if (loggedIn) loadFeed() else {
             navigation.clearSession()
-            chatMembershipJoin = null
+            joinRoomMode = null
             reportTarget = null
             voiceCall = null
-            editingProfilePhoto = false
-            confirmingWithdrawal = false
+            photoEditorOpen = false
+            withdrawDialogOpen = false
             posts.clear()
             accounts.clear()
             chatRooms.clear()
             nextFeedPage = null
+            rooftopCount = null
+            feedRevision = 0
             pendingLikes.clear()
             pendingBookmarks.clear()
             currentRoom = null
@@ -479,11 +552,14 @@ fun App() {
 
     LaunchedEffect(loggedIn, navigation.screen) {
         if (loggedIn && navigation.screen == Screen.Account && accounts.isEmpty()) loadAccounts()
+    }
+
+    LaunchedEffect(loggedIn, navigation.screen, currentMember?.id, currentMember?.role, chatRevision) {
         if (loggedIn && navigation.screen == Screen.Chats) loadChatRooms()
     }
 
     LaunchedEffect(loggedIn, navigation.screen) {
-        if (loggedIn) notifications.refreshUnreadCount(::sessionExpired)
+        if (loggedIn) notifications.refreshUnread(::sessionExpired)
     }
 
     LaunchedEffect(loggedIn, settingsOpen) {
@@ -520,6 +596,15 @@ fun App() {
 
     KwanwooTheme(darkTheme = themeMode.isDark(systemDarkMode)) {
         val feature = features.lastOrNull()
+        if (loggedIn && feature == null && navigation.screen == Screen.Feed && feedRevision > 0) {
+            LaunchedEffect(api, feedRevision) {
+                try {
+                    rooftopCount = api.loadRooftopCount()
+                } catch (exception: Exception) {
+                    exception.requestError("옥상 접속 인원을 확인하지 못했습니다", ::sessionExpired)
+                }
+            }
+        }
         val bottomNavigation: @Composable () -> Unit = {
             BottomNavigation(
                 current = navigation.screen,
@@ -535,6 +620,7 @@ fun App() {
             onLike = ::toggleLike,
             onBookmark = ::toggleBookmark,
             onSaveTask = { taskBoardId = it },
+            onShare = { shareBoardId = it },
             onComments = ::openComments,
             onLikes = { navigation.openPostSheet(PostSheet.Favorites(it)) },
             onOpen = navigation::openPost,
@@ -581,10 +667,25 @@ fun App() {
                         }, ::sessionExpired,
                     )
                     FeatureRoute.Demo -> PublicDemoScreen(navigation::closeFeature)
-                    is FeatureRoute.Web -> EmbeddedStudyScreen(
-                        api, feature.page, feature.path, navigation::closeFeature, openExternalUrl, ::sessionExpired,
-                        signedIn = loggedIn,
-                    )
+                    is FeatureRoute.Web -> {
+                        // Release the rooftop microphone before joining a private call.
+                        if (feature.page != EmbeddedPage.ROOFTOP || voiceCall == null) EmbeddedStudyScreen(
+                            api, feature.page, feature.path, navigation::closeFeature, openExternalUrl, ::sessionExpired,
+                            onRooftop = { features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP)) },
+                            onBoardHome = { navigation.openScreen(Screen.Feed) },
+                            signedIn = loggedIn,
+                        )
+                    }
+                    is FeatureRoute.WidgetTodos -> key(feature) {
+                        TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource, feature.due)
+                    }
+                    is FeatureRoute.SharedMemo -> key(feature.share.id) {
+                        MemoEditor(api, null, ::sessionExpired, feature.share) {
+                            feature.share.finish()
+                            navigation.closeFeature()
+                            checkSharedItems()
+                        }
+                    }
                     FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource)
                     is FeatureRoute.Transfer -> TransferScreen(
                         api, feature.email, feature.name, navigation::closeFeature, { scope.launch { loadAccounts() } }, ::sessionExpired,
@@ -645,6 +746,8 @@ fun App() {
                             onSavedBoards = { features.add(FeatureRoute.SavedBoards) },
                             onSearch = { features.add(FeatureRoute.BoardSearch()) },
                             onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
+                            rooftopCount = rooftopCount,
+                            onRooftop = { features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP)) },
                         )
                         Screen.PostDetail -> navigation.postPage?.let { page ->
                             val detail = page.detail
@@ -652,6 +755,7 @@ fun App() {
                             PostDetailScreen(
                                 post = post,
                                 onSaveTask = { taskBoardId = post?.id },
+                                onShare = { shareBoardId = post?.id },
                                 listState = page.listState,
                                 isLoading = page.loading,
                                 errorMessage = page.error,
@@ -684,7 +788,7 @@ fun App() {
                                     if (post == null) "게시글을 다시 열어 주세요" else try {
                                         api.deletePost(post.id)
                                         posts.removeAll { it.id == post.id }
-                                        navigation.boardSearch?.postDeleted(post.id)
+                                        navigation.boardSearch?.invalidatePost(post.id)
                                         navigation.memberProfile?.takeIf { it.member.email == post.memberEmail }?.let { profile ->
                                             profile.posts.removeAll { it.id == post.id }
                                             profile.postCount = profile.postCount?.minus(1)?.coerceAtLeast(0)
@@ -702,23 +806,19 @@ fun App() {
                         }
                         Screen.Search -> MemberSearchScreen(
                             contentPadding = padding,
-                            onSearch = { query -> api.searchMembers(query).map(RemoteMember::toUiMember) },
-                            onMemberClick = { member ->
-                                scope.launch {
-                                    openMemberDetail(
-                                        RemoteMember(
-                                            email = member.email,
-                                            name = member.name,
-                                            profile = member.profileUrl,
-                                        )
-                                    )
-                                }
-                            },
+                            onSearch = api::searchMembers,
+                            onMemberClick = { member -> scope.launch { openMemberDetail(member) } },
                         )
                         Screen.Write -> WriteScreen(
                             contentPadding = padding,
                             api = api,
                             memberId = currentMember?.id ?: 0,
+                            share = boardShare,
+                            onShareImported = {
+                                boardShare?.finish()
+                                boardShare = null
+                                checkSharedItems()
+                            },
                             onPublished = { id ->
                                 navigation.screen = Screen.Feed
                                 navigation.openPost(id)
@@ -729,21 +829,32 @@ fun App() {
                         Screen.Chats -> ChatListScreen(
                             contentPadding = padding,
                             rooms = chatRooms,
-                            isLoading = chatLoading,
+                            adminRooms = adminRooms.takeIf { currentMember?.role == "ADMIN" },
+                            isLoading = chatLoading || (currentMember == null && chatError == null),
                             errorMessage = chatError,
-                            onRetry = { scope.launch { loadChatRooms() } },
+                            onRefresh = { chatRevision++ },
                             onOpenRoom = ::openChatRoom,
-                            onCreateRoom = { chatMembershipJoin = false },
-                            onJoinRoom = { chatMembershipJoin = true },
+                            onOpenAdminRoom = { roomId ->
+                                try {
+                                    openChatRoom(api.openAdminRoom(roomId).toUiChatRoom())
+                                } catch (exception: Exception) {
+                                    if (exception is ApiException && exception.statusCode == 404) chatRevision++
+                                    showError(exception, "채팅방을 열지 못했습니다")
+                                }
+                            },
+                            onCreateRoom = { joinRoomMode = false },
+                            onJoinRoom = { joinRoomMode = true },
                         )
                         Screen.ChatRoom -> currentRoom?.let { room ->
+                            val owner = currentMember ?: return@let
                             ChatRoomScreen(
                                 room = room,
                                 api = api,
-                                email = currentMember?.email,
-                                isAdmin = currentMember?.role == "ADMIN",
+                                email = owner.email,
+                                memberId = owner.id,
+                                isAdmin = owner.role == "ADMIN",
                                 appInForeground = appInForeground && voiceCall == null,
-                                initialReferenceId = sourceMessageId,
+                                startMessageId = sourceMessageId,
                                 onBack = navigation::back,
                                 onLeave = {
                                     chatRooms.removeAll { it.roomId == room.roomId }
@@ -752,16 +863,21 @@ fun App() {
                                 },
                                 onShare = shareLink,
                                 onVoiceCall = { voiceCall = VoiceCall(room.roomId) },
+                                onOpenBoard = navigation::openPost,
                                 onReport = { reportTarget = it },
                                 onMember = { member -> scope.launch { openMemberDetail(member) } },
                                 onUnauthorized = ::sessionExpired,
+                                onSuspended = { message ->
+                                    loginError = message
+                                    sessionExpired()
+                                },
                             )
                         }
                         Screen.Notifications -> NotificationScreen(
                             contentPadding = padding,
                             api = api,
                             liveRevision = notifications.listRevision,
-                            onUnreadChanged = { scope.launch { notifications.refreshUnreadCount(::sessionExpired) } },
+                            onUnreadChanged = { scope.launch { notifications.refreshUnread(::sessionExpired) } },
                             onOpen = ::openNotification,
                             onUnauthorized = ::sessionExpired,
                         )
@@ -775,7 +891,7 @@ fun App() {
                                 onOpenPosts = member?.let { { scope.launch { openMemberDetail(it) } } },
                                 onOpenFollowers = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWERS)) } },
                                 onOpenFollowing = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWING)) } },
-                                onEditPhoto = member?.let { { editingProfilePhoto = true } },
+                                onEditPhoto = member?.let { { photoEditorOpen = true } },
                                 menuActions = buildList {
                                     if (member != null) add("내 일기" to { features.add(FeatureRoute.Diary()) })
                                     add("할 일" to { navigation.screen = Screen.Todos })
@@ -789,7 +905,7 @@ fun App() {
                                     add("독후감" to { features.add(FeatureRoute.BookReviews) })
                                     add("주간 회고" to ::openWeekReview)
                                     if (member != null) {
-                                        add("프로필 사진 변경" to { editingProfilePhoto = true })
+                                        add("프로필 사진 변경" to { photoEditorOpen = true })
                                         add("전화번호·생년월일" to { features.add(FeatureRoute.Contact) })
                                     }
                                     add("개발 포트폴리오" to { features.add(FeatureRoute.Web(EmbeddedPage.PORTFOLIO)) })
@@ -815,7 +931,7 @@ fun App() {
                                             try {
                                                 val room = api.createDirectChat(member.email).toUiChatRoom()
                                                 if (navigation.screen == Screen.MemberDetail && navigation.memberProfile === profile) {
-                                                    openChatRoom(room.copy(name = member.name, profileUrl = member.profile.absoluteServerUrl()))
+                                                    openChatRoom(room.copy(name = member.name))
                                                 }
                                             } catch (exception: Exception) {
                                                 showError(exception, "채팅방을 열지 못했습니다")
@@ -826,7 +942,7 @@ fun App() {
                                     }
                                 } else null,
                                 isOpeningChat = openingDirectChat,
-                                onLoadMore = if (profile.nextPage != null) ({ scope.launch { loadMemberPostPage(profile) } }) else null,
+                                onLoadMore = if (profile.nextPage != null) ({ scope.launch { loadProfilePosts(profile) } }) else null,
                                 additionalActions = {
                                     val viewer = currentMember
                                     if (viewer != null && member.email.isNotBlank()) {
@@ -886,9 +1002,7 @@ fun App() {
                                 viewerEmail = currentMember?.email,
                                 api = api,
                                 onDismiss = dismiss,
-                                onMemberClick = { member ->
-                                    openProfile(RemoteMember(email = member.email, name = member.name, profile = member.profileUrl))
-                                },
+                                onMemberClick = openProfile,
                                 onUnauthorized = ::sessionExpired,
                             )
                         }
@@ -905,7 +1019,7 @@ fun App() {
                             scope.launch {
                                 try {
                                     api.markNotificationRead(currentBanner.id)
-                                    notifications.refreshUnreadCount(::sessionExpired)
+                                    notifications.refreshUnread(::sessionExpired)
                                 } catch (exception: Exception) {
                                     showError(exception, "알림을 읽음 처리하지 못했습니다")
                                 }
@@ -915,9 +1029,9 @@ fun App() {
                         onDismiss = { notifications.dismissBanner(currentBanner) },
                     )
                 }
-                if (editingProfilePhoto) currentMember?.let { member ->
-                    ProfilePhotoDialog(api, member, { editingProfilePhoto = false }, {
-                        editingProfilePhoto = false
+                if (photoEditorOpen) currentMember?.let { member ->
+                    ProfilePhotoDialog(api, member, { photoEditorOpen = false }, {
+                        photoEditorOpen = false
                         scope.launch {
                             try {
                                 val updated = api.me()
@@ -931,22 +1045,23 @@ fun App() {
                         }
                     }, ::sessionExpired)
                 }
-                if (confirmingWithdrawal) currentMember?.let { member ->
-                    ConfirmFeatureAction(
+                if (withdrawDialogOpen) currentMember?.let { member ->
+                    ConfirmAction(
                         "회원에서 탈퇴할까요?", "회원 정보와 작성한 콘텐츠가 삭제됩니다.", "탈퇴",
-                        onDismiss = { confirmingWithdrawal = false }, onUnauthorized = ::sessionExpired,
+                        onDismiss = { withdrawDialogOpen = false }, onUnauthorized = ::sessionExpired,
                         action = { api.withdrawMembership() }, onSuccess = {
                             editorDrafts.clearMember(member.id)
-                            confirmingWithdrawal = false
+                            clearMemberShares(host.inbox, member.id)
+                            withdrawDialogOpen = false
                             navigation.screen = Screen.Feed
                             sessionExpired()
                         },
                     )
                 }
-                chatMembershipJoin?.let { joining ->
-                    RoomMembershipDialog(api, joining, { chatMembershipJoin = null }, onComplete = { room ->
-                        chatMembershipJoin = null
-                        scope.launch { loadChatRooms() }
+                joinRoomMode?.let { joining ->
+                    RoomMembershipDialog(api, joining, { joinRoomMode = null }, onComplete = { room ->
+                        joinRoomMode = null
+                        chatRevision++
                         if (room != null) openChatRoom(room.toUiChatRoom())
                         else scope.launch { snackbar.showSnackbar("채팅방을 만들었습니다. 목록에서 선택하세요.") }
                     }, onUnauthorized = ::sessionExpired)
@@ -963,8 +1078,8 @@ fun App() {
                         api, activeVoiceCall, onClose = { voiceCall = null }, onUnauthorized = ::sessionExpired,
                         keepGameSession = (feature as? FeatureRoute.Web)?.page == EmbeddedPage.GAMES,
                     )
-                } else if (appInForeground && feature.canShowIncomingCall() && reportTarget == null && chatMembershipJoin == null &&
-                    !settingsOpen && navigation.postSheet == null && !editingProfilePhoto && !confirmingWithdrawal
+                } else if (appInForeground && feature.allowsCallPrompt() && reportTarget == null && joinRoomMode == null &&
+                    !settingsOpen && navigation.postSheet == null && !photoEditorOpen && !withdrawDialogOpen
                 ) {
                     notifications.incomingCall?.let { call ->
                         IncomingCallDialog(
@@ -980,16 +1095,22 @@ fun App() {
                 }
             }
 
-            if (deviceSettingsOpen && loggedIn) {
-                DeviceSessionsDialog(api, ::sessionExpired) { deviceSettingsOpen = false }
+            if (deviceListOpen && loggedIn) {
+                DeviceSessionsDialog(api, ::sessionExpired) { deviceListOpen = false }
             }
             taskBoardId?.takeIf { loggedIn }?.let { id ->
-                TaskFromSourceDialog(api, TodoSource(boardId = id), ::sessionExpired) { taskBoardId = null }
+                LinkedTaskDialog(api, TodoSource(boardId = id), ::sessionExpired) { taskBoardId = null }
+            }
+            shareBoardId?.takeIf { loggedIn }?.let { id ->
+                ShareBoardDialog(api, id, ::sessionExpired, onClose = { shareBoardId = null }) { room ->
+                    shareBoardId = null
+                    openChatRoom(room.toUiChatRoom())
+                }
             }
             if (settingsOpen && loggedIn) {
                 SettingsDialog(
                     themeMode = themeMode,
-                    onThemeChange = { mode -> themePreference.save(mode); themeMode = mode },
+                    onThemeChange = { mode -> themeStore.save(mode); themeMode = mode },
                     profilePublic = currentMember?.let { it.visibility == "PUBLIC" },
                     savingVisibility = savingVisibility || loadingVisibility,
                     errorMessage = visibilityError,
@@ -1011,7 +1132,7 @@ fun App() {
                         AudioCallSetting(api, ::sessionExpired, callAlerts::requestPermission)
                     },
                     deviceSettings = {
-                        TextButton(onClick = { settingsOpen = false; deviceSettingsOpen = true }) { Text("내 로그인 기기") }
+                        TextButton(onClick = { settingsOpen = false; deviceListOpen = true }) { Text("내 로그인 기기") }
                         if (requestPush != null) {
                             TextButton(onClick = requestPush) { Text("채팅·할 일 푸시 알림 허용") }
                         }
@@ -1019,13 +1140,13 @@ fun App() {
                     onMemos = { settingsOpen = false; navigation.openScreen(Screen.Memos) },
                     onPassword = { settingsOpen = false; features.add(FeatureRoute.Password) },
                     onAdmin = if (currentMember?.role == "ADMIN") ({ settingsOpen = false; features.add(FeatureRoute.Web(EmbeddedPage.ADMIN)) }) else null,
-                    onWithdrawal = { settingsOpen = false; confirmingWithdrawal = true },
+                    onWithdrawal = { settingsOpen = false; withdrawDialogOpen = true },
                     onDismiss = { settingsOpen = false },
                     onLogout = {
                         settingsOpen = false
                         scope.launch {
                             if (devicePushToken != null) withTimeoutOrNull(2_000) {
-                                runCatching { api.unregisterPush(pushInstallation) }
+                                runCatching { api.unregisterPush(pushInstallId) }
                             }
                             runCatching { api.logout() }
                             loggedIn = false

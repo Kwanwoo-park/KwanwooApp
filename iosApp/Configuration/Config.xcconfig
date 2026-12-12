@@ -1,3 +1,5 @@
 TEAM_ID=
 BUNDLE_ID=com.kwanwoo.app
 APP_NAME=Kwanwoo APP
+
+APP_GROUP_ID=group.$(BUNDLE_ID)$(TEAM_ID)

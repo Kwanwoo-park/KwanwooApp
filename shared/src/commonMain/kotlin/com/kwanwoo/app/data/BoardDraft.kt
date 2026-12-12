@@ -3,6 +3,7 @@ package com.kwanwoo.app.data
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.Serializable
@@ -16,7 +17,7 @@ private data class DraftPhoto(val filename: String, val mediaType: String, val l
 private data class BoardSubmission(val id: String, val text: EditorText, val files: List<String>)
 
 @Serializable
-private data class SavedBoardDraft(val photos: List<DraftPhoto>, val submission: BoardSubmission? = null)
+private data class SavedBoardDraft(val photos: List<DraftPhoto>, val submission: BoardSubmission? = null, val lastShare: String? = null)
 
 private val photoName = Regex("photo-[0-9a-f-]{36}\\.(jpg|png|gif)")
 
@@ -37,6 +38,7 @@ internal class BoardDraft(private val store: EditorDraftStore, private val membe
     val directory = store.boardDirectory(memberId)
     private val key = editorDraftKey(memberId, "board-photos")
     private val saved = store.read(key)?.let { runCatching { Json.decodeFromString<SavedBoardDraft>(it) }.getOrNull() }
+    private var lastShare = saved?.lastShare
     private var pending = saved?.submission
     private val attachments = mutableStateListOf<PhotoAttachment>().apply {
         val folder = directory
@@ -56,6 +58,17 @@ internal class BoardDraft(private val store: EditorDraftStore, private val membe
         attachments.addAll(incoming.take(available))
         incoming.drop(available).forEach(PhotoAttachment::discard)
         persist()
+    }
+
+    suspend fun importShare(share: IncomingShare): String? {
+        if (lastShare == share.id) return null
+        val target = directory ?: return "사진을 보관할 수 없습니다."
+        val selection = collectPhotos(share.payload.files, MAX_ATTACHMENTS - photos.size) { file ->
+            SystemFileSystem.source(Path(share.folder, file)).buffered().use { cachePhoto(it, target) }
+        }
+        lastShare = share.id
+        add(selection.photos)
+        return selection.error ?: share.payload.error
     }
 
     fun remove(photo: PhotoAttachment) {
@@ -85,7 +98,7 @@ internal class BoardDraft(private val store: EditorDraftStore, private val membe
     private fun persist() {
         if (directory == null) return
         val savedPhotos = photos.map { DraftPhoto(it.filename, it.mediaType, it.length) }
-        val record = SavedBoardDraft(savedPhotos, pending)
+        val record = SavedBoardDraft(savedPhotos, pending, lastShare)
         store.write(key, if (savedPhotos.isEmpty()) null else Json.encodeToString(record))
     }
 }

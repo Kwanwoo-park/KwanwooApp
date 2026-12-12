@@ -66,3 +66,11 @@ Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{reg
 - Android는 Firebase에 `com.kwanwoo.app` 앱을 등록하고 빌드 시 `studyFcmAppId`, `studyFcmApiKey`, `studyFcmSenderId`, `studyFcmProjectId` Gradle 속성을 설정합니다.
 - iOS는 Xcode의 실제 번들 ID에 Push Notifications 기능과 해당 권한을 포함한 프로비저닝 프로파일을 적용합니다. Debug는 APNs 개발 환경, Release는 운영 환경에 맞춥니다.
 - 서버는 Android에 `PUSH_FCM_PROJECT_ID`와 서비스 계정 JSON 경로 `PUSH_FCM_CREDENTIALS_FILE`을 사용합니다. iOS에는 서버에서만 읽을 수 있는 `.p8` 경로 `PUSH_APNS_KEY_FILE`과 `PUSH_APNS_KEY_ID`, `PUSH_APNS_TEAM_ID`, `PUSH_APNS_TOPIC`을 설정합니다. 개발 기기에 보내려면 `PUSH_APNS_SANDBOX=true`를 사용합니다.
+
+### 시스템 공유와 할 일 위젯
+
+Android 공유 메뉴에서 사진을 선택하면 게시글 작성 화면에 첨부되고, 브라우저에서 공유한 링크는 메모 편집기로 열립니다. iOS에서는 공유 확장의 **초안 저장**을 누른 다음 앱을 열어 이어서 작성합니다. 로그인 전 받은 항목도 로그인 후 열 수 있습니다.
+
+오늘 할 일 위젯은 오늘 마감과 기한이 지난 항목을 나눠 보여 줍니다. 각 영역을 누르면 앱에서 해당 필터가 열립니다. 마지막 갱신 시각을 표시하며, 로그아웃 시 기기에 저장한 위젯 내용을 지웁니다.
+
+iOS 기기에 서명할 때는 앱, `ShareExtension`, `TodoWidget` 세 타깃에서 같은 App Group을 사용합니다. 기본값은 `group.com.kwanwoo.app`이며, 번들 ID를 변경한 경우 `Configuration/Config.xcconfig`의 `APP_GROUP_ID`와 각 타깃의 프로비저닝 프로파일을 맞춰 주세요. 두 확장의 기본 번들 ID는 `com.kwanwoo.app.share`와 `com.kwanwoo.app.todos`입니다.

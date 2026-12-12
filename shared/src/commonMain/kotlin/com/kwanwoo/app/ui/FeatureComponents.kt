@@ -143,6 +143,8 @@ internal class FeaturePagerState<T>(
         if (index >= 0) records[index] = change(records[index])
     }
 
+    fun removeAll(matches: (T) -> Boolean) { records.removeAll(matches) }
+
     suspend fun load(
         pending: Request,
         key: (T) -> Any,
@@ -201,7 +203,7 @@ internal fun <T> FeaturePager(
 }
 
 @Composable
-internal fun ConfirmFeatureAction(
+internal fun ConfirmAction(
     title: String,
     message: String? = null,
     confirmLabel: String,

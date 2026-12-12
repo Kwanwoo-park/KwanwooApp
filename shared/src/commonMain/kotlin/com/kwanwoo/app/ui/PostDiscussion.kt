@@ -1,5 +1,6 @@
 package com.kwanwoo.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,8 +47,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -56,15 +57,43 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteMember
-import com.kwanwoo.app.ui.model.Member
 import com.kwanwoo.app.ui.model.PostComment
 import com.kwanwoo.app.ui.model.PostDiscussionState
-import com.kwanwoo.app.ui.model.toUiMember
 import kotlinx.coroutines.launch
 
-private data class FavoriteMember(val member: Member, val following: Boolean)
+private data class FavoriteMember(val member: RemoteMember, val following: Boolean)
 
-internal class CommentSheetState(val discussion: PostDiscussionState) {
+internal class CommentSheetState(val discussion: PostDiscussionState, val commentId: Long? = null, val replyId: Long? = null) {
+    private var focused = false
+    var notice by mutableStateOf<String?>(null)
+        private set
+
+    suspend fun reload() {
+        discussion.reload()
+        if (focused || discussion.error != null || commentId == null) return
+        notice = null
+        if (replyId != null) discussion.showReplies(commentId)
+        val comments = discussion.comments
+        val index = comments.indexOfFirst { it.id == commentId }
+        if (index < 0) {
+            notice = "원래 댓글이 삭제되었거나 더 이상 볼 수 없습니다."
+            return
+        }
+        // Each comment has a header, its expanded replies and a divider.
+        var row = comments.take(index).sumOf { 2 + if (it.repliesExpanded) it.replies.size else 0 }
+        if (replyId != null) {
+            val parent = comments[index]
+            if (parent.repliesError != null) {
+                listState.requestScrollToItem(row)
+                return
+            }
+            val reply = parent.replies.indexOfFirst { it.id == replyId }
+            if (reply >= 0) row += reply + 1 else notice = "원래 답글이 삭제되었거나 더 이상 볼 수 없습니다."
+        }
+        listState.requestScrollToItem(row)
+        focused = true
+    }
+
     val listState = LazyListState()
     var input by mutableStateOf("")
     var replyTargetId by mutableStateOf<Long?>(null)
@@ -78,7 +107,7 @@ internal fun FavoriteBottomSheet(
     viewerEmail: String?,
     api: KwanwooApi,
     onDismiss: () -> Unit,
-    onMemberClick: (Member) -> Unit,
+    onMemberClick: (RemoteMember) -> Unit,
     onUnauthorized: () -> Unit,
 ) {
     var members by remember(postId) { mutableStateOf<List<FavoriteMember>>(emptyList()) }
@@ -91,7 +120,7 @@ internal fun FavoriteBottomSheet(
         try {
             val result = api.loadFavorites(postId)
             members = result.list.map { favorite ->
-                FavoriteMember(favorite.member.toUiMember(), result.following[favorite.id.toString()] == true)
+                FavoriteMember(favorite.member, result.following[favorite.id.toString()] == true)
             }
         } catch (exception: Exception) {
             errorMessage = exception.requestError("좋아요 목록을 불러오지 못했습니다", onUnauthorized)
@@ -135,7 +164,7 @@ internal fun FavoriteBottomSheet(
                                 ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Avatar(member.name, Modifier.size(46.dp), Color(member.color), member.profileUrl)
+                                Avatar(member.name, Modifier.size(46.dp), StudyBlue, member.profile)
                                 Text(member.name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
                             }
                             if (member.email.isNotBlank() && member.email != viewerEmail) {
@@ -165,7 +194,7 @@ internal fun CommentBottomSheet(
     val comments = discussion.comments
     val isLoading = discussion.loading
     val errorMessage = discussion.error
-    LaunchedEffect(discussion) { discussion.reload() }
+    LaunchedEffect(state) { state.reload() }
     val replyTarget = comments.firstOrNull { it.id == state.replyTargetId }
     var isSubmitting by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf<CommentAction?>(null) }
@@ -175,12 +204,13 @@ internal fun CommentBottomSheet(
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.82f).imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("댓글", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(enabled = !isLoading && !isSubmitting, onClick = { scope.launch { discussion.reload() } }) { Text("새로고침") }
+                TextButton(enabled = !isLoading && !isSubmitting, onClick = { scope.launch { state.reload() } }) { Text("새로고침") }
                 IconButton(enabled = !isSubmitting && action == null, onClick = onDismiss) {
                     Icon(Icons.Outlined.Close, "댓글 닫기")
                 }
             }
             HorizontalDivider()
+            state.notice?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 when {
                     isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -205,93 +235,101 @@ internal fun CommentBottomSheet(
                                 )
                             }
                         }
-                        items(comments, key = { it.id }) { comment ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Avatar(comment.author, Modifier.size(42.dp), imageUrl = comment.profileUrl)
-                                Column(modifier = Modifier.padding(start = 11.dp).weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        DiscussionAuthor(
-                                            name = comment.author,
-                                            email = comment.authorEmail,
-                                            profileUrl = comment.profileUrl,
-                                            enabled = !isSubmitting && action == null,
-                                            modifier = Modifier.weight(1f),
-                                            onMemberClick = onMemberClick,
-                                        )
-                                        if (isAdmin || (comment.authorEmail.isNotBlank() && comment.authorEmail == memberEmail)) {
-                                            CommentActions(enabled = !isSubmitting, onSelect = { deleting ->
-                                                actionError = null
-                                                action = CommentAction(comment.id, null, comment.body, deleting)
-                                            })
-                                        }
-                                        if (comment.authorEmail != memberEmail) {
-                                            TextButton(enabled = !isSubmitting, onClick = { onReport(comment) }) { Text("신고") }
-                                        }
-                                    }
-                                    Text(comment.body, modifier = Modifier.padding(top = 3.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton(
-                                            onClick = { state.replyTargetId = comment.id },
-                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
-                                        ) { Text("답글 달기", style = MaterialTheme.typography.labelMedium) }
-                                        if (comment.replyCount > 0) {
-                                            TextButton(
-                                                onClick = { scope.launch { discussion.toggleReplies(comment.id) } },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            ) {
-                                                Text(
-                                                    if (comment.repliesExpanded) "답글 숨기기" else "답글 ${comment.replyCount}개 모두 보기",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                )
+                        comments.forEach { comment ->
+                            item(key = "comment-${comment.id}") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .background(if (comment.id == state.commentId && state.replyId == null)
+                                            MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                        .padding(horizontal = 18.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Avatar(comment.author, Modifier.size(42.dp), imageUrl = comment.profileUrl)
+                                    Column(modifier = Modifier.padding(start = 11.dp).weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            DiscussionAuthor(
+                                                name = comment.author,
+                                                email = comment.authorEmail,
+                                                profileUrl = comment.profileUrl,
+                                                enabled = !isSubmitting && action == null,
+                                                modifier = Modifier.weight(1f),
+                                                onMemberClick = onMemberClick,
+                                            )
+                                            if (isAdmin || (comment.authorEmail.isNotBlank() && comment.authorEmail == memberEmail)) {
+                                                CommentActions(enabled = !isSubmitting, onSelect = { deleting ->
+                                                    actionError = null
+                                                    action = CommentAction(comment.id, null, comment.body, deleting)
+                                                })
+                                            }
+                                            if (comment.authorEmail != memberEmail) {
+                                                TextButton(enabled = !isSubmitting, onClick = { onReport(comment) }) { Text("신고") }
                                             }
                                         }
-                                        if (comment.repliesLoading) {
-                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        }
-                                    }
-                                    if (comment.repliesError != null) {
-                                        Text(comment.repliesError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    if (comment.repliesExpanded) {
-                                        comment.replies.forEach { reply ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                                                verticalAlignment = Alignment.Top,
-                                            ) {
-                                                Avatar(reply.author, Modifier.size(32.dp), imageUrl = reply.profileUrl)
-                                                Column(modifier = Modifier.padding(start = 8.dp).weight(1f)) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        DiscussionAuthor(
-                                                            name = reply.author,
-                                                            email = reply.authorEmail,
-                                                            profileUrl = reply.profileUrl,
-                                                            enabled = !isSubmitting && action == null,
-                                                            modifier = Modifier.weight(1f),
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            onMemberClick = onMemberClick,
-                                                        )
-                                                        if (isAdmin || reply.authorEmail == memberEmail) {
-                                                            CommentActions(enabled = !isSubmitting, onSelect = { deleting ->
-                                                                actionError = null
-                                                                action = CommentAction(comment.id, reply.id, reply.body, deleting)
-                                                            })
-                                                        }
-                                                    }
+                                        Text(comment.body, modifier = Modifier.padding(top = 3.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            TextButton(
+                                                onClick = { state.replyTargetId = comment.id },
+                                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                                            ) { Text("답글 달기", style = MaterialTheme.typography.labelMedium) }
+                                            if (comment.replyCount > 0) {
+                                                TextButton(
+                                                    onClick = { scope.launch { discussion.toggleReplies(comment.id) } },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                ) {
                                                     Text(
-                                                        "@${reply.targetAuthor} ${reply.body}",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        modifier = Modifier.padding(top = 2.dp),
+                                                        if (comment.repliesExpanded) "답글 숨기기" else "답글 ${comment.replyCount}개 모두 보기",
+                                                        style = MaterialTheme.typography.labelMedium,
                                                     )
                                                 }
                                             }
+                                            if (comment.repliesLoading) {
+                                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            }
+                                        }
+                                        if (comment.repliesError != null) {
+                                            Text(comment.repliesError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
                             }
-                            HorizontalDivider(modifier = Modifier.padding(start = 71.dp))
+                            if (comment.repliesExpanded) {
+                                items(comment.replies, key = { "reply-${it.id}" }) { reply ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .background(if (reply.id == state.replyId && comment.id == state.commentId)
+                                                MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                            .padding(start = 71.dp, end = 18.dp, top = 10.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Avatar(reply.author, Modifier.size(32.dp), imageUrl = reply.profileUrl)
+                                        Column(modifier = Modifier.padding(start = 8.dp).weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                DiscussionAuthor(
+                                                    name = reply.author,
+                                                    email = reply.authorEmail,
+                                                    profileUrl = reply.profileUrl,
+                                                    enabled = !isSubmitting && action == null,
+                                                    modifier = Modifier.weight(1f),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    onMemberClick = onMemberClick,
+                                                )
+                                                if (isAdmin || reply.authorEmail == memberEmail) {
+                                                    CommentActions(enabled = !isSubmitting, onSelect = { deleting ->
+                                                        actionError = null
+                                                        action = CommentAction(comment.id, reply.id, reply.body, deleting)
+                                                    })
+                                                }
+                                            }
+                                            Text(
+                                                "@${reply.targetAuthor} ${reply.body}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = Modifier.padding(top = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "divider-${comment.id}") { HorizontalDivider(modifier = Modifier.padding(start = 71.dp)) }
                         }
                     }
                 }

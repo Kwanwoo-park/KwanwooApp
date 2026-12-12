@@ -1,5 +1,8 @@
 package com.kwanwoo.app.ui
 
+import com.kwanwoo.app.data.BoardMatch
+import com.kwanwoo.app.data.BoardMatchCard
+import com.kwanwoo.app.data.BoardSearchGroup
 import com.kwanwoo.app.ui.model.Post
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -12,7 +15,7 @@ import kotlin.test.assertTrue
 
 class BoardSearchStateTest {
     @Test
-    fun filtersApplyOnlyOnSubmitAndResetClearsBoth() {
+    fun filtersApplyOnSubmitAndClearOnReset() {
         val search = BoardSearchState()
         assertNull(search.pager.request)
 
@@ -25,7 +28,14 @@ class BoardSearchStateTest {
         assertEquals(BoardSearchFilters("C++ & Java", savedOnly = true), search.filters)
         assertEquals(0, search.pager.request?.page)
 
+        search.showMatches(BoardSearchGroup.AUTHOR, 2)
+        assertEquals(BoardSearchGroup.AUTHOR, search.matchPage.group)
+        assertEquals(2, search.matchPage.index)
+        assertEquals("C++ & Java", search.filters.query)
+
         search.reset()
+        assertNull(search.matchPage.group)
+        assertEquals(0, search.matchPage.index)
         assertEquals("", search.input)
         assertFalse(search.savedInput)
         assertFalse(search.filters.active)
@@ -38,7 +48,7 @@ class BoardSearchStateTest {
     }
 
     @Test
-    fun bookmarkRemovalRestartsSavedSearchWithoutLosingTheFilters() = runTest {
+    fun unbookmarkRestartsSearchWithSameFilters() = runTest {
         val search = BoardSearchState()
         search.input = "스터디"
         search.savedInput = true
@@ -59,5 +69,26 @@ class BoardSearchStateTest {
         assertNull(search.findPost(7))
         assertEquals(0, search.pager.request?.page)
         assertEquals(BoardSearchFilters("스터디", savedOnly = true), search.filters)
+    }
+
+    @Test
+    fun unbookmarkInvalidatesAllGroupPageHits() {
+        val search = BoardSearchState()
+        search.savedInput = true
+        search.input = "답글"
+        search.search()
+        search.showMatches(BoardSearchGroup.REPLY, 2)
+        val page = search.matchPage
+        page.cards = listOf(BoardMatchCard(BoardSearchGroup.REPLY,
+            listOf(BoardMatch(7, "회원", "첫 답글"), BoardMatch(7, "회원", "둘째 답글")), false))
+        val detail = Post(7, "회원", "본문", emptyList(), 0, 0, "", bookmarked = true)
+        search.updatePost(7, detail) { it.copy(liked = true) }
+        assertSame(page, search.matchPage)
+        search.updatePost(7, detail) { it.copy(bookmarked = false) }
+        assertNotSame(page, search.matchPage)
+        assertNull(search.matchPage.cards)
+        assertEquals(BoardSearchGroup.REPLY, search.matchPage.group)
+        assertEquals(2, search.matchPage.index)
+        assertEquals(BoardSearchFilters("답글", true), search.filters)
     }
 }

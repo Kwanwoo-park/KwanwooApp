@@ -111,7 +111,7 @@ private fun BookReviewDetails(
             }
         }
     }
-    if (deleting) ConfirmFeatureAction(
+    if (deleting) ConfirmAction(
         "이 독후감을 삭제할까요?", confirmLabel = "삭제", onDismiss = { deleting = false }, onUnauthorized = onUnauthorized,
         action = { api.deleteBookReview(id) }, onSuccess = onDeleted,
     )

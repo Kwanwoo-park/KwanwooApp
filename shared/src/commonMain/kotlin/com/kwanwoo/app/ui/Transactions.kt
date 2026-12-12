@@ -90,7 +90,7 @@ internal fun TransactionScreen(account: String, name: String?, api: KwanwooApi, 
         }
     }
     cancel?.let { transaction ->
-        ConfirmFeatureAction(
+        ConfirmAction(
             "이 거래를 취소할까요?", "거래 금액 ${transaction.amount.groupedDigits()}원",
             confirmLabel = "거래 취소", onDismiss = { cancel = null }, onUnauthorized = onUnauthorized,
             action = { api.cancelTransaction(transaction.id) },

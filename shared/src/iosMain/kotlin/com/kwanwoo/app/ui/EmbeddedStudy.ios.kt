@@ -10,23 +10,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
 import com.kwanwoo.app.data.DownloadedStudyFile
 import com.kwanwoo.app.data.EmbeddedPage
+import com.kwanwoo.app.data.requestLimitError
 import com.kwanwoo.app.data.studyAccessCookie
+import com.kwanwoo.app.data.studyHost
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.HTTPMethod
 import platform.Foundation.NSError
 import platform.Foundation.NSHTTPCookie
+import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.popoverPresentationController
 import platform.WebKit.WKFrameInfo
+import platform.WebKit.WKAudiovisualMediaTypeNone
+import platform.WebKit.WKMediaCaptureType
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
 import platform.WebKit.WKNavigationDelegateProtocol
+import platform.WebKit.WKNavigationResponse
+import platform.WebKit.WKNavigationResponsePolicy
+import platform.WebKit.WKPermissionDecision
+import platform.WebKit.WKSecurityOrigin
 import platform.WebKit.WKNavigationTypeLinkActivated
 import platform.WebKit.WKUIDelegateProtocol
 import platform.WebKit.WKWebView
@@ -46,6 +55,10 @@ internal actual fun EmbeddedStudyContent(
         modifier = modifier,
         factory = {
             val configuration = WKWebViewConfiguration().apply {
+                if (page == EmbeddedPage.ROOFTOP) {
+                    allowsInlineMediaPlayback = true
+                    mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone
+                }
                 websiteDataStore = if (page == EmbeddedPage.GAMES && token == null) {
                     WKWebsiteDataStore.defaultDataStore()
                 } else WKWebsiteDataStore.nonPersistentDataStore()
@@ -66,20 +79,23 @@ internal actual fun EmbeddedStudyContent(
             }
         },
         update = { view ->
-            if (page == EmbeddedPage.GAMES && token != null && token != requestedToken) {
+            if (page.isGame && token != null && token != requestedToken) {
                 requestedToken = token
                 val url = NSURL.URLWithString(address)
                 if (url != null) view.setAccessCookie(url, token) { installed ->
                     if (view.navigationDelegate != null && requestedToken == token) {
                         if (!installed) actions.onSessionError("게임 로그인 세션을 갱신하지 못했습니다")
-                        else if (view.URL?.absoluteString?.let(page::permits) == true) {
-                            view.evaluateJavaScript(retryGameRecordScript, completionHandler = null)
+                        else if (page == EmbeddedPage.GAMES && view.URL?.absoluteString?.let(page::permits) == true) {
+                            view.evaluateJavaScript(retryRankingScript, completionHandler = null)
                         }
                     }
                 }
             }
         },
         onRelease = {
+            if (page == EmbeddedPage.ROOFTOP && it.URL?.absoluteString?.let(page::permits) == true) {
+                it.evaluateJavaScript(dispatchPageHide, completionHandler = null)
+            }
             it.stopLoading()
             it.navigationDelegate = null
             it.UIDelegate = null
@@ -100,12 +116,47 @@ private class StudyNavigationDelegate(
     private val page: EmbeddedPage,
     private val actions: () -> SiteCallbacks,
 ) : NSObject(), WKNavigationDelegateProtocol, WKUIDelegateProtocol {
+    private var rooftopDocument = false
+
+    @ObjCSignatureOverride
+    override fun webView(
+        webView: WKWebView, decidePolicyForNavigationResponse: WKNavigationResponse,
+        decisionHandler: (WKNavigationResponsePolicy) -> Unit,
+    ) {
+        if (decidePolicyForNavigationResponse.forMainFrame) {
+            val response = decidePolicyForNavigationResponse.response as? NSHTTPURLResponse
+            rooftopDocument = page == EmbeddedPage.ROOFTOP && response != null && response.statusCode in 200L..299L &&
+                response.URL?.absoluteString?.let(page::permits) == true
+            if (response != null) {
+                val limit = requestLimitError(response.statusCode.toInt(), response.valueForHTTPHeaderField("Retry-After"))
+                if (limit != null) {
+                    decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyCancel)
+                    actions().onLimited(limit)
+                    return
+                }
+            }
+        }
+        decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyAllow)
+    }
+
+    override fun webView(
+        webView: WKWebView, requestMediaCapturePermissionForOrigin: WKSecurityOrigin,
+        initiatedByFrame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: (WKPermissionDecision) -> Unit,
+    ) {
+        val origin = requestMediaCapturePermissionForOrigin
+        val allowed = rooftopDocument && type == WKMediaCaptureType.WKMediaCaptureTypeMicrophone &&
+            initiatedByFrame.mainFrame && origin.protocol == "https" && origin.host == studyHost && origin.port in listOf(0L, 443L) &&
+            webView.URL?.absoluteString?.let(page::permits) == true
+        decisionHandler(if (allowed) WKPermissionDecision.WKPermissionDecisionPrompt else WKPermissionDecision.WKPermissionDecisionDeny)
+    }
+
+    @ObjCSignatureOverride
     override fun webView(webView: WKWebView, decidePolicyForNavigationAction: WKNavigationAction, decisionHandler: (WKNavigationActionPolicy) -> Unit) {
         val request = decidePolicyForNavigationAction
         val url = request.request.URL?.absoluteString
         val isSubframe = request.targetFrame?.mainFrame == false
         val clicked = request.navigationType == WKNavigationTypeLinkActivated
-        val destination = if (isSubframe) url else url?.let(::embeddedNavigationUrl)
+        val destination = if (isSubframe) url else url?.let(::upgradeStudyUrl)
         val allowed = isSubframe || (destination != null && actions().permitsPage(page, destination, clicked))
         val upgrade = destination != url
         val useCurrentRequest = allowed && request.targetFrame != null && !upgrade
@@ -118,12 +169,15 @@ private class StudyNavigationDelegate(
     }
 
     @ObjCSignatureOverride
-    override fun webView(webView: WKWebView, didStartProvisionalNavigation: WKNavigation?) = actions().onLoading(true)
+    override fun webView(webView: WKWebView, didStartProvisionalNavigation: WKNavigation?) {
+        rooftopDocument = false
+        actions().onLoading(true)
+    }
 
     @ObjCSignatureOverride
     override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
         if (page == EmbeddedPage.PORTFOLIO && webView.URL?.absoluteString?.let(page::permits) == true) {
-            webView.evaluateJavaScript(portfolioSaveScript, completionHandler = null)
+            webView.evaluateJavaScript(savePdfScript, completionHandler = null)
         }
         actions().onLoading(false)
     }

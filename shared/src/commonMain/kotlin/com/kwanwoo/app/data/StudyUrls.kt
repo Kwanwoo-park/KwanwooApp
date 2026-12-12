@@ -59,8 +59,8 @@ internal fun String.profileImageUrl(): String {
     }
 }
 
-private const val STUDY_COOKIE_ATTRIBUTES = "Path=/; Secure; HttpOnly; SameSite=Strict"
+private const val COOKIE_ATTRIBUTES = "Path=/; Secure; HttpOnly; SameSite=Strict"
 
-internal fun studyAccessCookie(token: String): String = "access_token=$token; $STUDY_COOKIE_ATTRIBUTES"
+internal fun studyAccessCookie(token: String): String = "access_token=$token; $COOKIE_ATTRIBUTES"
 
-internal fun expiredStudyCookie(name: String): String = "$name=; $STUDY_COOKIE_ATTRIBUTES; Max-Age=0"
+internal fun expiredStudyCookie(name: String): String = "$name=; $COOKIE_ATTRIBUTES; Max-Age=0"

@@ -6,7 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-internal actual fun rememberThemePreference(): ThemePreference {
+internal actual fun rememberThemeStore(): ThemePreference {
     val context = LocalContext.current.applicationContext
     return remember(context) {
         val preferences = context.getSharedPreferences("kwanwoo_app_settings", Context.MODE_PRIVATE)

@@ -5,7 +5,7 @@ import androidx.compose.runtime.remember
 import platform.Foundation.NSUserDefaults
 
 @Composable
-internal actual fun rememberThemePreference(): ThemePreference = remember {
+internal actual fun rememberThemeStore(): ThemePreference = remember {
     val preferences = NSUserDefaults.standardUserDefaults
     ThemePreference(
         read = { preferences.stringForKey("theme_mode") },

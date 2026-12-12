@@ -56,22 +56,13 @@ data class PostReply(
     val authorEmail: String = "",
 )
 
-data class Member(
-    val name: String,
-    val color: Long,
-    val profileUrl: String = "",
-    val email: String = "",
-)
-
 data class ChatRoom(
     val roomId: String,
     val name: String,
     val message: String,
     val time: String,
     val unread: Int,
-    val color: Long,
-    val profileUrl: String = "",
-    val participants: List<Member> = emptyList(),
+    val participants: List<RemoteMember> = emptyList(),
 )
 
 data class ChatMessage(
@@ -89,6 +80,7 @@ data class ChatMessage(
     val censored: Boolean = false,
     val editedByAdmin: Boolean = false,
     val author: RemoteMember? = null,
+    val sharedBoardId: Long? = null,
 )
 
 data class Account(

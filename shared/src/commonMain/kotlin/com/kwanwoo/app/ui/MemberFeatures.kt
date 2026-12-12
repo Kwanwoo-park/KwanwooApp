@@ -63,7 +63,7 @@ internal class VerificationWindow(seconds: Long) {
 }
 
 @Composable
-internal fun verificationSecondsLeft(window: VerificationWindow?): Long {
+internal fun countdownSeconds(window: VerificationWindow?): Long {
     var remaining by remember(window) { mutableStateOf(window?.remaining() ?: 0L) }
     LaunchedEffect(window) {
         while (window != null && remaining > 0) {
@@ -101,9 +101,9 @@ internal fun PasswordScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
-    val codeSeconds = verificationSecondsLeft(codeWindow)
-    val cooldown = verificationSecondsLeft(resendWindow)
-    val verified = verificationSecondsLeft(verifiedWindow) > 0
+    val codeSeconds = countdownSeconds(codeWindow)
+    val cooldown = countdownSeconds(resendWindow)
+    val verified = countdownSeconds(verifiedWindow) > 0
     val normalizedEmail = email.trim()
 
     fun runStep(fallback: String, operation: suspend () -> Unit) {

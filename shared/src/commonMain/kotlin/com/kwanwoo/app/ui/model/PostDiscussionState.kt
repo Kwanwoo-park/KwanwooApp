@@ -13,7 +13,7 @@ import kotlinx.coroutines.sync.withLock
 internal class PostDiscussionState(
     private val api: KwanwooApi,
     private val postId: Long,
-    private val onCommentCountChanged: ((Int) -> Int) -> Unit,
+    private val updateCommentCount: ((Int) -> Int) -> Unit,
     private val onUnauthorized: () -> Unit,
 ) {
     private val entries = mutableStateListOf<PostComment>()
@@ -57,8 +57,16 @@ internal class PostDiscussionState(
 
     suspend fun toggleReplies(commentId: Long) {
         val current = entries.firstOrNull { it.id == commentId } ?: return
-        if (current.repliesExpanded || current.repliesLoading || current.replies.isNotEmpty()) {
-            updateComment(commentId) { it.copy(repliesExpanded = !it.repliesExpanded, repliesError = null) }
+        if (current.repliesExpanded) {
+            updateComment(commentId) { it.copy(repliesExpanded = false, repliesError = null) }
+        } else showReplies(commentId)
+    }
+
+    suspend fun showReplies(commentId: Long) {
+        val current = entries.firstOrNull { it.id == commentId } ?: return
+        if (current.repliesExpanded && current.repliesError == null) return
+        if (current.repliesLoading || current.replies.isNotEmpty()) {
+            updateComment(commentId) { it.copy(repliesExpanded = true, repliesError = null) }
             return
         }
 
@@ -100,7 +108,7 @@ internal class PostDiscussionState(
             if (replyId == null) {
                 api.deleteComment(postId, commentId)
                 entries.removeAll { it.id == commentId }
-                onCommentCountChanged { (it - 1).coerceAtLeast(0) }
+                updateCommentCount { (it - 1).coerceAtLeast(0) }
             } else {
                 replyRequest(commentId).withLock {
                     api.deleteReply(replyId)
@@ -158,7 +166,7 @@ internal class PostDiscussionState(
         }
         entries.clear()
         entries.addAll(refreshed)
-        onCommentCountChanged { response.totalCount.toInt() }
+        updateCommentCount { response.totalCount.toInt() }
     }
 
     private suspend fun refreshReplies(commentId: Long, expand: Boolean = false) = replyRequest(commentId).withLock {

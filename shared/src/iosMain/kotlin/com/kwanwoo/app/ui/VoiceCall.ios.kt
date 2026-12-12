@@ -6,7 +6,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
+import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.isLocalizedDenial
+import com.kwanwoo.app.data.requestLimitError
 import com.kwanwoo.app.data.studyAccessCookie
 import com.kwanwoo.app.data.studyHost
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -39,7 +41,7 @@ import platform.darwin.NSObject
 @OptIn(ExperimentalForeignApi::class)
 @Composable
 internal actual fun CallWebContent(
-    url: String, token: String, modifier: Modifier, onReady: () -> Unit, onError: (String) -> Unit,
+    url: String, token: String, modifier: Modifier, onReady: () -> Unit, onError: (ApiException) -> Unit,
     keepGameSession: Boolean,
 ) {
     val ready by rememberUpdatedState(onReady)
@@ -65,11 +67,11 @@ internal actual fun CallWebContent(
                     configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
                         if (navigationDelegate != null) loadRequest(NSURLRequest.requestWithURL(address))
                     }
-                } else failed("통화 인증을 준비하지 못했습니다")
+                } else failed(ApiException("통화 인증을 준비하지 못했습니다"))
             }
         },
         onRelease = { view ->
-            if (isVoicePage(view.URL?.absoluteString, url)) view.evaluateJavaScript(closeVoicePage, completionHandler = null)
+            if (isVoicePage(view.URL?.absoluteString, url)) view.evaluateJavaScript(dispatchPageHide, completionHandler = null)
             view.stopLoading()
             view.navigationDelegate = null
             view.UIDelegate = null
@@ -79,15 +81,15 @@ internal actual fun CallWebContent(
 
 @OptIn(ExperimentalForeignApi::class)
 private class VoicePageDelegate(
-    private val intendedUrl: String, private val ready: () -> Unit, private val failed: (String) -> Unit,
+    private val intendedUrl: String, private val ready: () -> Unit, private val failed: (ApiException) -> Unit,
 ) : NSObject(), WKNavigationDelegateProtocol, WKUIDelegateProtocol {
-    private var showingAccessDenial = false
+    private var showsDenialPage = false
 
     override fun webView(webView: WKWebView, decidePolicyForNavigationAction: WKNavigationAction, decisionHandler: (WKNavigationActionPolicy) -> Unit) {
         val target = decidePolicyForNavigationAction.request.URL?.absoluteString
         val allowed = isVoicePage(target, intendedUrl)
         decisionHandler(if (allowed) WKNavigationActionPolicy.WKNavigationActionPolicyAllow else WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
-        if (!allowed && decidePolicyForNavigationAction.targetFrame?.mainFrame == true) failed("채팅방 인증을 갱신해 주세요")
+        if (!allowed && decidePolicyForNavigationAction.targetFrame?.mainFrame == true) failed(ApiException("채팅방 인증을 갱신해 주세요"))
     }
 
     override fun webView(
@@ -97,24 +99,28 @@ private class VoicePageDelegate(
     ) {
         if (decidePolicyForNavigationResponse.forMainFrame) {
             val response = decidePolicyForNavigationResponse.response as? NSHTTPURLResponse
-            val language = response?.allHeaderFields?.entries
-                ?.firstOrNull { (it.key as? String)?.equals("Content-Language", ignoreCase = true) == true }
-                ?.value as? String
-            showingAccessDenial = response != null && isVoicePage(response.URL?.absoluteString, intendedUrl) &&
+            val language = response?.valueForHTTPHeaderField("Content-Language")
+            showsDenialPage = response != null && isVoicePage(response.URL?.absoluteString, intendedUrl) &&
                 isLocalizedDenial(response.statusCode.toInt(), response.MIMEType, language)
+            if (response != null && response.statusCode >= 400 && !showsDenialPage) {
+                decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyCancel)
+                failed(requestLimitError(response.statusCode.toInt(), response.valueForHTTPHeaderField("Retry-After"))
+                    ?: ApiException("통화 서버에 연결하지 못했습니다"))
+                return
+            }
         }
         decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyAllow)
     }
 
     override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
         if (isVoicePage(webView.URL?.absoluteString, intendedUrl)) {
-            if (!showingAccessDenial) webView.evaluateJavaScript(voicePageStyle, completionHandler = null)
+            if (!showsDenialPage) webView.evaluateJavaScript(voicePageStyle, completionHandler = null)
             ready()
         }
     }
 
     override fun webView(webView: WKWebView, didFailProvisionalNavigation: WKNavigation?, withError: NSError) {
-        if (withError.code != -999L) failed("통화 화면을 불러오지 못했습니다")
+        if (withError.code != -999L) failed(ApiException("통화 화면을 불러오지 못했습니다"))
     }
 
     override fun webView(
@@ -127,7 +133,7 @@ private class VoicePageDelegate(
             WKMediaCaptureType.WKMediaCaptureTypeMicrophone,
             WKMediaCaptureType.WKMediaCaptureTypeCameraAndMicrophone,
         )
-        val allowed = !showingAccessDenial && initiatedByFrame.mainFrame && callMedia &&
+        val allowed = !showsDenialPage && initiatedByFrame.mainFrame && callMedia &&
             origin.protocol == "https" && origin.host == studyHost && origin.port in listOf(0L, 443L) &&
             isVoicePage(webView.URL?.absoluteString, intendedUrl)
         decisionHandler(if (allowed) WKPermissionDecision.WKPermissionDecisionPrompt else WKPermissionDecision.WKPermissionDecisionDeny)

@@ -6,16 +6,19 @@ import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
+import io.ktor.http.Url
 import kotlinx.serialization.Serializable
 
 private val roomIdentifier = Regex("[a-zA-Z0-9_-]{1,128}")
 
-internal fun roomIdFromInvitation(text: String): String? {
+internal fun roomIdFromInvite(text: String): String? {
     val value = text.trim()
     if (roomIdentifier.matches(value)) return value
-    val url = studyUrl(value)?.takeIf { it.encodedPath == "/chat/chatRoom" } ?: return null
-    return url.parameters["roomId"]?.takeIf(roomIdentifier::matches)
+    return studyUrl(value)?.let(::chatRoomId)
 }
+
+internal fun chatRoomId(url: Url): String? =
+    url.takeIf { it.encodedPath == "/chat/chatRoom" }?.parameters?.get("roomId")?.takeIf(roomIdentifier::matches)
 
 internal fun chatRoomWebUrl(roomId: String, acceptCallId: String? = null): String {
     require(roomIdentifier.matches(roomId))
@@ -27,6 +30,20 @@ internal fun chatRoomWebUrl(roomId: String, acceptCallId: String? = null): Strin
 
 @Serializable
 internal data class CreatedRoom(val result: Long, val roomId: String? = null)
+
+@Serializable
+private data class ShareReceipt(val id: String, val result: Long)
+
+@Serializable
+private data class BoardShareRequest(val id: String, val roomId: String, val boardId: Long)
+
+internal suspend fun KwanwooApi.shareBoard(boardId: Long, roomId: String, messageId: String) {
+    val receipt = authorizedPost("/api/chat/message/share-board", BoardShareRequest(messageId, roomId, boardId)).body<ShareReceipt>()
+    if (receipt.result != 1L || receipt.id != messageId) throw ApiException("게시글 공유를 확인하지 못했습니다.")
+}
+
+internal suspend fun KwanwooApi.sharedPreviews(ids: List<Long>): List<BoardPreview> =
+    authorizedRequest("/api/board/shared-previews") { parameter("ids", ids.joinToString(",")) }.body()
 
 @Serializable
 internal data class ChatParticipant(val name: String, val email: String, val profile: String? = null, val me: Boolean = false)
@@ -51,6 +68,18 @@ internal suspend fun KwanwooApi.setRoomMembership(roomId: String, join: Boolean)
 internal suspend fun KwanwooApi.loadRoomDetails(roomId: String): ChatRoomDetails {
     require(roomIdentifier.matches(roomId))
     return authorizedGet("/api/chat/rooms/$roomId/details").body()
+}
+
+internal suspend fun KwanwooApi.openAdminRoom(roomId: String): RemoteChatRoom =
+    loadChatRooms().firstOrNull { it.roomId == roomId } ?: joinRoom(roomId)
+
+internal suspend fun KwanwooApi.joinRoom(roomId: String): RemoteChatRoom {
+    setRoomMembership(roomId, join = true)
+    val details = loadRoomDetails(roomId)
+    val others = details.participants.filterNot { it.me }.map {
+        RemoteMember(name = it.name, email = it.email, profile = it.profile.orEmpty())
+    }
+    return RemoteChatRoom(roomId = details.roomId, name = details.name, participants = others)
 }
 
 internal suspend fun KwanwooApi.loadRoomImages(roomId: String, cursor: Long?): ChatRoomImages =
@@ -110,8 +139,8 @@ internal suspend fun KwanwooApi.rejectIncomingCall(callId: String) {
     authorizedRequest("/api/chat/audio/$callId/reject", HttpMethod.Post)
 }
 
-internal suspend fun KwanwooApi.loadCallAlertSetting(): AudioCallPreference =
+internal suspend fun KwanwooApi.callAlertSetting(): AudioCallPreference =
     authorizedGet("/api/chat/audio/preference").body()
 
-internal suspend fun KwanwooApi.setCallAlertSetting(enabled: Boolean): AudioCallPreference =
+internal suspend fun KwanwooApi.setCallAlerts(enabled: Boolean): AudioCallPreference =
     authorizedRequest("/api/chat/audio/preference", HttpMethod.Patch) { setBody(AudioCallPreference(enabled)) }.body()

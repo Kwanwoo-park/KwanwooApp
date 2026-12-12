@@ -46,12 +46,13 @@ import com.kwanwoo.app.data.absoluteServerUrl
 import com.kwanwoo.app.data.chatRoomWebUrl
 import com.kwanwoo.app.data.createGroupChat
 import com.kwanwoo.app.data.createRoomPoll
-import com.kwanwoo.app.data.loadCallAlertSetting
+import com.kwanwoo.app.data.joinRoom
+import com.kwanwoo.app.data.callAlertSetting
 import com.kwanwoo.app.data.loadRoomDetails
 import com.kwanwoo.app.data.loadRoomImages
 import com.kwanwoo.app.data.loadRoomPolls
-import com.kwanwoo.app.data.roomIdFromInvitation
-import com.kwanwoo.app.data.setCallAlertSetting
+import com.kwanwoo.app.data.roomIdFromInvite
+import com.kwanwoo.app.data.setCallAlerts
 import com.kwanwoo.app.data.setRoomMembership
 import com.kwanwoo.app.data.voteInRoomPoll
 import kotlinx.coroutines.CancellationException
@@ -66,7 +67,7 @@ internal fun RoomMembershipDialog(
     var input by remember(joining) { mutableStateOf("") }
     var busy by remember(joining) { mutableStateOf(false) }
     var error by remember(joining) { mutableStateOf<String?>(null) }
-    val roomId = if (joining) roomIdFromInvitation(input) else null
+    val roomId = if (joining) roomIdFromInvite(input) else null
     val valid = if (joining) roomId != null else input.isNotBlank()
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -84,9 +85,7 @@ internal fun RoomMembershipDialog(
                     error = null
                     try {
                         val room = if (joining && roomId != null) {
-                            api.setRoomMembership(roomId, join = true)
-                            val details = api.loadRoomDetails(roomId)
-                            RemoteChatRoom(details.roomId, details.name)
+                            api.joinRoom(roomId)
                         } else {
                             val name = input.trim()
                             val before = api.loadChatRooms().mapTo(mutableSetOf()) { it.roomId }
@@ -117,9 +116,34 @@ internal fun RoomMembershipDialog(
 
 internal enum class RoomFeature(val label: String) { DETAILS("참여자"), POLLS("일정 투표"), PHOTOS("주고받은 사진") }
 
+internal class RoomActivity {
+    var members by mutableIntStateOf(0)
+        private set
+    var photos by mutableIntStateOf(0)
+        private set
+    var polls by mutableIntStateOf(0)
+    var removed by mutableStateOf(emptySet<String>())
+        private set
+
+    fun posted(type: String) {
+        when (type) {
+            "ENTER", "QUIT" -> members++
+            "IMAGE" -> photos++
+        }
+    }
+
+    fun removeMessage(id: String) { removed = removed + id }
+
+    fun reconnected() {
+        members++
+        photos++
+        polls++
+    }
+}
+
 @Composable
 internal fun RoomFeaturesScreen(
-    api: KwanwooApi, roomId: String, roomName: String, initial: RoomFeature, pollRevision: Int,
+    api: KwanwooApi, roomId: String, roomName: String, initial: RoomFeature, activity: RoomActivity,
     onBack: () -> Unit, onShare: (String) -> Unit, onCall: () -> Unit, onLeave: () -> Unit,
     onMember: (RemoteMember) -> Unit, onUnauthorized: () -> Unit,
 ) {
@@ -134,12 +158,12 @@ internal fun RoomFeaturesScreen(
             RoomFeature.entries.forEach { feature -> FilterChip(tab == feature, { tab = feature }, label = { Text(feature.label) }) }
         }
         when (tab) {
-            RoomFeature.DETAILS -> RoomDetails(api, roomId, onShare, onCall, { leaving = true }, onMember, onUnauthorized)
-            RoomFeature.POLLS -> RoomPolls(api, roomId, pollRevision to localPollRevision, onUnauthorized)
-            RoomFeature.PHOTOS -> RoomPhotos(api, roomId, onUnauthorized)
+            RoomFeature.DETAILS -> RoomDetails(api, roomId, activity.members, onShare, onCall, { leaving = true }, onMember, onUnauthorized)
+            RoomFeature.POLLS -> RoomPolls(api, roomId, activity.polls to localPollRevision, onUnauthorized)
+            RoomFeature.PHOTOS -> RoomPhotos(api, roomId, activity, onUnauthorized)
         }
     }
-    if (leaving) ConfirmFeatureAction(
+    if (leaving) ConfirmAction(
         "이 채팅방에서 나갈까요?",
         "마지막 참여자가 나가면 채팅방과 메시지가 삭제됩니다.",
         confirmLabel = "나가기", onDismiss = { leaving = false }, onUnauthorized = onUnauthorized,
@@ -150,13 +174,13 @@ internal fun RoomFeaturesScreen(
 
 @Composable
 private fun RoomDetails(
-    api: KwanwooApi, roomId: String, onShare: (String) -> Unit, onCall: () -> Unit, onLeave: () -> Unit,
+    api: KwanwooApi, roomId: String, memberRevision: Int, onShare: (String) -> Unit, onCall: () -> Unit, onLeave: () -> Unit,
     onMember: (RemoteMember) -> Unit, onUnauthorized: () -> Unit,
 ) {
     var details by remember(roomId) { mutableStateOf<ChatRoomDetails?>(null) }
     var error by remember(roomId) { mutableStateOf<String?>(null) }
     var retry by remember(roomId) { mutableIntStateOf(0) }
-    LaunchedEffect(roomId, retry) {
+    LaunchedEffect(roomId, memberRevision, retry) {
         error = null
         try {
             details = api.loadRoomDetails(roomId)
@@ -196,7 +220,7 @@ private fun RoomDetails(
 }
 
 @Composable
-internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNotificationPermission: (() -> Unit)? = null) {
+internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, requestCallAlerts: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -205,7 +229,7 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNot
     LaunchedEffect(api, retry) {
         try {
             error = null
-            enabled = api.loadCallAlertSetting().enabled
+            enabled = api.callAlertSetting().enabled
         } catch (exception: Exception) {
             error = exception.requestError("통화 알림 설정을 불러오지 못했습니다", onUnauthorized)
         }
@@ -216,8 +240,8 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNot
         error = null
         scope.launch {
             try {
-                enabled = api.setCallAlertSetting(value).enabled
-                if (enabled == true) onNotificationPermission?.invoke()
+                enabled = api.setCallAlerts(value).enabled
+                if (enabled == true) requestCallAlerts?.invoke()
             } catch (exception: Exception) {
                 error = exception.requestError("통화 알림 설정을 바꾸지 못했습니다", onUnauthorized)
             } finally {
@@ -226,30 +250,38 @@ internal fun AudioCallSetting(api: KwanwooApi, onUnauthorized: () -> Unit, onNot
         }
     }
     PreferenceSwitch("통화 알림", enabled, !busy, "허용", "미허용", ::change)
-    if (enabled == true && onNotificationPermission != null) {
-        TextButton(onClick = onNotificationPermission) { Text("기기 통화 알림 허용") }
+    if (enabled == true && requestCallAlerts != null) {
+        TextButton(onClick = requestCallAlerts) { Text("기기 통화 알림 허용") }
     }
     FeatureError(error) { retry++ }
 }
 
 @Composable
-private fun RoomPhotos(api: KwanwooApi, roomId: String, onUnauthorized: () -> Unit) {
+private fun RoomPhotos(api: KwanwooApi, roomId: String, activity: RoomActivity, onUnauthorized: () -> Unit) {
     var revision by remember(roomId) { mutableIntStateOf(0) }
     val cursors = remember(roomId, revision) { mutableMapOf<Int, Long>() }
-    var loaded by remember(roomId, revision) { mutableStateOf(emptyList<ChatRoomImage>()) }
-    var preview by remember(roomId) { mutableStateOf<ChatPhotoSelection?>(null) }
-    TextButton(onClick = { revision++ }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("사진 새로고침") }
-    FeaturePager(remember(roomId, revision) { FeaturePagerState() }, "주고받은 사진이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
+    val pager = remember(roomId, revision) { FeaturePagerState<ChatRoomImage>() }
+    var seenRevision by remember(roomId) { mutableIntStateOf(activity.photos) }
+    var preview by remember(roomId, activity.removed) { mutableStateOf<ChatPhotoSelection?>(null) }
+    LaunchedEffect(pager, activity.removed) { pager.removeAll { it.messageId in activity.removed } }
+    TextButton(onClick = { seenRevision = activity.photos; revision++ }, modifier = Modifier.padding(horizontal = 16.dp)) {
+        Text(if (seenRevision != activity.photos) "사진 목록 변경 · 새로고침" else "사진 새로고침")
+    }
+    FeaturePager(pager, "주고받은 사진이 없습니다", onUnauthorized, key = { it.id }, load = { page ->
         val response = api.loadRoomImages(roomId, cursors[page])
         val next = response.nextCursor?.takeIf { it != cursors[page] }?.let {
             cursors[page + 1] = it
             page + 1
         }
-        FeatureItems(response.images, next)
-    }, onLoaded = { loaded = it }) { photo ->
+        FeatureItems(response.images.filterNot { it.messageId in activity.removed }, next)
+    }) { photo ->
         Row(
             Modifier.fillMaxWidth().clickable {
-                preview = ChatPhotoSelection(loaded.map { it.imgSrc.absoluteServerUrl() }, loaded.indexOfFirst { it.id == photo.id })
+                val loaded = pager.entries
+                val index = loaded.indexOfFirst { it.id == photo.id }
+                if (index >= 0 && photo.messageId !in activity.removed) {
+                    preview = ChatPhotoSelection(loaded.map { it.imgSrc.absoluteServerUrl() }, index)
+                }
             }.padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {

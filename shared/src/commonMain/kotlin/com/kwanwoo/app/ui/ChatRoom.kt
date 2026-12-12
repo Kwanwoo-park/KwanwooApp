@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -58,7 +59,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.data.ApiException
+import com.kwanwoo.app.data.ChatAccountSuspended
+import com.kwanwoo.app.data.CENSORED_CHAT_TEXT
 import com.kwanwoo.app.data.ChatMessageChange
+import com.kwanwoo.app.data.ChatRoomEvent
+import com.kwanwoo.app.data.ChatComposer
+import com.kwanwoo.app.data.ChatInput
+import com.kwanwoo.app.data.rememberDraftStore
 import com.kwanwoo.app.data.ChatMessageLoadResponse
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.nextPageIndex
@@ -70,13 +77,17 @@ import com.kwanwoo.app.data.ReportTarget
 import com.kwanwoo.app.data.ReportTargetType
 import com.kwanwoo.app.data.SendChatMessageRequest
 import com.kwanwoo.app.data.absoluteServerUrl
+import com.kwanwoo.app.data.BoardPreview
 import com.kwanwoo.app.data.confirmChatMessage
+import com.kwanwoo.app.data.RECONNECT_DELAY_MS
+import com.kwanwoo.app.data.retryDelayMillis
 import com.kwanwoo.app.data.deleteChatMessage
 import com.kwanwoo.app.data.editChatMessage
 import com.kwanwoo.app.data.loadChatPage
 import com.kwanwoo.app.data.loadChatReference
 import com.kwanwoo.app.data.loadMissedChat
 import com.kwanwoo.app.data.observeChat
+import com.kwanwoo.app.data.prepareChatText
 import com.kwanwoo.app.data.rememberPhotoPicker
 import com.kwanwoo.app.data.serverLocalTime
 import com.kwanwoo.app.data.setChatPresence
@@ -84,11 +95,16 @@ import com.kwanwoo.app.data.uploadChatPhotos
 import com.kwanwoo.app.ui.model.ChatMessage
 import com.kwanwoo.app.ui.model.ChatRoom
 import com.kwanwoo.app.ui.model.availableActions
+import com.kwanwoo.app.ui.model.withChange
+import io.ktor.util.date.GMTDate
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -96,59 +112,72 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalUuidApi::class)
 @Composable
 internal fun ChatRoomScreen(
     room: ChatRoom,
     api: KwanwooApi,
     email: String?,
+    memberId: Long,
     isAdmin: Boolean,
     appInForeground: Boolean,
-    initialReferenceId: String? = null,
+    startMessageId: String? = null,
     onBack: () -> Unit,
     onLeave: () -> Unit,
     onShare: (String) -> Unit,
+    onOpenBoard: (Long) -> Unit,
     onVoiceCall: () -> Unit,
     onMember: (RemoteMember) -> Unit,
     onReport: (ReportTarget) -> Unit,
     onUnauthorized: () -> Unit,
+    onSuspended: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val messages = remember(room.roomId) { mutableStateMapOf<String, ChatMessage>() }
+    val boardPreviews = rememberBoardPreviews(api, room.roomId, messages, appInForeground, onUnauthorized)
+    val hiddenIds = remember(room.roomId) { mutableSetOf<String>() }
+    val pendingChanges = remember(room.roomId) { mutableMapOf<String, ChatMessageChange>() }
     val loadingMessages = remember(room.roomId) { Mutex() }
     var send by remember(room.roomId) { mutableStateOf<(suspend (SendChatMessageRequest) -> Unit)?>(null) }
-    var pending by remember(room.roomId) { mutableStateOf<SendChatMessageRequest?>(null) }
+    val store = rememberDraftStore()
+    val composer = remember(store, memberId, room.roomId) { ChatComposer(store, memberId, room.roomId) }
     var pendingPhoto by remember(room.roomId) { mutableStateOf<SendChatMessageRequest?>(null) }
-    var input by remember(room.roomId) { mutableStateOf("") }
+    val input = composer.value.text
     var sending by remember(room.roomId) { mutableStateOf(false) }
+    var sendJob by remember(room.roomId) { mutableStateOf<Job?>(null) }
     var connectionError by remember(room.roomId) { mutableStateOf<String?>(null) }
     var actionError by remember(room.roomId) { mutableStateOf<String?>(null) }
     var mutationError by remember(room.roomId) { mutableStateOf<String?>(null) }
     var retry by remember(room.roomId) { mutableIntStateOf(0) }
     var roomFeature by remember(room.roomId) { mutableStateOf<RoomFeature?>(null) }
-    var pollRevision by remember(room.roomId) { mutableIntStateOf(0) }
+    val roomActivity = remember(room.roomId) { RoomActivity() }
     var nextPage by remember(room.roomId) { mutableStateOf<Int?>(null) }
     var didLoad by remember(room.roomId) { mutableStateOf(false) }
     var loadingOlder by remember(room.roomId) { mutableStateOf(false) }
     var editing by remember(room.roomId) { mutableStateOf<ChatMessage?>(null) }
     var deleting by remember(room.roomId) { mutableStateOf<Pair<ChatMessage, Boolean>?>(null) }
     var updating by remember(room.roomId) { mutableStateOf(false) }
-    var replyTargetId by remember(room.roomId) { mutableStateOf<String?>(null) }
-    var referenceId by remember(room.roomId, initialReferenceId) { mutableStateOf(initialReferenceId) }
+    val replyTargetId = composer.value.replyId
+    var referenceId by remember(room.roomId, startMessageId) { mutableStateOf(startMessageId) }
     var searching by remember(room.roomId) { mutableStateOf(false) }
+    val searchState = remember(room.roomId) { ChatSearchState() }
     var taskMessage by remember(room.roomId) { mutableStateOf<String?>(null) }
     var referenceError by remember(referenceId) { mutableStateOf<String?>(null) }
-    var highlightedReference by remember(room.roomId) { mutableStateOf<String?>(null) }
-    var preview by remember(room.roomId) { mutableStateOf<ChatPhotoSelection?>(null) }
+    var highlightedId by remember(room.roomId) { mutableStateOf<String?>(null) }
+    var preview by remember(room.roomId) { mutableStateOf<Pair<String, Int>?>(null) }
     var unseenMessages by remember(room.roomId) { mutableIntStateOf(0) }
-    val presenceStarted = remember(room.roomId, appInForeground) { CompletableDeferred<TimeMark?>() }
+    var lastReadAt by remember(room.roomId) { mutableStateOf<Instant?>(null) }
+    val pageLoaded = remember(room.roomId, appInForeground) { CompletableDeferred<Unit>() }
+    val readSignals = remember(room.roomId, appInForeground) { Channel<Unit>(Channel.CONFLATED) }
     var serverClock by remember(room.roomId, appInForeground) { mutableStateOf<ChatServerClock?>(null) }
-    val ordered = messages.values.sortedWith(chatMessageOrder)
+    val ordered by remember(messages) { derivedStateOf { messages.values.sortedWith(chatMessageOrder) } }
+    val unread = remember(ordered, lastReadAt) { firstUnreadId(ordered, lastReadAt) }
     val replyTarget = replyTargetId?.let(messages::get)?.takeUnless { it.deleted }
+    val quoteRemoved = replyTargetId in hiddenIds || messages[replyTargetId]?.deleted == true
+    LaunchedEffect(replyTargetId, quoteRemoved) {
+        if (quoteRemoved) composer.update(composer.value.copy(replyId = null))
+    }
     val photos = remember(room.roomId) { mutableStateListOf<PhotoAttachment>() }
     val pickPhotos = rememberPhotoPicker(MAX_ATTACHMENTS - photos.size) { selection ->
         val available = if (sending || pendingPhoto != null) 0 else MAX_ATTACHMENTS - photos.size
@@ -166,28 +195,49 @@ internal fun ChatRoomScreen(
 
     fun atLatestMessage(): Boolean = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
 
-    fun merge(page: ChatMessageLoadResponse, announce: Boolean = false) {
-        val newMessages = if (announce && didLoad) page.message.count { message ->
-            message.id !in messages && (message.type == "TALK" || message.type == "IMAGE") &&
-                message.status != "DELETED_FOR_ALL" && message.member?.email != email
-        } else 0
-        val keepAtLatest = atLatestMessage() && roomFeature == null
-        page.message.forEach { message ->
-            messages[message.id] = message.toChatMessage(email, page.img[message.id].orEmpty().map { it.imgSrc })
-        }
-        if (newMessages > 0) {
-            if (keepAtLatest) listState.requestScrollToItem(0) else unseenMessages += newMessages
+    fun confirmOwn(message: ChatMessage) {
+        if (!message.mine) return
+        if (composer.confirm(message.id)) {
+            actionError = null
+        } else if (pendingPhoto?.id == message.id) {
+            clearPhotoDraft()
+            actionError = null
         }
     }
 
-    suspend fun loadLatest(presenceTime: TimeMark? = null, announce: Boolean = false) = loadingMessages.withLock {
-        val page = api.loadChatPage(room.roomId)
-        if (presenceTime != null) {
-            page.lastReadAt?.let(::serverLocalTime)?.let { serverClock = ChatServerClock(it, presenceTime) }
+    fun merge(page: ChatMessageLoadResponse, announce: Boolean = false, fromBroadcast: Boolean = false) {
+        var newMessages = 0
+        val keepAtLatest = atLatestMessage() && roomFeature == null
+        page.message.forEach { message ->
+            if (message.id in hiddenIds) return@forEach
+            val saved = message.toChatMessage(email, page.img[message.id].orEmpty().map { it.imgSrc })
+            val earlierChange = pendingChanges.remove(message.id)
+            // A creation broadcast can arrive after its edit. History already contains the current version.
+            val item = if (fromBroadcast && earlierChange != null) saved.withChange(earlierChange) else saved
+            if (announce && didLoad && item.id !in messages && !item.mine && !item.deleted &&
+                (item.type == "TALK" || item.type == "IMAGE")) {
+                newMessages++
+            }
+            messages[item.id] = item
+            confirmOwn(item)
         }
+        if (newMessages > 0) {
+            if (keepAtLatest) {
+                listState.requestScrollToItem(0)
+                readSignals.trySend(Unit)
+            } else unseenMessages += newMessages
+        }
+    }
+
+    suspend fun loadLatest(announce: Boolean = false) = loadingMessages.withLock {
+        val page = api.loadChatPage(room.roomId)
         merge(page, announce)
-        if (!didLoad) nextPage = nextPageIndex(0, page.nextCursor)
+        if (!didLoad) {
+            lastReadAt = page.lastReadAt?.let(::serverLocalTime)
+            nextPage = nextPageIndex(0, page.nextCursor)
+        }
         didLoad = true
+        pageLoaded.complete(Unit)
         page.message.maxWithOrNull(compareBy({ it.registerTime }, { it.id }))?.id
     }
 
@@ -213,26 +263,24 @@ internal fun ChatRoomScreen(
         }
     }
 
-    suspend fun applyLiveChange(change: ChatMessageChange?) {
-        val id = change?.id
-        if (change == null || id == null) {
-            loadLatest(announce = true)
-            return
-        }
-        loadingMessages.withLock {
-            val current = messages[id] ?: return@withLock
-            messages[id] = if (change.action == "DELETED_FOR_ALL") {
-                current.copy(
-                    body = change.message ?: "삭제된 메시지입니다",
-                    deleted = true,
-                    images = emptyList(),
-                )
-            } else {
-                current.copy(
-                    body = change.message ?: current.body,
-                    edited = true,
-                    editedByAdmin = change.editedByAdmin,
-                )
+    suspend fun applyRoomEvent(event: ChatRoomEvent): Unit = loadingMessages.withLock {
+        when (event) {
+            ChatRoomEvent.PollUpdated -> roomActivity.polls++
+            is ChatRoomEvent.Posted -> {
+                val item = event.message
+                // A replay must not replace a newer edit or restore a hidden message.
+                if (item.id !in messages && item.id !in hiddenIds) {
+                    roomActivity.posted(item.type)
+                    merge(ChatMessageLoadResponse(message = listOf(item)), announce = true, fromBroadcast = true)
+                }
+            }
+            is ChatRoomEvent.Changed -> {
+                val change = event.change
+                if (change.id in hiddenIds) return@withLock
+                if (change.action == "DELETED_FOR_ALL") roomActivity.removeMessage(change.id)
+                val current = messages[change.id]
+                if (current != null) messages[change.id] = current.withChange(change)
+                else if (pendingChanges[change.id]?.action != "DELETED_FOR_ALL") pendingChanges[change.id] = change
             }
         }
     }
@@ -262,8 +310,9 @@ internal fun ChatRoomScreen(
         if (!canSendDraft()) return
         sending = true
         actionError = null
-        scope.launch {
+        sendJob = scope.launch {
             val sendingPhoto = photos.isNotEmpty()
+            var sentId: String? = null
             try {
                 val request = if (sendingPhoto) {
                     pendingPhoto ?: SendChatMessageRequest(
@@ -273,36 +322,29 @@ internal fun ChatRoomScreen(
                         roomId = room.roomId,
                     ).also { pendingPhoto = it }
                 } else {
-                    val text = input.trim()
-                    val replyToId = replyTarget?.id
-                    val retryRequest = pending?.takeIf { it.message == text && it.replyToId == replyToId }
-                    val textRequest = retryRequest ?: SendChatMessageRequest(
-                        id = Uuid.random().toString(),
-                        message = text,
-                        type = "TALK",
-                        roomId = room.roomId,
-                        replyToId = replyToId,
-                    )
-                    pending = textRequest
-                    textRequest
+                    api.prepareChatText(room.roomId, input, replyTargetId, composer.value.pending).also {
+                        composer.update(composer.value.copy(pending = it))
+                    }.request
                 }
 
                 // Uploads can finish after a reconnect, so use the current connection here.
                 val transmit = send ?: throw ApiException("채팅에 다시 연결한 뒤 전송해 주세요")
+                sentId = request.id
                 transmit(request)
-                val saved = api.confirmChatMessage(request)
-                messages[saved.id] = saved.toChatMessage(email)
-                listState.requestScrollToItem(0)
-
-                if (sendingPhoto) {
-                    clearPhotoDraft()
-                } else {
-                    pending = null
-                    input = ""
-                    replyTargetId = null
+                val receipt = api.confirmChatMessage(request) {
+                    snapshotFlow { messages[request.id]?.mine == true }.first { it }
                 }
+                if (receipt != null) {
+                    val item = (messages[receipt.id] ?: receipt.toChatMessage(email)).copy(mine = true)
+                    messages[item.id] = item
+                    confirmOwn(item)
+                }
+                listState.requestScrollToItem(0)
+            } catch (exception: ChatAccountSuspended) {
+                onSuspended(exception.message.orEmpty())
             } catch (exception: Exception) {
-                actionError = exception.requestError("메시지를 보내지 못했습니다. 다시 시도해 주세요.", onUnauthorized)
+                val message = exception.requestError("메시지를 보내지 못했습니다. 다시 시도해 주세요.", onUnauthorized)
+                if (sentId?.let(messages::get)?.mine != true) actionError = message
             } finally {
                 sending = false
             }
@@ -311,19 +353,32 @@ internal fun ChatRoomScreen(
 
     LaunchedEffect(room.roomId, appInForeground) {
         if (!appInForeground) return@LaunchedEffect
+        // Activating presence marks the room read. Capture the previous read boundary first.
+        pageLoaded.await()
         var activated = false
+        var sampledClock = false
         try {
             while (true) {
+                var wait = 60_000L
                 try {
                     api.setChatPresence(room.roomId, active = true)
                     activated = true
-                    presenceStarted.complete(TimeSource.Monotonic.markNow())
+                    if (!sampledClock) {
+                        val markedAt = TimeSource.Monotonic.markNow()
+                        val sample = api.loadChatPage(room.roomId, limit = 1).lastReadAt?.let(::serverLocalTime)
+                        if (sample != null && markedAt.elapsedNow() < 2.seconds) serverClock = ChatServerClock(sample, markedAt)
+                        sampledClock = true
+                    }
                 } catch (exception: Exception) {
                     exception.requestError("채팅방 접속 상태를 갱신하지 못했습니다", onUnauthorized)
-                    presenceStarted.complete(null)
                     if (exception is ApiException && exception.statusCode in setOf(401, 403, 404)) break
+                    wait = exception.retryDelayMillis(wait)
+                    delay(wait)
+                    continue
                 }
-                delay(60_000L)
+                // Coalesce new messages and scrolls into one read update every two seconds at most.
+                delay(2_000)
+                withTimeoutOrNull(wait - 2_000) { readSignals.receive() }
             }
         } finally {
             if (activated) withContext(NonCancellable) {
@@ -343,7 +398,7 @@ internal fun ChatRoomScreen(
                 val index = messages.values.sortedWith(chatMessageOrder).indexOfFirst { it.id == id }
                 if (index >= 0) {
                     listState.requestScrollToItem(index)
-                    highlightedReference = id
+                    highlightedId = id
                 }
             }
             referenceId = null
@@ -353,41 +408,44 @@ internal fun ChatRoomScreen(
         }
     }
 
-    LaunchedEffect(room.roomId, highlightedReference) {
-        if (highlightedReference != null) {
+    LaunchedEffect(room.roomId, highlightedId) {
+        if (highlightedId != null) {
             delay(3_000)
-            highlightedReference = null
+            highlightedId = null
         }
     }
 
-    LaunchedEffect(room.roomId, roomFeature) {
+    LaunchedEffect(room.roomId, roomFeature, readSignals) {
         if (roomFeature == null) snapshotFlow { atLatestMessage() }.collect { atLatest ->
-            if (atLatest) unseenMessages = 0
+            if (atLatest && unseenMessages > 0) {
+                unseenMessages = 0
+                readSignals.trySend(Unit)
+            }
         }
     }
 
     LaunchedEffect(room.roomId, retry, appInForeground) {
         if (!appInForeground) return@LaunchedEffect
-        var backoff = 1_000L
+        var backoff = RECONNECT_DELAY_MS
         while (true) {
             try {
                 val lastSeen = messages.values.maxWithOrNull(compareBy({ it.registeredAt }, { it.id }))?.id
-                // The page carries the server-local read time from the successful presence request.
-                val presenceTime = if (serverClock == null) {
-                    withTimeoutOrNull(2_000) { presenceStarted.await() }?.takeIf { it.elapsedNow() < 2.seconds }
-                } else null
-                val latestId = loadLatest(presenceTime, announce = true)
+                val latestId = loadLatest(announce = true)
                 api.observeChat(room.roomId, onReady = { sendFrame ->
                     catchUpAfter(lastSeen ?: latestId)
                     send = sendFrame
                     connectionError = null
-                    backoff = 1_000L
-                    pollRevision++
-                }, onMessage = ::applyLiveChange, onPollUpdated = { pollRevision++ })
+                    backoff = RECONNECT_DELAY_MS
+                    roomActivity.reconnected()
+                }, onEvent = ::applyRoomEvent, onSendLimited = { message ->
+                    sendJob?.cancel()
+                    actionError = message
+                })
                 connectionError = "채팅 연결이 끊겼습니다. 다시 연결 중입니다."
             } catch (exception: Exception) {
                 connectionError = exception.requestError("채팅에 연결하지 못했습니다", onUnauthorized)
                 if (exception is ApiException && exception.statusCode in setOf(401, 403, 404)) break
+                backoff = exception.retryDelayMillis(backoff)
             } finally {
                 send = null
             }
@@ -399,8 +457,11 @@ internal fun ChatRoomScreen(
     val feature = roomFeature
     if (feature != null) {
         RoomFeaturesScreen(
-            api, room.roomId, room.name, feature, pollRevision,
-            onBack = { roomFeature = null }, onShare = onShare, onCall = onVoiceCall, onLeave = onLeave,
+            api, room.roomId, room.name, feature, roomActivity,
+            onBack = { roomFeature = null }, onShare = onShare, onCall = onVoiceCall, onLeave = {
+                composer.update(ChatInput())
+                onLeave()
+            },
             onMember = onMember, onUnauthorized = onUnauthorized,
         )
         return
@@ -426,30 +487,39 @@ internal fun ChatRoomScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(ordered, key = { it.id }) { message ->
-                MessageBubble(
-                    message = message,
-                    quoted = message.replyToId?.let(messages::get),
-                    isAdmin = isAdmin,
-                    highlighted = highlightedReference == message.id,
-                    serverNow = { serverClock?.now() },
-                    onQuote = { replyTargetId = message.id },
-                    onOpenQuote = { referenceId = it },
-                    onSaveTask = { taskMessage = message.id },
-                    onOpenProfile = message.author?.takeIf { it.id > 0 && it.email.isNotBlank() }?.let { author -> { onMember(author) } },
-                    onOpenPhoto = { preview = ChatPhotoSelection(message.images, it) },
-                    onEdit = {
-                        mutationError = null
-                        editing = message
-                    },
-                    onDelete = { forEveryone ->
-                        mutationError = null
-                        deleting = message to forEveryone
-                    },
-                    onReport = if (!message.mine) ({
-                        onReport(ReportTarget(ReportTargetType.CHAT_MESSAGE, message.id, message.body))
-                    }) else null,
-                )
+            itemsIndexed(ordered, key = { _, message -> message.id }) { index, message ->
+                Column {
+                    val date = message.registeredAt.substringBefore('T')
+                    if (date != ordered.getOrNull(index + 1)?.registeredAt?.substringBefore('T')) {
+                        chatDateLabel(date)?.let { ChatSeparator(it) }
+                    }
+                    if (message.id == unread) ChatSeparator("여기까지 읽었습니다")
+                    MessageBubble(
+                        message = message,
+                        boardPreviews = boardPreviews,
+                        onOpenBoard = onOpenBoard,
+                        quoted = message.replyToId?.let(messages::get),
+                        isAdmin = isAdmin,
+                        highlighted = highlightedId == message.id,
+                        serverNow = { serverClock?.now() },
+                        onQuote = { composer.update(composer.value.copy(replyId = message.id)) },
+                        onOpenQuote = { referenceId = it },
+                        onSaveTask = { taskMessage = message.id },
+                        onOpenProfile = message.author?.takeIf { it.id > 0 && it.email.isNotBlank() }?.let { author -> { onMember(author) } },
+                        onOpenPhoto = { preview = message.id to it },
+                        onEdit = {
+                            mutationError = null
+                            editing = message
+                        },
+                        onDelete = { forEveryone ->
+                            mutationError = null
+                            deleting = message to forEveryone
+                        },
+                        onReport = if (!message.mine) ({
+                            onReport(ReportTarget(ReportTargetType.CHAT_MESSAGE, message.id, message.body))
+                        }) else null,
+                    )
+                }
             }
             val cursor = nextPage
             if (cursor != null) item {
@@ -466,14 +536,14 @@ internal fun ChatRoomScreen(
         actionError?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
         }
-        replyTarget?.takeIf { photos.isEmpty() }?.let { target ->
+        if (replyTargetId != null && photos.isEmpty()) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                        Text("${target.sender}님에게 답장", style = MaterialTheme.typography.labelMedium)
-                        Text(target.body, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        Text(replyTarget?.let { "${it.sender}님에게 답장" } ?: "이전 메시지에 답장", style = MaterialTheme.typography.labelMedium)
+                        Text(replyTarget?.body.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
-                    TextButton(enabled = !sending, onClick = { replyTargetId = null }) { Text("취소") }
+                    TextButton(enabled = !sending, onClick = { composer.update(composer.value.copy(replyId = null)) }) { Text("취소") }
                 }
             }
         }
@@ -497,7 +567,7 @@ internal fun ChatRoomScreen(
             }
             OutlinedTextField(
                 value = input,
-                onValueChange = { if (it.length <= 255) input = it },
+                onValueChange = { if (it.length <= 255) composer.update(composer.value.copy(text = it)) },
                 enabled = !sending && photos.isEmpty(),
                 modifier = Modifier.weight(1f),
                 placeholder = { Text(if (photos.isEmpty()) "보낼 메시지를 입력하세요." else "사진 ${photos.size}장") },
@@ -510,12 +580,12 @@ internal fun ChatRoomScreen(
         }
     }
 
-    if (searching) ChatSearchDialog(api, room.roomId, onUnauthorized, { searching = false }, { id ->
+    if (searching) ChatSearchDialog(api, room.roomId, searchState, onUnauthorized, { searching = false }, { id ->
         searching = false
         referenceId = id
     })
     taskMessage?.let { id ->
-        TaskFromSourceDialog(api, TodoSource(roomId = room.roomId, messageId = id), onUnauthorized) { taskMessage = null }
+        LinkedTaskDialog(api, TodoSource(roomId = room.roomId, messageId = id), onUnauthorized) { taskMessage = null }
     }
 
     if (referenceId != null) AlertDialog(
@@ -525,7 +595,10 @@ internal fun ChatRoomScreen(
         confirmButton = { TextButton(onClick = { referenceId = null }) { Text("닫기") } },
     )
 
-    preview?.let { ChatPhotoGallery(it) { preview = null } }
+    preview?.let { (id, index) ->
+        val urls = messages[id]?.images.orEmpty()
+        if (index in urls.indices) ChatPhotoGallery(ChatPhotoSelection(urls, index)) { preview = null }
+    }
 
     editing?.let { message ->
         var content by remember(message.id) { mutableStateOf(message.body) }
@@ -578,12 +651,14 @@ internal fun ChatRoomScreen(
                         try {
                             loadingMessages.withLock {
                                 api.deleteChatMessage(message.id, forEveryone)
+                                roomActivity.removeMessage(message.id)
                                 if (forEveryone) {
                                     messages[message.id]?.let { current ->
                                         val body = if (isAdmin) "관리자에 의해 삭제된 메시지입니다" else "삭제된 메시지입니다"
-                                        messages[message.id] = current.copy(body = body, deleted = true, images = emptyList())
+                                        messages[message.id] = current.copy(body = body, deleted = true, images = emptyList(), sharedBoardId = null)
                                     }
                                 } else {
+                                    hiddenIds.add(message.id)
                                     messages.remove(message.id)
                                 }
                             }
@@ -602,6 +677,26 @@ internal fun ChatRoomScreen(
 
 private class ChatServerClock(private val baseline: Instant, private val receivedAt: TimeMark) {
     fun now(): Instant = baseline + receivedAt.elapsedNow()
+}
+
+internal fun firstUnreadId(newestFirst: List<ChatMessage>, lastReadAt: Instant?): String? {
+    if (lastReadAt == null) return null
+    return newestFirst.lastOrNull { message ->
+        !message.mine && serverLocalTime(message.registeredAt)?.let { it > lastReadAt } == true
+    }?.id
+}
+
+internal fun chatDateLabel(date: String): String? {
+    val instant = Instant.parseOrNull("${date}T00:00:00Z") ?: return null
+    val day = GMTDate(instant.toEpochMilliseconds())
+    return "${day.year}년 ${day.month.ordinal + 1}월 ${day.dayOfMonth}일 (${"월화수목금토일"[day.dayOfWeek.ordinal]})"
+}
+
+@Composable
+private fun ChatSeparator(label: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 private val chatMessageOrder = compareByDescending<ChatMessage> { it.registeredAt }.thenByDescending { it.id }
@@ -623,7 +718,7 @@ private fun ChatRoomHeader(
         if (room.participants.isNotEmpty()) {
             IconButton(onClick = onCall) { Icon(Icons.Outlined.Call, "음성·영상 통화", tint = MaterialTheme.colorScheme.primary) }
         }
-        IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "채팅방 검색") }
+        IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "대화 검색") }
         IconButton(onClick = onDetails) { Icon(Icons.Outlined.Menu, "채팅방 상세") }
     }
 }
@@ -631,6 +726,8 @@ private fun ChatRoomHeader(
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
+    boardPreviews: Map<Long, BoardPreview?>,
+    onOpenBoard: (Long) -> Unit,
     quoted: ChatMessage?,
     isAdmin: Boolean,
     highlighted: Boolean,
@@ -676,7 +773,9 @@ private fun MessageBubble(
                         }
                         HorizontalDivider()
                     }
-                    if (message.images.isEmpty()) Text(message.body)
+                    if (message.sharedBoardId != null) {
+                        SharedBoardCard(message.sharedBoardId, boardPreviews, onOpenBoard)
+                    } else if (message.images.isEmpty()) Text(message.body)
                     message.images.forEachIndexed { index, url ->
                         AsyncImage(
                             url, "채팅 사진 ${index + 1}",
@@ -703,7 +802,7 @@ private fun MessageBubble(
                     DropdownMenuItem(text = { Text("수정") }, onClick = { menuOpen = false; onEdit() })
                 }
                 DropdownMenuItem(text = { Text("나에게서 삭제") }, onClick = { menuOpen = false; onDelete(false) })
-                if (actions.canDeleteForEveryone) {
+                if (actions.canDeleteForAll) {
                     DropdownMenuItem(text = { Text("모두에게서 삭제") }, onClick = { menuOpen = false; onDelete(true) })
                 }
                 if (onReport != null) DropdownMenuItem(text = { Text("신고") }, onClick = { menuOpen = false; onReport() })
@@ -717,14 +816,15 @@ private fun RemoteChatMessage.toChatMessage(email: String?, imageUrls: List<Stri
     sender = member?.name.orEmpty(),
     body = message,
     time = registerTime.substringAfter('T', "").take(5),
-    mine = email != null && member?.email == email,
+    mine = email != null && senderEmail == email,
     edited = edited,
     deleted = status == "DELETED_FOR_ALL",
     registeredAt = registerTime,
     type = type,
     images = (list + imageUrls).distinct().map { it.absoluteServerUrl() },
     replyToId = replyToId,
-    censored = censored,
+    sharedBoardId = sharedBoardId.takeUnless { status == "DELETED_FOR_ALL" },
+    censored = censored || message == CENSORED_CHAT_TEXT,
     editedByAdmin = editedByAdmin,
     author = member,
 )

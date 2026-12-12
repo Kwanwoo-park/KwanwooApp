@@ -4,6 +4,7 @@ import io.ktor.client.call.body
 import io.ktor.client.request.parameter
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -14,11 +15,11 @@ internal enum class AccountKind(val label: String) {
 @Serializable
 internal data class AccountDraft(
     val accountType: AccountKind,
-    val savingsSourceAccount: String? = null,
+    @SerialName("savingsSourceAccount") val savingsSource: String? = null,
     val monthlySavingsAmount: Long? = null,
     val monthlySavingsDay: Int? = null,
-    val autoTerminationAcknowledged: Boolean? = null,
-    val timeDepositSourceAccount: String? = null,
+    @SerialName("autoTerminationAcknowledged") val acceptsAutoClose: Boolean? = null,
+    @SerialName("timeDepositSourceAccount") val timeDepositSource: String? = null,
     val timeDepositAmount: Long? = null,
     val maturityMonths: Int? = null,
 )
@@ -81,7 +82,7 @@ private fun ResultResponse.requireSuccess(): ResultResponse {
 
 internal fun RemoteAccount.interestDetails(): List<String> = buildList {
     if (accountType == "DEPOSIT_WITHDRAWAL") return@buildList
-    add("연 $annualInterestRatePercent%")
+    add("연 $annualRatePercent%")
     maturityAt?.let { add("만기 ${it.take(10)}") }
     estimatedInterest?.let {
         val label = if (accountStatus == "TERMINATED") "지급 이자" else "예상 이자"
@@ -92,8 +93,8 @@ internal fun RemoteAccount.interestDetails(): List<String> = buildList {
             val amountLabel = monthlySavingsAmount?.let { " ${it.groupedDigits()}원" }.orEmpty()
             add("매월 ${day}일 자동이체$amountLabel")
         }
-        savingsSourceAccount?.let { add("자동이체 출금 계좌 $it") }
-        nextSavingsPaymentDate?.let { add("다음 납입일 $it") }
+        savingsSource?.let { add("자동이체 출금 계좌 $it") }
+        nextPaymentDate?.let { add("다음 납입일 $it") }
     }
     maturityMonths?.takeIf { accountType == "TIME_DEPOSIT" }?.let { add("약정 기간 ${it}개월") }
 }

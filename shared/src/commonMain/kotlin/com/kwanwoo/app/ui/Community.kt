@@ -221,7 +221,7 @@ internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: 
         }
     }
     cancel?.let { report ->
-        ConfirmFeatureAction(
+        ConfirmAction(
             "신고를 취소할까요?", confirmLabel = "신고 취소", onDismiss = { cancel = null },
             onUnauthorized = onUnauthorized, action = { api.cancelReport(report.id) }, onSuccess = { cancel = null; revision++ },
         )
@@ -324,8 +324,8 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
     val normalizedEmail = email.trim()
     val validEmail = isValidAppealEmail(normalizedEmail)
     val proof = token
-    val codeSeconds = verificationSecondsLeft(codeWindow)
-    val resendSeconds = verificationSecondsLeft(resendWindow)
+    val codeSeconds = countdownSeconds(codeWindow)
+    val resendSeconds = countdownSeconds(resendWindow)
     FeaturePage("계정 차단 이의제기", { if (!busy) onBack() }) {
         FeatureForm {
             Text("차단된 계정의 가입 이메일을 인증하면 내 상소 내역을 확인하거나 새 이의제기를 제출할 수 있습니다.")
