@@ -14,7 +14,22 @@ import kotlinx.serialization.Serializable
 internal enum class MobileFeature(val key: String) {
     BOOKMARKS("bookmarks"), WEEK("weekReview"), COLLECTION("collectionTotal"), CONTACT("memberContact"),
     RECIPIENTS("transferRecipients"), ADMIN_ROOMS("adminChatRooms"), RECURRING_TODOS("recurringTodos"),
+    BUG_REPORTS("bugReports"), DAILY_QUOTE("dailyQuote"),
 }
+
+@Serializable
+internal data class DailyQuote(
+    val date: String,
+    val nextChangeAt: Long,
+    val text: String,
+    val author: String,
+    val source: String,
+    val url: String,
+    val paraphrased: Boolean,
+)
+
+internal suspend fun KwanwooApi.loadDailyQuote(): DailyQuote? =
+    mobileRead<DailyQuote>(MobileFeature.DAILY_QUOTE, "/api/mobile/daily-quote")
 
 internal data class SavedBoard(val id: Long, val author: String, val preview: String, val thumbnail: String?)
 internal data class SavedBoardPage(val entries: List<SavedBoard>, val hasNext: Boolean)
@@ -125,6 +140,23 @@ private fun HttpResponse.secureRedirect(): Url? = headers[HttpHeaders.Location]
     ?.takeIf { status.value in 300..399 }?.let(::secureStudyUrl)
 
 private val htmlOptions = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+
+internal data class ProfileInfo(val followers: Long, val following: Long, val canTransfer: Boolean)
+
+private val followersLabel = Regex("""<label\b[^>]*\bid=["']follower_label["'][^>]*>\s*(\d+)\s*</label>""", htmlOptions)
+private val followingLabel = Regex("""<label\b[^>]*\bid=["']following_label["'][^>]*>\s*(\d+)\s*</label>""", htmlOptions)
+private val transferButton = Regex("""<a\b[^>]*\bid=["']memberTransferBtn["'][^>]*>""", htmlOptions)
+
+internal suspend fun KwanwooApi.loadProfileInfo(email: String, own: Boolean): ProfileInfo {
+    val path = if (own) "/member/detail" else "/member/search/detail"
+    val response = loadMemberPage(path) { parameter("email", email) }
+    if (response.secureRedirect()?.encodedPath == "/member/login") throw ApiException("로그인이 필요합니다", 401)
+    val html = response.bodyAsText()
+    val followers = followersLabel.textFrom(html).toLongOrNull()
+    val following = followingLabel.textFrom(html).toLongOrNull()
+    if (followers == null || following == null) throw ApiException("프로필 정보를 불러오지 못했습니다")
+    return ProfileInfo(followers, following, !own && transferButton.containsMatchIn(html))
+}
 
 internal data class AdminChatRoom(val number: Int, val roomId: String, val name: String, val participantCount: Long)
 
@@ -302,6 +334,7 @@ private val weekCount = Regex("""<span\b[^>]*class="todo-count"[^>]*>(.*?)</span
 private val weekRow = Regex("""<li\b[^>]*class="todo-row"[^>]*>(.*?)</li>""", htmlOptions)
 private val weekTime = Regex("""<time\b[^>]*>(.*?)</time>""", htmlOptions)
 private val todoText = Regex("""<span\b[^>]*>(.*?)</span>""", htmlOptions)
+private val todoRepeat = Regex("""<small\b[^>]*>(.*?)</small>""", htmlOptions)
 private val diaryLink = Regex("""<a\b[^>]*\bhref="/diary/write\?id=(\d+)"[^>]*>(.*?)</a>""", htmlOptions)
 
 internal fun parseWeekReview(html: String): WeekReview {
@@ -311,7 +344,9 @@ internal fun parseWeekReview(html: String): WeekReview {
     val (completed, written) = sections
     val todos = weekRow.findAll(completed).map { match ->
         val row = match.groupValues[1]
-        WeekTodo(todoText.textFrom(row), weekTime.textFrom(row))
+        val label = todoRepeat.textFrom(row)
+        val frequency = TodoFrequency.entries.firstOrNull { label == "${it.label} 반복" }
+        WeekTodo(todoText.textFrom(row), weekTime.textFrom(row), frequency)
     }.toList()
     val diaries = weekRow.findAll(written).map { match ->
         val row = match.groupValues[1]

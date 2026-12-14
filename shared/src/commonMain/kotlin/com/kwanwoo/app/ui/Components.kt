@@ -195,6 +195,7 @@ internal fun SettingsDialog(
     audioSettings: @Composable () -> Unit,
     deviceSettings: @Composable () -> Unit,
     onMemos: () -> Unit,
+    onBugReport: (() -> Unit)?,
     onPassword: () -> Unit,
     onAdmin: (() -> Unit)?,
     onWithdrawal: () -> Unit,
@@ -215,6 +216,7 @@ internal fun SettingsDialog(
                 }
                 HorizontalDivider()
                 SettingsLink("내 메모", onMemos)
+                if (onBugReport != null) SettingsLink("버그 신고", onBugReport)
                 if (onAdmin != null) SettingsLink("관리자 페이지", onAdmin)
                 SettingsLink("비밀번호 변경", onPassword, enabled = profilePublic != null)
                 HorizontalDivider()

@@ -28,6 +28,103 @@ import kotlin.test.assertTrue
 
 class StudyFeaturesApiTest {
     @Test
+    fun readsServerSelectedQuoteOnlyWhenSupported() = runTest {
+        for (advertised in listOf(false, true)) {
+            var attempts = 0
+            MockEngine { request ->
+                when (request.url.encodedPath) {
+                    "/api/mobile/auth/me" -> respond(if (advertised) """{"features":["dailyQuote"]}""" else "{}", headers = jsonHeaders)
+                    "/api/mobile/daily-quote" -> {
+                        attempts++
+                        assertEquals(HttpMethod.Get, request.method)
+                        assertTrue(request.headers[HttpHeaders.Authorization]?.startsWith("Bearer ") == true)
+                        respond(
+                            """{"date":"2026-12-14","nextChangeAt":1797260400000,"text":"한 문장","author":"저자","source":"출처","url":"https://example.test/book","paraphrased":true}""",
+                            headers = jsonHeaders,
+                        )
+                    }
+                    else -> error("Unexpected request")
+                }
+            }.use { engine ->
+                val quote = engine.testApi().loadDailyQuote()
+                if (advertised) {
+                    assertEquals(DailyQuote("2026-12-14", 1797260400000L, "한 문장", "저자", "출처", "https://example.test/book", true), quote)
+                } else {
+                    assertNull(quote)
+                }
+            }
+            assertEquals(if (advertised) 1 else 0, attempts)
+        }
+    }
+
+    @Test
+    fun stopsRequestingAQuoteWhenServerRollsBack() = runTest {
+        var attempts = 0
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("""{"features":["dailyQuote"]}""", headers = jsonHeaders)
+                "/api/mobile/daily-quote" -> {
+                    attempts++
+                    respond("", HttpStatusCode.NotFound)
+                }
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            repeat(2) { assertNull(api.loadDailyQuote()) }
+        }
+        assertEquals(1, attempts)
+    }
+
+    @Test
+    fun submitsOnlyBugDetailsWithTheSignedInSession() = runTest {
+        var submissions = 0
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("""{"features":["bugReports"]}""", headers = jsonHeaders)
+                "/api/bug-reports" -> {
+                    submissions++
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertTrue(request.headers[HttpHeaders.Authorization]?.startsWith("Bearer ") == true)
+                    val dto = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                    assertEquals(setOf("title", "screen", "description"), dto.keys)
+                    assertEquals("전송 실패", dto["title"]?.jsonPrimitive?.content)
+                    assertEquals("채팅방", dto["screen"]?.jsonPrimitive?.content)
+                    assertEquals("사진이 전송되지 않아요", dto["description"]?.jsonPrimitive?.content)
+                    respond("", HttpStatusCode.NoContent)
+                }
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            assertFailsWith<ApiException> { api.sendBugReport("  ", "", "내용") }
+            api.sendBugReport(" 전송 실패 ", " 채팅방 ", " 사진이 전송되지 않아요 ")
+        }
+        assertEquals(1, submissions)
+    }
+
+    @Test
+    fun skipsUnsupportedBugReportsAndStopsAfterAStaleFeature() = runTest {
+        for (advertised in listOf(false, true)) {
+            var attempts = 0
+            MockEngine { request ->
+                when (request.url.encodedPath) {
+                    "/api/mobile/auth/me" -> respond(if (advertised) """{"features":["bugReports"]}""" else "{}", headers = jsonHeaders)
+                    "/api/bug-reports" -> {
+                        attempts++
+                        respond("", HttpStatusCode.NotFound)
+                    }
+                    else -> error("Unexpected request")
+                }
+            }.use { engine ->
+                val api = engine.testApi()
+                repeat(2) { assertFailsWith<ApiException> { api.sendBugReport("제목", "", "내용") } }
+            }
+            assertEquals(if (advertised) 1 else 0, attempts)
+        }
+    }
+
+    @Test
     fun missingAdvertisedEndpointIsSkippedForTheRestOfTheCacheWindow() = runTest {
         var jsonReads = 0
         var webReads = 0
@@ -570,6 +667,7 @@ class StudyFeaturesApiTest {
         val pdf = "$site/api/portfolio/pdf"
         assertTrue(EmbeddedPage.SIGN_UP.permits("$site/member/register/verify"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/menu"))
+        assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/report/bugs?page=1"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/account/transactions?days=30&type=TRANSFER&page=1"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?days=30"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?status=4xx&page=1"))
@@ -759,8 +857,10 @@ class StudyFeaturesApiTest {
             <main class="container todo-page">
               <h1 class="simple-page-title">나의 주간 회고</h1><p>2026-11-30 ~ 2026-12-06</p>
               <section class="todo-section mb-3">
-                <span class="todo-count">1개</span>
+                <span class="todo-count">3개</span>
                 <li class="todo-row"><span>책 &amp; 메모</span><time class="todo-time">12-01 08:30</time></li>
+                <li class="todo-row"><span>산책</span><small>매일 반복</small><time>12-02 09:00</time></li>
+                <li class="todo-row"><span>독서</span><small>매주 반복</small><time>12-03 10:00</time></li>
               </section>
               <section class="todo-section">
                 <span class="todo-count">1개</span>
@@ -769,7 +869,11 @@ class StudyFeaturesApiTest {
             </main>
         """.trimIndent())
         assertEquals("2026-11-30 ~ 2026-12-06", review.period)
-        assertEquals(WeekTodo("책 & 메모", "12-01 08:30"), review.todos.single())
+        assertEquals(listOf(
+            WeekTodo("책 & 메모", "12-01 08:30"),
+            WeekTodo("산책", "12-02 09:00", TodoFrequency.DAILY),
+            WeekTodo("독서", "12-03 10:00", TodoFrequency.WEEKLY),
+        ), review.todos)
         assertEquals(WeekDiary(45L, "주간 기록", "12-02"), review.diaries.single())
     }
 }

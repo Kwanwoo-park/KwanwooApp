@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -191,15 +192,16 @@ internal fun MemoScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () 
 
 private data class MemoFields(
     val title: String = "",
-    val content: String = "",
+    val body: TextFieldState,
     val color: MemoColor = MemoColor.LAVENDER,
     val pinned: Boolean = false,
 ) {
+    val content: String get() = body.text.toString()
     val normalizedTitle: String get() = title.trim().ifEmpty { "제목 없는 메모" }
     val hasText: Boolean get() = title.isNotBlank() || content.isNotBlank()
 }
 
-private fun RemoteMemo.fields() = MemoFields(title, content, color, pinned)
+private fun RemoteMemo.fields() = MemoFields(title, TextFieldState(content), color, pinned)
 
 private enum class MemoWrite { DRAFT, SAVE, SETTINGS }
 
@@ -211,7 +213,9 @@ internal fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: (
     val scope = rememberCoroutineScope()
     val creationKey = remember { share?.id ?: Uuid.random().toString() }
     var saved by remember { mutableStateOf(initial) }
-    var fields by remember { mutableStateOf(initial?.fields() ?: MemoFields(content = share?.payload?.text.orEmpty())) }
+    var fields by remember {
+        mutableStateOf(initial?.fields() ?: MemoFields(body = TextFieldState(share?.payload?.text.orEmpty())))
+    }
     var writeInProgress by remember { mutableStateOf(false) }
     var unconfirmedSave by remember { mutableStateOf<MemoSave?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -379,7 +383,8 @@ internal fun MemoEditor(api: KwanwooApi, initial: RemoteMemo?, onUnauthorized: (
             }
             OutlinedTextField(fields.title, { if (it.length <= 120) fields = fields.copy(title = it) }, label = { Text("제목") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
-                fields.content, { if (it.length <= 20_000) fields = fields.copy(content = it) },
+                state = fields.body,
+                inputTransformation = memoInput,
                 label = { Text("본문") }, supportingText = { Text("${fields.content.length.toLong().groupedDigits()} / 20,000자") },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp),
             )

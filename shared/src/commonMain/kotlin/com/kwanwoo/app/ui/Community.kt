@@ -37,6 +37,7 @@ import com.kwanwoo.app.data.RemoteAppeal
 import com.kwanwoo.app.data.AppealContext
 import com.kwanwoo.app.data.AppealDraft
 import com.kwanwoo.app.data.FollowListType
+import com.kwanwoo.app.data.ProfileInfo
 import com.kwanwoo.app.data.GuestAppeal
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.nextPageIndex
@@ -61,7 +62,7 @@ private data class FollowListEntry(val member: RemoteMember, val following: Bool
 @Composable
 internal fun FollowScreen(
     api: KwanwooApi, member: RemoteMember, viewer: String, initialType: FollowListType,
-    onBack: () -> Unit, onMember: (RemoteMember) -> Unit, onUnauthorized: () -> Unit,
+    onBack: () -> Unit, onMember: (RemoteMember) -> Unit, onFollowChanged: (String) -> Unit, onUnauthorized: () -> Unit,
 ) {
     var type by remember(member.email, initialType) { mutableStateOf(initialType) }
     var count by remember(member.email, type) { mutableStateOf<Long?>(null) }
@@ -87,7 +88,7 @@ internal fun FollowScreen(
                     Avatar(entry.member.name, Modifier.size(44.dp), imageUrl = entry.member.profile.absoluteServerUrl())
                     Text(entry.member.name, style = MaterialTheme.typography.titleSmall)
                 }
-                if (entry.member.email != viewer) FollowToggle(api, entry.member.email, entry.following, onUnauthorized)
+                if (entry.member.email != viewer) FollowToggle(api, entry.member.email, entry.following, onUnauthorized, onFollowChanged)
             }
             HorizontalDivider()
         }
@@ -97,7 +98,7 @@ internal fun FollowScreen(
 @Composable
 internal fun FollowProfileActions(
     api: KwanwooApi, viewerEmail: String, profile: RemoteMember, onList: (FollowListType) -> Unit,
-    onReport: (() -> Unit)?, onUnauthorized: () -> Unit,
+    info: ProfileInfo?, onFollowChanged: (String) -> Unit, onReport: (() -> Unit)?, onUnauthorized: () -> Unit,
 ) {
     var following by remember(viewerEmail, profile.email) { mutableStateOf<Boolean?>(null) }
     var error by remember(viewerEmail, profile.email) { mutableStateOf<String?>(null) }
@@ -114,18 +115,21 @@ internal fun FollowProfileActions(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FollowListType.entries.forEach { type ->
-            TextButton(onClick = { onList(type) }) { Text(type.label) }
+            val count = if (type == FollowListType.FOLLOWERS) info?.followers else info?.following
+            TextButton(onClick = { onList(type) }) { Text(count?.let { "${type.label} ${it}명" } ?: type.label) }
         }
     }
     if (otherMember) {
-        following?.let { FollowToggle(api, profile.email, it, onUnauthorized) }
+        following?.let { FollowToggle(api, profile.email, it, onUnauthorized, onFollowChanged) }
         FeatureError(error) { retry++ }
         if (onReport != null) TextButton(onClick = onReport) { Text("회원 신고") }
     }
 }
 
 @Composable
-internal fun FollowToggle(api: KwanwooApi, email: String, initiallyFollowing: Boolean, onUnauthorized: () -> Unit) {
+internal fun FollowToggle(
+    api: KwanwooApi, email: String, initiallyFollowing: Boolean, onUnauthorized: () -> Unit, onChanged: (String) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var following by remember(email, initiallyFollowing) { mutableStateOf(initiallyFollowing) }
     var working by remember(email) { mutableStateOf(false) }
@@ -139,6 +143,7 @@ internal fun FollowToggle(api: KwanwooApi, email: String, initiallyFollowing: Bo
                     val next = !following
                     api.setFollowing(email, next)
                     following = next
+                    onChanged(email)
                 } catch (exception: Exception) {
                     error = exception.requestError("팔로우 상태를 변경하지 못했습니다", onUnauthorized)
                 } finally {

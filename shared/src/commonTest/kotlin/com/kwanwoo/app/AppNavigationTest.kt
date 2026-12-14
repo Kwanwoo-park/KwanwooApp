@@ -90,6 +90,8 @@ class AppNavigationTest {
         assertEquals(NotificationDestination.Account("account-1"), destination("TRAN", "account-1"))
         assertEquals(NotificationDestination.TodoReminder, destination("ADMIN", "/todo"))
         assertEquals(NotificationDestination.Admin("/admin/report?status=PENDING"), destination("ADMIN", "/admin/report?status=PENDING"))
+        assertEquals(NotificationDestination.Admin("/admin/report/bugs"), destination("ADMIN", "/admin/report/bugs"))
+        assertFalse(FeatureRoute.BugReport.guestAccessible())
         assertNull(destination("COMMENT", "https://example.invalid/comment?id=42"))
         assertNull(destination("COMMENT", "/comment?id=0"))
         assertNull(destination("CHAT", "/board/view?id=42"))

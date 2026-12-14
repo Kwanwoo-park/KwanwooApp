@@ -41,6 +41,7 @@ import com.kwanwoo.app.data.openAdminRoom
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.FollowListType
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.MobileFeature
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.data.ReportTarget
@@ -80,6 +81,7 @@ import com.kwanwoo.app.ui.ShareBoardDialog
 import com.kwanwoo.app.ui.BoardSearchScreen
 import com.kwanwoo.app.ui.BookReviewsScreen
 import com.kwanwoo.app.ui.BottomNavigation
+import com.kwanwoo.app.ui.BugReportScreen
 import com.kwanwoo.app.ui.ChatListScreen
 import com.kwanwoo.app.ui.ChatRoomScreen
 import com.kwanwoo.app.ui.CommentBottomSheet
@@ -91,6 +93,7 @@ import com.kwanwoo.app.ui.DiaryScreen
 import com.kwanwoo.app.ui.EmbeddedStudyScreen
 import com.kwanwoo.app.ui.FavoriteBottomSheet
 import com.kwanwoo.app.ui.FeedScreen
+import com.kwanwoo.app.ui.rememberDailyQuote
 import com.kwanwoo.app.ui.FollowProfileActions
 import com.kwanwoo.app.ui.FollowScreen
 import com.kwanwoo.app.ui.ForbiddenWordsScreen
@@ -104,6 +107,7 @@ import com.kwanwoo.app.ui.NotificationScreen
 import com.kwanwoo.app.ui.PasswordScreen
 import com.kwanwoo.app.ui.PostDetailScreen
 import com.kwanwoo.app.ui.ProfileScreen
+import com.kwanwoo.app.ui.ProfilePosts
 import com.kwanwoo.app.ui.ProfilePhotoDialog
 import com.kwanwoo.app.ui.TransferScreen
 import com.kwanwoo.app.ui.PublicDemoScreen
@@ -181,6 +185,9 @@ fun App() {
     val accounts = remember { mutableStateListOf<Account>() }
     val chatRooms = remember { mutableStateListOf<ChatRoom>() }
     var currentMember by remember { mutableStateOf<RemoteMember?>(null) }
+    val myGallery = remember(loggedIn, currentMember?.email) {
+        currentMember?.email?.takeIf { loggedIn && it.isNotBlank() }?.let(::ProfilePosts)
+    }
     var adminRooms by remember(currentMember?.id, currentMember?.role, loggedIn) { mutableStateOf(emptyList<AdminChatRoom>()) }
     var openingDirectChat by remember { mutableStateOf(false) }
     var currentRoom by remember { mutableStateOf<ChatRoom?>(null) }
@@ -268,17 +275,25 @@ fun App() {
         }
     }
 
+    fun galleries(): List<ProfilePosts> = buildList {
+        myGallery?.let(::add)
+        for (profile in generateSequence(navigation.memberProfile) { it.previousMember }) add(profile.gallery)
+    }
+
+    fun refreshProfile(email: String) {
+        galleries().filter { it.email == email }.forEach { it.refresh() }
+    }
+
     fun findPost(id: Long): Post? = navigation.postPage?.detail?.post?.takeIf { it.id == id }
         ?: navigation.boardSearch?.findPost(id)
         ?: posts.firstOrNull { it.id == id }
-        ?: navigation.memberProfile?.posts?.firstOrNull { it.id == id }
+        ?: galleries().firstNotNullOfOrNull { gallery -> gallery.pager.entries.firstOrNull { it.id == id } }
 
     fun updatePost(id: Long, change: (Post) -> Post) {
         navigation.boardSearch?.updatePost(id, findPost(id), change)
-        for (items in listOfNotNull(posts, navigation.memberProfile?.posts)) {
-            val index = items.indexOfFirst { it.id == id }
-            if (index >= 0) items[index] = change(items[index])
-        }
+        val index = posts.indexOfFirst { it.id == id }
+        if (index >= 0) posts[index] = change(posts[index])
+        galleries().forEach { it.pager.updateFirst({ post -> post.id == id }, change) }
         navigation.postPage?.let { page ->
             page.detail?.takeIf { it.post.id == id }?.let { page.detail = it.copy(post = change(it.post)) }
         }
@@ -338,30 +353,6 @@ fun App() {
         } finally {
             accountLoading = false
         }
-    }
-
-    suspend fun loadProfilePosts(profile: MemberProfileState) {
-        val page = profile.nextPage ?: return
-        if (profile.loading) return
-        profile.loading = true
-        profile.error = null
-        try {
-            val response = api.loadMemberPosts(profile.member.email, cursor = page, limit = 30)
-            val ids = profile.posts.mapTo(mutableSetOf()) { it.id }
-            profile.posts.addAll(response.toUiPosts().filter { ids.add(it.id) })
-            profile.postCount = response.totalCount
-            profile.nextPage = nextPageIndex(page, response.nextCursor)?.takeIf { response.boards.isNotEmpty() }
-        } catch (exception: Exception) {
-            profile.error = exception.requestError("회원 게시글을 불러오지 못했습니다") {
-                if (navigation.memberProfile === profile) sessionExpired()
-            }
-        } finally {
-            profile.loading = false
-        }
-    }
-
-    suspend fun openMemberDetail(member: RemoteMember, fromSheet: PostSheet? = null) {
-        navigation.openMember(member, fromSheet)?.let { loadProfilePosts(it) }
     }
 
     suspend fun loadChatRooms() {
@@ -596,7 +587,9 @@ fun App() {
 
     KwanwooTheme(darkTheme = themeMode.isDark(systemDarkMode)) {
         val feature = features.lastOrNull()
-        if (loggedIn && feature == null && navigation.screen == Screen.Feed && feedRevision > 0) {
+        val feedVisible = loggedIn && feature == null && navigation.screen == Screen.Feed && feedRevision > 0
+        val dailyQuote = rememberDailyQuote(api, feedVisible && appInForeground, feedRevision)
+        if (feedVisible) {
             LaunchedEffect(api, feedRevision) {
                 try {
                     rooftopCount = api.loadRooftopCount()
@@ -624,7 +617,7 @@ fun App() {
             onComments = ::openComments,
             onLikes = { navigation.openPostSheet(PostSheet.Favorites(it)) },
             onOpen = navigation::openPost,
-            onAuthorClick = { post -> scope.launch { openMemberDetail(post.toAuthor()) } },
+            onAuthorClick = { post -> navigation.openMember(post.toAuthor()) },
             onReport = { post -> reportTarget = ReportTarget(ReportTargetType.BOARD, post.id.toString(), post.content) },
         )
         if (loggedIn && feature == null && navigation.backScreen != null && !settingsOpen && navigation.postSheet == null) {
@@ -647,10 +640,12 @@ fun App() {
                     )
                     is FeatureRoute.Follow -> FollowScreen(
                         api, feature.member, currentMember?.email.orEmpty(), feature.type, navigation::closeFeature,
-                        onMember = { member -> scope.launch { openMemberDetail(member) } },
+                        onMember = { member -> navigation.openMember(member) },
+                        onFollowChanged = ::refreshProfile,
                         onUnauthorized = ::sessionExpired,
                     )
                     FeatureRoute.Reports -> ReportsScreen(api, navigation::closeFeature, ::sessionExpired)
+                    FeatureRoute.BugReport -> BugReportScreen(api, navigation::closeFeature, ::sessionExpired)
                     FeatureRoute.AppealHistory -> AppealHistoryScreen(api, navigation::closeFeature, ::sessionExpired)
                     FeatureRoute.Appeal -> GuestAppealScreen(api, navigation::closeFeature)
                     FeatureRoute.Forbidden -> ForbiddenWordsScreen(api, navigation::closeFeature, ::sessionExpired)
@@ -747,6 +742,8 @@ fun App() {
                             onSearch = { features.add(FeatureRoute.BoardSearch()) },
                             onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
                             rooftopCount = rooftopCount,
+                            dailyQuote = dailyQuote,
+                            openSource = openExternalUrl,
                             onRooftop = { features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP)) },
                         )
                         Screen.PostDetail -> navigation.postPage?.let { page ->
@@ -767,10 +764,14 @@ fun App() {
                                 onComments = { post?.let { openComments(it.id) } },
                                 onLikes = { post?.let { navigation.openPostSheet(PostSheet.Favorites(it.id)) } },
                                 onAuthorClick = {
-                                    if (page.backScreen == Screen.MemberDetail && post?.memberEmail == navigation.memberProfile?.member?.email) {
-                                        navigation.backFromPost()
-                                    } else if (post != null) {
-                                        scope.launch { openMemberDetail(post.toAuthor()) }
+                                    if (post != null) {
+                                        val originEmail = when (page.backScreen) {
+                                            Screen.MemberDetail -> navigation.memberProfile?.member?.email
+                                            Screen.Profile -> currentMember?.email?.takeIf { page.returnFeatures.isEmpty() }
+                                            else -> null
+                                        }
+                                        if (post.memberEmail == originEmail) navigation.backFromPost()
+                                        else navigation.openMember(post.toAuthor())
                                     }
                                 },
                                 onPrevious = detail?.previous?.takeIf { it > 0 }?.let { id -> { navigation.openPost(id) } },
@@ -789,10 +790,7 @@ fun App() {
                                         api.deletePost(post.id)
                                         posts.removeAll { it.id == post.id }
                                         navigation.boardSearch?.invalidatePost(post.id)
-                                        navigation.memberProfile?.takeIf { it.member.email == post.memberEmail }?.let { profile ->
-                                            profile.posts.removeAll { it.id == post.id }
-                                            profile.postCount = profile.postCount?.minus(1)?.coerceAtLeast(0)
-                                        }
+                                        galleries().filter { it.email == post.memberEmail }.forEach { it.remove(post.id) }
                                         if (navigation.postPage === page) navigation.backFromPost()
                                         null
                                     } catch (exception: Exception) {
@@ -807,7 +805,7 @@ fun App() {
                         Screen.Search -> MemberSearchScreen(
                             contentPadding = padding,
                             onSearch = api::searchMembers,
-                            onMemberClick = { member -> scope.launch { openMemberDetail(member) } },
+                            onMemberClick = { member -> navigation.openMember(member) },
                         )
                         Screen.Write -> WriteScreen(
                             contentPadding = padding,
@@ -820,6 +818,7 @@ fun App() {
                                 checkSharedItems()
                             },
                             onPublished = { id ->
+                                currentMember?.email?.let(::refreshProfile)
                                 navigation.screen = Screen.Feed
                                 navigation.openPost(id)
                                 scope.launch { loadFeed() }
@@ -865,7 +864,7 @@ fun App() {
                                 onVoiceCall = { voiceCall = VoiceCall(room.roomId) },
                                 onOpenBoard = navigation::openPost,
                                 onReport = { reportTarget = it },
-                                onMember = { member -> scope.launch { openMemberDetail(member) } },
+                                onMember = { member -> navigation.openMember(member) },
                                 onUnauthorized = ::sessionExpired,
                                 onSuspended = { message ->
                                     loginError = message
@@ -885,10 +884,11 @@ fun App() {
                             val member = currentMember
                             ProfileScreen(
                                 contentPadding = padding,
+                                api = api, gallery = myGallery, onOpenPost = navigation::openPost, onUnauthorized = ::sessionExpired,
                                 name = member?.name ?: "회원",
                                 email = member?.email.orEmpty(),
                                 profileUrl = member?.profile?.absoluteServerUrl().orEmpty(),
-                                onOpenPosts = member?.let { { scope.launch { openMemberDetail(it) } } },
+                                onOpenPosts = member?.let { { navigation.openMember(it) } },
                                 onOpenFollowers = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWERS)) } },
                                 onOpenFollowing = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWING)) } },
                                 onEditPhoto = member?.let { { photoEditorOpen = true } },
@@ -899,7 +899,9 @@ fun App() {
                                     add("계좌 조회" to { navigation.screen = Screen.Account })
                                     add("컬렉션" to { features.add(FeatureRoute.Collection) })
                                     add("금지어 확인" to { features.add(FeatureRoute.Forbidden) })
-                                    add("내 신고 내역" to { features.add(FeatureRoute.Reports) })
+                                    if (member?.role == "ADMIN") {
+                                        add("신고 접수 내역" to { features.add(FeatureRoute.Web(EmbeddedPage.ADMIN, "/admin/report")) })
+                                    } else add("내 신고 내역" to { features.add(FeatureRoute.Reports) })
                                     add("제재·이의제기 내역" to { features.add(FeatureRoute.AppealHistory) })
                                     add("저장한 게시글" to { features.add(FeatureRoute.SavedBoards) })
                                     add("독후감" to { features.add(FeatureRoute.BookReviews) })
@@ -915,16 +917,13 @@ fun App() {
                         Screen.MemberDetail -> navigation.memberProfile?.let { profile ->
                             val member = profile.member
                             MemberDetailScreen(
+                                api = api, gallery = profile.gallery, own = member.email == currentMember?.email,
+                                onUnauthorized = ::sessionExpired,
                                 memberName = member.name,
-                                listState = profile.listState,
                                 profileUrl = member.profile.absoluteServerUrl(),
-                                posts = profile.posts,
-                                postCount = profile.postCount,
-                                isLoading = profile.loading,
-                                errorMessage = profile.error,
                                 onBack = navigation::backFromMember,
                                 onOpenPost = navigation::openPost,
-                                onChat = if (member.email.isNotBlank() && member.email != currentMember?.email) {
+                                onChat = if (profile.backScreen != Screen.ChatRoom && member.email.isNotBlank() && member.email != currentMember?.email) {
                                     {
                                         if (!openingDirectChat) scope.launch {
                                             openingDirectChat = true
@@ -942,18 +941,18 @@ fun App() {
                                     }
                                 } else null,
                                 isOpeningChat = openingDirectChat,
-                                onLoadMore = if (profile.nextPage != null) ({ scope.launch { loadProfilePosts(profile) } }) else null,
-                                additionalActions = {
+                                additionalActions = { info ->
                                     val viewer = currentMember
                                     if (viewer != null && member.email.isNotBlank()) {
                                         FollowProfileActions(
                                             api, viewer.email, member, { features.add(FeatureRoute.Follow(member, it)) },
+                                            info = info, onFollowChanged = ::refreshProfile,
                                             onReport = if (member.email != viewer.email) ({
                                                 reportTarget = ReportTarget(ReportTargetType.MEMBER, member.email, member.name)
                                             }) else null,
                                             onUnauthorized = ::sessionExpired,
                                         )
-                                        if (member.email != viewer.email && profile.error == null && !profile.loading) {
+                                        if (info?.canTransfer == true) {
                                             OutlinedButton(onClick = { features.add(FeatureRoute.Transfer(member.email, member.name)) }) { Text("계좌이체") }
                                         }
                                     }
@@ -985,7 +984,7 @@ fun App() {
                     key(sheet) {
                         val dismiss = { navigation.dismissPostSheet(sheet) }
                         val openProfile: (RemoteMember) -> Unit = { member ->
-                            scope.launch { openMemberDetail(member, fromSheet = sheet) }
+                            navigation.openMember(member, fromSheet = sheet)
                         }
                         when (sheet) {
                             is PostSheet.Comments -> CommentBottomSheet(
@@ -1003,6 +1002,7 @@ fun App() {
                                 api = api,
                                 onDismiss = dismiss,
                                 onMemberClick = openProfile,
+                                onFollowChanged = ::refreshProfile,
                                 onUnauthorized = ::sessionExpired,
                             )
                         }
@@ -1138,6 +1138,10 @@ fun App() {
                         }
                     },
                     onMemos = { settingsOpen = false; navigation.openScreen(Screen.Memos) },
+                    onBugReport = if (MobileFeature.BUG_REPORTS.key in currentMember?.features.orEmpty()) ({
+                        settingsOpen = false
+                        features.add(FeatureRoute.BugReport)
+                    }) else null,
                     onPassword = { settingsOpen = false; features.add(FeatureRoute.Password) },
                     onAdmin = if (currentMember?.role == "ADMIN") ({ settingsOpen = false; features.add(FeatureRoute.Web(EmbeddedPage.ADMIN)) }) else null,
                     onWithdrawal = { settingsOpen = false; withdrawDialogOpen = true },

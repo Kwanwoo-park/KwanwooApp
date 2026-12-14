@@ -14,9 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -25,10 +23,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,12 +39,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.ProfileInfo
 import com.kwanwoo.app.data.RemoteMember
-import com.kwanwoo.app.ui.model.Post
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -127,8 +122,12 @@ fun MemberSearchScreen(
 }
 
 @Composable
-fun ProfileScreen(
+internal fun ProfileScreen(
     contentPadding: PaddingValues,
+    api: KwanwooApi,
+    gallery: ProfilePosts?,
+    onOpenPost: (Long) -> Unit,
+    onUnauthorized: () -> Unit,
     name: String,
     email: String,
     profileUrl: String,
@@ -139,12 +138,12 @@ fun ProfileScreen(
     menuActions: List<Pair<String, () -> Unit>>,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    LazyColumn(
+    ProfileGallery(
+        gallery = gallery, api = api, own = true, onOpenPost = onOpenPost, onUnauthorized = onUnauthorized,
         modifier = Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface),
-        contentPadding = PaddingValues(bottom = 20.dp),
-    ) {
-        item { AppHeader("내 프로필") }
-        item {
+    ) { info ->
+        Column {
+            AppHeader("내 프로필")
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -165,48 +164,47 @@ fun ProfileScreen(
                 }
                 if (email.isNotBlank()) Text(email, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-        item {
             FlowRow(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             ) {
-                if (onOpenPosts != null) TextButton(onClick = onOpenPosts) { Text("내 게시글") }
-                if (onOpenFollowers != null) TextButton(onClick = onOpenFollowers) { Text("팔로워") }
-                if (onOpenFollowing != null) TextButton(onClick = onOpenFollowing) { Text("팔로잉") }
+                if (onOpenPosts != null) TextButton(onClick = onOpenPosts) {
+                    Text(gallery?.count?.let { "내 게시글 ${it}개" } ?: "내 게시글")
+                }
+                if (onOpenFollowers != null) TextButton(onClick = onOpenFollowers) {
+                    Text(info?.let { "팔로워 ${it.followers}명" } ?: "팔로워")
+                }
+                if (onOpenFollowing != null) TextButton(onClick = onOpenFollowing) {
+                    Text(info?.let { "팔로잉 ${it.following}명" } ?: "팔로잉")
+                }
             }
         }
     }
 }
 
 @Composable
-fun MemberDetailScreen(
+internal fun MemberDetailScreen(
+    api: KwanwooApi,
+    gallery: ProfilePosts,
+    own: Boolean,
+    onUnauthorized: () -> Unit,
     memberName: String,
     profileUrl: String,
-    posts: List<Post>,
-    postCount: Long?,
-    isLoading: Boolean,
-    errorMessage: String?,
     onBack: () -> Unit,
     onOpenPost: (Long) -> Unit,
     onChat: (() -> Unit)?,
     isOpeningChat: Boolean,
-    onLoadMore: (() -> Unit)?,
-    listState: LazyListState = rememberLazyListState(),
-    additionalActions: @Composable () -> Unit,
+    additionalActions: @Composable (ProfileInfo?) -> Unit,
 ) {
-    LazyColumn(
+    ProfileGallery(
+        gallery = gallery, api = api, own = own, onOpenPost = onOpenPost, onUnauthorized = onUnauthorized,
         modifier = Modifier.fillMaxSize().safeDrawingPadding(),
-        state = listState,
-        contentPadding = PaddingValues(bottom = 24.dp),
-    ) {
-        item {
+    ) { info ->
+        Column {
             AppHeader(
                 title = "회원 상세",
                 leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
             )
-        }
-        item {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -214,43 +212,14 @@ fun MemberDetailScreen(
             ) {
                 Avatar(memberName, Modifier.size(96.dp), imageUrl = profileUrl)
                 Text(memberName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                postCount?.let { Text("게시글 ${it}개", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                gallery.count?.let { Text("게시글 ${it}개", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 if (onChat != null) {
                     OutlinedButton(onClick = onChat, enabled = !isOpeningChat) {
                         Text(if (isOpeningChat) "채팅 여는 중…" else "1:1 채팅")
                     }
                 }
-                additionalActions()
+                additionalActions(info)
             }
-        }
-        if (isLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (errorMessage != null) item {
-            Column(Modifier.padding(20.dp)) {
-                Text(errorMessage, color = MaterialTheme.colorScheme.error)
-                if (onLoadMore != null) TextButton(onClick = onLoadMore, enabled = !isLoading) { Text("다시 시도") }
-            }
-        }
-        if (!isLoading && errorMessage == null && posts.isEmpty()) item {
-            Text("표시할 게시글이 없습니다", modifier = Modifier.padding(20.dp))
-        }
-        items(posts, key = { it.id }) { post ->
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { onOpenPost(post.id) }.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                post.images.firstOrNull()?.let { image ->
-                    PostImage(image, "게시글 사진", Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)))
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(post.content, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(post.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-        }
-        if (!isLoading && errorMessage == null && onLoadMore != null) item {
-            TextButton(onClick = onLoadMore, modifier = Modifier.padding(horizontal = 16.dp)) { Text("이전 게시글 더 보기") }
         }
     }
 }

@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.BoardVisibility
+import com.kwanwoo.app.data.DailyQuote
 import com.kwanwoo.app.data.BoardSearchGroup
 import com.kwanwoo.app.data.BoardMatchCard
 import com.kwanwoo.app.data.EditorText
@@ -134,6 +135,8 @@ internal fun FeedScreen(
     onSearch: () -> Unit,
     onGames: () -> Unit,
     rooftopCount: Int?,
+    dailyQuote: DailyQuote?,
+    openSource: (String) -> Unit,
     onRooftop: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
 ) {
@@ -174,6 +177,9 @@ internal fun FeedScreen(
             state = listState,
             contentPadding = PaddingValues(bottom = 12.dp),
         ) {
+            if (dailyQuote != null) item(key = "daily-quote") {
+                DailyQuoteCard(dailyQuote, openSource)
+            }
             if (isLoading && posts.isEmpty()) {
                 item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
             }

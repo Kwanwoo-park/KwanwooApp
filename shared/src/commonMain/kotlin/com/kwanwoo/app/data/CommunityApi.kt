@@ -4,6 +4,7 @@ import io.ktor.client.call.body
 import io.ktor.client.request.parameter
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.Serializable
 
 internal enum class FollowListType(val endpoint: String, val label: String) {
@@ -71,6 +72,22 @@ internal data class ReportDraft(
     val description: String,
     val snapshot: String?,
 )
+
+@Serializable
+private data class BugReportRequest(val title: String, val screen: String?, val description: String)
+
+internal suspend fun KwanwooApi.sendBugReport(title: String, screen: String, description: String) {
+    val report = BugReportRequest(title.trim(), screen.trim().ifEmpty { null }, description.trim())
+    if (report.title.isEmpty() || report.description.isEmpty()) throw ApiException("제목과 상세 내용을 입력해 주세요.")
+    if (!supports(MobileFeature.BUG_REPORTS)) throw ApiException("현재 서버에서 버그 신고를 지원하지 않습니다.")
+    try {
+        val response = authorizedPost("/api/bug-reports", report)
+        if (response.status != HttpStatusCode.NoContent) throw ApiException("신고 접수를 확인할 수 없습니다.")
+    } catch (error: ApiException) {
+        if (error.statusCode == 404) markUnsupported(MobileFeature.BUG_REPORTS)
+        throw error
+    }
+}
 
 @Serializable
 internal data class RemoteReport(

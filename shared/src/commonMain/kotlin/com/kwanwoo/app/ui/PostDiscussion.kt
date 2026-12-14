@@ -108,6 +108,7 @@ internal fun FavoriteBottomSheet(
     api: KwanwooApi,
     onDismiss: () -> Unit,
     onMemberClick: (RemoteMember) -> Unit,
+    onFollowChanged: (String) -> Unit,
     onUnauthorized: () -> Unit,
 ) {
     var members by remember(postId) { mutableStateOf<List<FavoriteMember>>(emptyList()) }
@@ -168,7 +169,7 @@ internal fun FavoriteBottomSheet(
                                 Text(member.name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
                             }
                             if (member.email.isNotBlank() && member.email != viewerEmail) {
-                                FollowToggle(api, member.email, favorite.following, onUnauthorized)
+                                FollowToggle(api, member.email, favorite.following, onUnauthorized, onFollowChanged)
                             }
                         }
                         HorizontalDivider(modifier = Modifier.padding(start = 76.dp))

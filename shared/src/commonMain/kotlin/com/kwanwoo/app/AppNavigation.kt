@@ -13,7 +13,7 @@ import com.kwanwoo.app.data.FollowListType
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.ui.BoardSearchState
 import com.kwanwoo.app.ui.CommentSheetState
-import com.kwanwoo.app.ui.model.Post
+import com.kwanwoo.app.ui.ProfilePosts
 import com.kwanwoo.app.ui.model.PostDetail
 import com.kwanwoo.app.ui.model.Screen
 
@@ -191,6 +191,7 @@ internal sealed interface FeatureRoute {
     class BoardSearch(val state: BoardSearchState = BoardSearchState()) : FeatureRoute
     data class Follow(val member: RemoteMember, val type: FollowListType) : FeatureRoute
     data object Reports : FeatureRoute
+    data object BugReport : FeatureRoute
     data object Appeal : FeatureRoute
     data object AppealHistory : FeatureRoute
     data object AccountManagement : FeatureRoute
@@ -245,10 +246,5 @@ internal class MemberProfileState(
     val sheetReturn: PostSheetReturn?,
 ) {
     var member by mutableStateOf(member)
-    val posts = mutableStateListOf<Post>()
-    val listState = LazyListState()
-    var postCount by mutableStateOf<Long?>(null)
-    var nextPage by mutableStateOf<Int?>(0)
-    var loading by mutableStateOf(false)
-    var error by mutableStateOf<String?>(null)
+    val gallery = ProfilePosts(member.email)
 }
