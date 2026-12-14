@@ -14,7 +14,7 @@ import kotlinx.serialization.Serializable
 internal enum class MobileFeature(val key: String) {
     BOOKMARKS("bookmarks"), WEEK("weekReview"), COLLECTION("collectionTotal"), CONTACT("memberContact"),
     RECIPIENTS("transferRecipients"), ADMIN_ROOMS("adminChatRooms"), RECURRING_TODOS("recurringTodos"),
-    BUG_REPORTS("bugReports"), DAILY_QUOTE("dailyQuote"),
+    BUG_REPORTS("bugReports"), DAILY_QUOTE("dailyQuote"), RECOMMENDED_VIDEO("recommendedVideo"),
 }
 
 @Serializable

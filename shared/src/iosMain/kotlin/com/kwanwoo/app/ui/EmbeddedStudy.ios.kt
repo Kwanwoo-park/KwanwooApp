@@ -55,7 +55,7 @@ internal actual fun EmbeddedStudyContent(
         modifier = modifier,
         factory = {
             val configuration = WKWebViewConfiguration().apply {
-                if (page == EmbeddedPage.ROOFTOP) {
+                if (page == EmbeddedPage.ROOFTOP || page == EmbeddedPage.RECOMMENDATION) {
                     allowsInlineMediaPlayback = true
                     mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone
                 }

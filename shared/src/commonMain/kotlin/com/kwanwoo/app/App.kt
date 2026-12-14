@@ -604,6 +604,10 @@ fun App() {
                 unreadNotifications = notifications.unreadCount,
                 onNavigate = navigation::openScreen,
                 onSettings = { visibilityError = null; settingsOpen = true },
+                onRecommendation = if (MobileFeature.RECOMMENDED_VIDEO.key in currentMember?.features.orEmpty()) ({
+                    val page = EmbeddedPage.RECOMMENDATION
+                    features.add(FeatureRoute.Web(page, page.path + "?embedded=true"))
+                }) else null,
                 profileName = currentMember?.name.orEmpty(),
                 profileUrl = currentMember?.profile,
             )

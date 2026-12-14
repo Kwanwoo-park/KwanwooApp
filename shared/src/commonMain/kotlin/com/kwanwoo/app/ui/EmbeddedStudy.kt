@@ -129,9 +129,9 @@ internal fun EmbeddedStudyScreen(
     var revision by remember(page, path) { mutableIntStateOf(0) }
     val memberGame = page == EmbeddedPage.ROOFTOP || (page == EmbeddedPage.GAMES && signedIn)
     val requiresSession = page.authenticated || memberGame
-    var adminToken by remember(page, revision) { mutableStateOf<String?>(null) }
+    var pageToken by remember(page, revision) { mutableStateOf<String?>(null) }
     var gameSession by remember(page, memberGame, revision) { mutableStateOf<MemberWebSession?>(null) }
-    val token = gameSession?.token ?: adminToken
+    val token = gameSession?.token ?: pageToken
     var renewing by remember(page, memberGame, revision) { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var pageFailed by remember(page, path, revision) { mutableStateOf(false) }
@@ -146,8 +146,11 @@ internal fun EmbeddedStudyScreen(
         loading = true
         if (requiresSession) {
             try {
-                if (memberGame) gameSession = api.openWebSession()
-                else adminToken = api.adminWebToken()
+                when {
+                    memberGame -> gameSession = api.openWebSession()
+                    page == EmbeddedPage.RECOMMENDATION -> pageToken = api.openWebSession().token
+                    else -> pageToken = api.adminWebToken()
+                }
             } catch (exception: Exception) {
                 limit = exception as? ApiException
                 failure = exception.requestError("로그인 세션을 준비하지 못했습니다", onUnauthorized)

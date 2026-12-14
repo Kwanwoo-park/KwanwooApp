@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.FilterChip
@@ -113,7 +114,12 @@ fun Avatar(
     }
 }
 
-private data class NavItem(val screen: Screen?, val label: String, val icon: ImageVector)
+private data class NavItem(
+    val screen: Screen?,
+    val label: String,
+    val icon: ImageVector,
+    val action: (() -> Unit)? = null,
+)
 
 @Composable
 fun BottomNavigation(
@@ -121,25 +127,29 @@ fun BottomNavigation(
     unreadNotifications: Int,
     onNavigate: (Screen) -> Unit,
     onSettings: () -> Unit,
+    onRecommendation: (() -> Unit)?,
     profileName: String = "",
     profileUrl: String? = null,
 ) {
-    val items = listOf(
-        NavItem(Screen.Feed, "홈", Icons.Outlined.Home),
-        NavItem(Screen.Search, "검색", Icons.Outlined.Search),
-        NavItem(Screen.Write, "작성", Icons.Outlined.AddAPhoto),
-        NavItem(Screen.Chats, "채팅", Icons.Outlined.ChatBubbleOutline),
-        NavItem(Screen.Notifications, "알림", Icons.Outlined.FavoriteBorder),
-        NavItem(null, "설정", Icons.Outlined.Settings),
-        NavItem(Screen.Profile, "프로필", Icons.Outlined.Person),
-    )
+    val items = buildList {
+        add(NavItem(Screen.Feed, "홈", Icons.Outlined.Home))
+        add(NavItem(Screen.Search, "검색", Icons.Outlined.Search))
+        add(NavItem(Screen.Write, "작성", Icons.Outlined.AddAPhoto))
+        add(NavItem(Screen.Chats, "채팅", Icons.Outlined.ChatBubbleOutline))
+        if (onRecommendation != null) {
+            add(NavItem(null, "관리자의 추천", Icons.Outlined.PlayCircleOutline, onRecommendation))
+        }
+        add(NavItem(Screen.Notifications, "알림", Icons.Outlined.FavoriteBorder))
+        add(NavItem(null, "설정", Icons.Outlined.Settings, onSettings))
+        add(NavItem(Screen.Profile, "프로필", Icons.Outlined.Person))
+    }
 
     Box(
         modifier = Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = if (onRecommendation == null) 380.dp else 428.dp).fillMaxWidth(),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             shape = RoundedCornerShape(999.dp),
             shadowElevation = 12.dp,
@@ -153,7 +163,7 @@ fun BottomNavigation(
                     val selected = item.screen == current || (current == Screen.ChatRoom && item.screen == Screen.Chats)
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         IconButton(
-                            onClick = { item.screen?.let(onNavigate) ?: onSettings() },
+                            onClick = { item.screen?.let(onNavigate) ?: item.action?.invoke() },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             if (item.screen == Screen.Profile && profileName.isNotBlank()) {

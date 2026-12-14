@@ -661,6 +661,20 @@ class StudyFeaturesApiTest {
     }
 
     @Test
+    fun recommendationsStayOnTheMemberPlayer() {
+        val site = KwanwooApi.BASE_URL
+        val page = EmbeddedPage.RECOMMENDATION
+        assertEquals("recommendedVideo", MobileFeature.RECOMMENDED_VIDEO.key)
+        assertTrue(page.authenticated)
+        assertTrue(page.permits("$site/recommendation?embedded=true"))
+        assertFalse(page.permits("$site/admin/recommendation"))
+        assertFalse(page.permits("https://example.invalid/recommendation"))
+        assertFalse(page.permits("$site/recommendation/other"))
+        assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/recommendation"))
+        assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/recommendation/remove"))
+    }
+
+    @Test
     fun downloadsRespectPagePermissions() {
         val site = KwanwooApi.BASE_URL
         val adminFile = "$site/api/admin/files/file_ab-123/download"

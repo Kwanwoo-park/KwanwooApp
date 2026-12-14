@@ -60,7 +60,9 @@ internal actual fun EmbeddedStudyContent(
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
-                if (page == EmbeddedPage.ROOFTOP) settings.mediaPlaybackRequiresUserGesture = false
+                if (page == EmbeddedPage.ROOFTOP || page == EmbeddedPage.RECOMMENDATION) {
+                    settings.mediaPlaybackRequiresUserGesture = false
+                }
                 var pageError = false
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
