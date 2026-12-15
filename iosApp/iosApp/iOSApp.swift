@@ -11,7 +11,7 @@ private func checkWidgetInstallation() async {
         WidgetCenter.shared.getCurrentConfigurations { continuation.resume(returning: $0) }
     }
     if case let .success(widgets) = result {
-        IosExtensionsKt.setIosWidgetInstalled(value: widgets.contains { $0.kind == "TodoWidget" })
+        IosExtensionsKt.setIosWidgetInstalled(value: widgets.contains { $0.kind == SharedStorage.todoWidgetKind })
     }
 }
 
@@ -23,7 +23,7 @@ struct iOSApp: App {
 
     init() {
         IosExtensionsKt.configureIosExtensions(path: SharedStorage.directory?.path) {
-            WidgetCenter.shared.reloadTimelines(ofKind: "TodoWidget")
+            WidgetCenter.shared.reloadTimelines(ofKind: SharedStorage.todoWidgetKind)
         }
     }
 
@@ -61,6 +61,12 @@ final class StudyAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         _ application: UIApplication,
         didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        registerWidgetRefresh()
+        configurePush(application)
+        return true
+    }
+
+    private func registerWidgetRefresh() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshId, using: nil) { task in
             self.scheduleWidgetRefresh()
             let work = Task { @MainActor in
@@ -75,6 +81,9 @@ final class StudyAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
             task.expirationHandler = { work.cancel() }
         }
         scheduleWidgetRefresh()
+    }
+
+    private func configurePush(_ application: UIApplication) {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         MobilePushKt.configureIosPush {
@@ -88,7 +97,6 @@ final class StudyAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
                 break
             }
         }
-        return true
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {

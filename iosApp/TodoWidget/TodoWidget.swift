@@ -1,6 +1,8 @@
 import SwiftUI
 import WidgetKit
 
+private let seoul = TimeZone(identifier: "Asia/Seoul") ?? .current
+
 struct TaskPreview: Decodable {
     let title: String
     let due: String
@@ -20,8 +22,7 @@ private struct TodoProvider: TimelineProvider {
     func placeholder(in context: Context) -> TodoEntry { TodoEntry(date: Date(), snapshot: nil) }
 
     private func entry(at date: Date) -> TodoEntry {
-        let file = SharedStorage.directory?.appendingPathComponent("todos.json")
-        let data = file.flatMap { try? Data(contentsOf: $0) }
+        let data = SharedStorage.todoSnapshot.flatMap { try? Data(contentsOf: $0) }
         let snapshot = data.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
         return TodoEntry(date: date, snapshot: snapshot)
     }
@@ -33,9 +34,11 @@ private struct TodoProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<TodoEntry>) -> Void) {
         let now = Date()
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
-        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!
-        completion(Timeline(entries: [entry(at: now), entry(at: midnight)], policy: .after(min(midnight, now.addingTimeInterval(3600)))))
+        calendar.timeZone = seoul
+        let nextHour = now.addingTimeInterval(3600)
+        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? nextHour
+        let entries = [entry(at: now), entry(at: midnight)]
+        completion(Timeline(entries: entries, policy: .after(min(midnight, nextHour))))
     }
 }
 
@@ -46,7 +49,7 @@ private struct TodoView: View {
     private var today: String {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = TimeZone(identifier: "Asia/Seoul")
+        format.timeZone = seoul
         format.dateFormat = "yyyy-MM-dd"
         return format.string(from: entry.date)
     }
@@ -69,11 +72,12 @@ private struct TodoView: View {
 
     var body: some View {
         let tasks = entry.snapshot?.items ?? []
+        let date = today
         let content = VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
-                section("오늘 마감", "today", tasks.filter { $0.due == today })
+                section("오늘 마감", "today", tasks.filter { $0.due == date })
                 Divider()
-                section("기한 지남", "overdue", tasks.filter { $0.due < today })
+                section("기한 지남", "overdue", tasks.filter { $0.due < date })
             }.privacySensitive()
             if let updated = entry.snapshot?.updated {
                 Text("마지막 갱신 \(Date(timeIntervalSince1970: updated / 1000).formatted(.dateTime.month().day().hour().minute()))")
@@ -93,7 +97,7 @@ private struct TodoView: View {
 @main
 struct TodoWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "TodoWidget", provider: TodoProvider()) { TodoView(entry: $0) }
+        StaticConfiguration(kind: SharedStorage.todoWidgetKind, provider: TodoProvider()) { TodoView(entry: $0) }
             .configurationDisplayName("오늘 할 일")
             .description("오늘 마감이거나 기한이 지난 할 일을 확인합니다.")
             .supportedFamilies([.systemMedium, .systemLarge])

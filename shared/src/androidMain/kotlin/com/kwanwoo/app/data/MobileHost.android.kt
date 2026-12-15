@@ -9,6 +9,13 @@ import androidx.compose.ui.platform.LocalContext
 import com.liftric.kvault.KVault
 import kotlinx.io.files.Path
 
+const val TODO_CHANGED_ACTION = "com.kwanwoo.app.TODO_CHANGED"
+
+private val Context.mobileFolder get() = Path(noBackupFilesDir.path, "mobile")
+
+fun androidWidgetPreview(context: Context, today: String): WidgetPreview? =
+    widgetPreview(context.mobileFolder, today)
+
 private var instance: MobileHost? = null
 
 @Synchronized
@@ -16,10 +23,10 @@ internal fun androidHost(context: Context): MobileHost {
     val app = context.applicationContext
     val widget = ComponentName(app, "com.kwanwoo.app.TodoWidget")
     return instance ?: MobileHost(
-        VaultTokenStore(KVault(app, "kwanwoo_app_tokens")), Path(app.noBackupFilesDir.path, "mobile"),
+        VaultTokenStore(KVault(app, "kwanwoo_app_tokens")), app.mobileFolder,
         widgetInstalled = { AppWidgetManager.getInstance(app).getAppWidgetIds(widget).isNotEmpty() },
     ) {
-        app.sendBroadcast(Intent("com.kwanwoo.app.TODO_CHANGED").setComponent(widget))
+        app.sendBroadcast(Intent(TODO_CHANGED_ACTION).setComponent(widget))
     }.also { instance = it }
 }
 

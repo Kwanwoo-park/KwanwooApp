@@ -1,6 +1,21 @@
 package com.kwanwoo.app.data
 
+import io.ktor.client.call.body
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+class ApiException(
+    message: String, val statusCode: Int? = null, val code: String? = null, val retryAfterSeconds: Int? = null,
+    val result: Long? = null,
+) : Exception(message)
+
+internal fun Exception.retryDelayMillis(default: Long): Long =
+    maxOf(default, ((this as? ApiException)?.retryAfterSeconds ?: 0) * 1_000L)
 
 private val languageTag = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
 
@@ -28,3 +43,22 @@ internal fun requestLimitError(status: Int, retryAfter: String?): ApiException? 
     val whenToRetry = if (seconds != null && seconds > 0) "${seconds}초 후" else "잠시 후"
     return ApiException("$reason $whenToRetry 다시 시도해 주세요.", status, retryAfterSeconds = seconds)
 }
+
+internal suspend fun HttpResponse.toApiException(): ApiException {
+    if (isLocalizedDenial(status.value, headers[HttpHeaders.ContentType], headers[HttpHeaders.ContentLanguage])) {
+        val message = parseDenialHeading(bodyAsText()) ?: "서버 접속이 제한되었습니다"
+        return ApiException(message, status.value)
+    }
+    val error = try {
+        body<ErrorResponse>()
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (_: Exception) {
+        null
+    }
+    val limit = requestLimitError(status.value, headers[HttpHeaders.RetryAfter])
+    val message = error?.message?.takeIf { it.isNotBlank() } ?: limit?.message ?: "서버 요청에 실패했습니다"
+    return ApiException(message, status.value, error?.code, limit?.retryAfterSeconds, (error?.result as? JsonPrimitive)?.longOrNull)
+}
+
+internal fun HttpStatusCode.isSuccessful(): Boolean = value in 200..299

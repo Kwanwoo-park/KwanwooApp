@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,8 @@ import org.jetbrains.compose.resources.painterResource
 fun LoginScreen(
     isLoading: Boolean,
     errorMessage: String?,
+    rooftopLogin: Boolean,
+    onRooftopLogin: (Boolean) -> Unit,
     onLogin: (String, String) -> Unit,
     onOAuthLogin: (String) -> Unit,
     onRegister: () -> Unit,
@@ -63,6 +66,11 @@ fun LoginScreen(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    if (rooftopLogin) {
+        LaunchedEffect(Unit) { scroll.scrollTo(0) }
+        SystemBackHandler { onRooftopLogin(false) }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Image(
@@ -73,7 +81,7 @@ fun LoginScreen(
         )
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.72f)))
         Column(
-            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp).verticalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp).verticalScroll(scroll),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -85,7 +93,14 @@ fun LoginScreen(
             ) {
                 Column(modifier = Modifier.padding(26.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text("Kwanwoo APP", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    Text("사진과 일상을 나누는 공간", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (rooftopLogin) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("로그인 후 옥상 놀이터에 입장합니다", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                            TextButton(onClick = { onRooftopLogin(false) }, enabled = !isLoading) { Text("취소") }
+                        }
+                    } else {
+                        Text("사진과 일상을 나누는 공간", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     OutlinedTextField(
                         value = email,
                         onValueChange = { email = it },
@@ -116,7 +131,7 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) {
                         if (isLoading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        else Text("로그인")
+                        else Text(if (rooftopLogin) "로그인하고 입장" else "로그인")
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = onRecoverAccount, enabled = !isLoading) { Text("아이디/비밀번호 찾기") }
@@ -140,7 +155,14 @@ fun LoginScreen(
                         TextButton(onClick = onDemo, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("가입 없이 체험") }
                         TextButton(onClick = onPortfolio, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("포트폴리오") }
                     }
-                    TextButton(onClick = onGames, enabled = !isLoading) { Text("미니게임") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onGames, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("미니게임") }
+                        TextButton(
+                            onClick = { onRooftopLogin(true) },
+                            enabled = !isLoading && !rooftopLogin,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("옥상 놀이터") }
+                    }
                 }
             }
         }

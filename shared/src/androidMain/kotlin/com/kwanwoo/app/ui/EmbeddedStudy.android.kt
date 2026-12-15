@@ -1,7 +1,9 @@
 package com.kwanwoo.app.ui
 
+import android.app.Dialog
 import android.content.Intent
 import android.net.Uri
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -34,6 +36,7 @@ import com.kwanwoo.app.data.StudyFile
 import com.kwanwoo.app.data.expiredStudyCookie
 import com.kwanwoo.app.data.requestLimitError
 import com.kwanwoo.app.data.studyAccessCookie
+import com.kwanwoo.app.data.studyUrl
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,6 +49,7 @@ internal actual fun EmbeddedStudyContent(
     val actions by rememberUpdatedState(callbacks)
     var released by remember { mutableStateOf(false) }
     var requestedToken by remember { mutableStateOf(token) }
+    var fullScreen by remember { mutableStateOf<Dialog?>(null) }
     val microphone = rememberMediaAccess(allowCamera = false)
     var chooser by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -105,6 +109,28 @@ internal actual fun EmbeddedStudyContent(
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
+                    override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                        val path = this@apply.url?.let(::studyUrl)?.encodedPath
+                        val video = page == EmbeddedPage.RECOMMENDATION && path == page.path
+                        val preview = page == EmbeddedPage.ADMIN && path == "/admin/recommendation"
+                        if (released || pageError || fullScreen != null || (!video && !preview)) {
+                            callback.onCustomViewHidden()
+                            return
+                        }
+                        val dialog = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                        fullScreen = dialog
+                        dialog.setContentView(view)
+                        dialog.setOnDismissListener {
+                            fullScreen = null
+                            callback.onCustomViewHidden()
+                        }
+                        dialog.show()
+                    }
+
+                    override fun onHideCustomView() {
+                        fullScreen?.dismiss()
+                    }
+
                     override fun onPermissionRequest(request: PermissionRequest) {
                         microphone.request(request) {
                             !released && !pageError && page == EmbeddedPage.ROOFTOP && this@apply.url?.let(page::permits) == true
@@ -156,11 +182,11 @@ internal actual fun EmbeddedStudyContent(
             }
         },
         update = { view ->
-            if (page.isGame && token != null && token != requestedToken) {
+            if (token != null && token != requestedToken) {
                 requestedToken = token
                 CookieManager.getInstance().setCookie(KwanwooApi.BASE_URL, studyAccessCookie(token)) { installed ->
                     if (!released && requestedToken == token) {
-                        if (!installed) actions.onSessionError("게임 로그인 세션을 갱신하지 못했습니다")
+                        if (!installed) actions.onSessionError("로그인 세션을 갱신하지 못했습니다")
                         else if (page == EmbeddedPage.GAMES && view.url?.let(page::permits) == true) {
                             view.evaluateJavascript(retryRankingScript, null)
                         }
@@ -170,6 +196,7 @@ internal actual fun EmbeddedStudyContent(
         },
         onRelease = { view ->
             released = true
+            fullScreen?.dismiss()
             chooser?.onReceiveValue(null)
             chooser = null
             view.closeStudyPage(page == EmbeddedPage.ROOFTOP && view.url?.let(page::permits) == true)

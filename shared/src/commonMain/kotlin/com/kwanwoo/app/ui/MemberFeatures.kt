@@ -52,29 +52,7 @@ import com.kwanwoo.app.data.proposeForbiddenWord
 import com.kwanwoo.app.data.rememberPhotoPicker
 import com.kwanwoo.app.data.sendPasswordCode
 import com.kwanwoo.app.data.verifyPasswordCode
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.time.TimeSource
-
-internal class VerificationWindow(seconds: Long) {
-    private val duration = seconds.coerceIn(0, 3_600)
-    private val began = TimeSource.Monotonic.markNow()
-    fun remaining(): Long = (duration - began.elapsedNow().inWholeSeconds).coerceAtLeast(0)
-}
-
-@Composable
-internal fun countdownSeconds(window: VerificationWindow?): Long {
-    var remaining by remember(window) { mutableStateOf(window?.remaining() ?: 0L) }
-    LaunchedEffect(window) {
-        while (window != null && remaining > 0) {
-            delay(250)
-            remaining = window.remaining()
-        }
-    }
-    return remaining
-}
-
-internal fun verificationTime(remaining: Long): String = "${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}"
 
 @Composable
 internal fun PasswordScreen(
@@ -84,7 +62,7 @@ internal fun PasswordScreen(
     onCompleted: () -> Unit,
     onUnauthorized: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
+    val steps = rememberVerificationSteps(onUnauthorized)
     val recovery = remember(api) { PasswordRecovery(api) }
     var email by remember(member?.email) { mutableStateOf(member?.email.orEmpty()) }
     var findByInfo by remember { mutableStateOf(false) }
@@ -98,53 +76,34 @@ internal fun PasswordScreen(
     var proof by remember { mutableStateOf<String?>(null) }
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
     val codeSeconds = countdownSeconds(codeWindow)
     val cooldown = countdownSeconds(resendWindow)
     val verified = countdownSeconds(verifiedWindow) > 0
     val normalizedEmail = email.trim()
 
-    fun runStep(fallback: String, operation: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        error = null
-        notice = null
-        scope.launch {
-            try {
-                operation()
-            } catch (exception: Exception) {
-                error = exception.requestError(fallback, onUnauthorized)
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    FeaturePage(if (member == null) "아이디·비밀번호 찾기" else "비밀번호 변경", { if (!busy) onBack() }) {
+    FeaturePage(if (member == null) "아이디·비밀번호 찾기" else "비밀번호 변경", { if (!steps.busy) onBack() }) {
         FeatureForm {
             if (member == null && codeWindow == null && !verified) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!findByInfo, { findByInfo = false; error = null }, enabled = !busy, label = { Text("이메일로 찾기") })
-                FilterChip(findByInfo, { findByInfo = true; error = null }, enabled = !busy, label = { Text("회원 정보로 찾기") })
+                FilterChip(!findByInfo, { findByInfo = false; steps.error = null }, enabled = !steps.busy, label = { Text("이메일로 찾기") })
+                FilterChip(findByInfo, { findByInfo = true; steps.error = null }, enabled = !steps.busy, label = { Text("회원 정보로 찾기") })
             }
             if (findByInfo && codeWindow == null && !verified) {
-                FeatureField(contact, { contact = it.filter(Char::isDigit) }, "전화번호", 20, !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-                TextButton(enabled = !busy, onClick = { pickBirthday = true }) { Text(birthday ?: "생년월일 선택") }
-                Button(enabled = !busy && contact.isNotEmpty() && birthday != null, onClick = {
-                    runStep("일치하는 회원 정보를 찾지 못했습니다") {
+                FeatureField(contact, { contact = it.filter(Char::isDigit) }, "전화번호", 20, !steps.busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                TextButton(enabled = !steps.busy, onClick = { pickBirthday = true }) { Text(birthday ?: "생년월일 선택") }
+                Button(enabled = !steps.busy && contact.isNotEmpty() && birthday != null, onClick = {
+                    steps.submit("일치하는 회원 정보를 찾지 못했습니다") {
                         email = api.findMemberEmail(requireNotNull(birthday), contact)
-                        notice = "가입 이메일에 인증번호를 보낼 수 있습니다"
+                        steps.notice = "가입 이메일에 인증번호를 보낼 수 있습니다"
                         findByInfo = false
                     }
                 }) { Text("계정 찾기") }
             } else {
                 if (member != null) Text(member.email)
-                else FeatureField(email, { email = it }, "가입 이메일", 254, !busy && codeWindow == null && !verified,
+                else FeatureField(email, { email = it }, "가입 이메일", 254, !steps.busy && codeWindow == null && !verified,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                 if (!verified) {
-                    TextButton(enabled = !busy && '@' in normalizedEmail && cooldown == 0L, onClick = {
-                        runStep("인증번호를 보내지 못했습니다") {
+                    TextButton(enabled = !steps.busy && '@' in normalizedEmail && cooldown == 0L, onClick = {
+                        steps.submit("인증번호를 보내지 못했습니다") {
                             val sent = if (member == null) recovery.send(normalizedEmail)
                             else {
                                 api.sendPasswordCode()
@@ -153,15 +112,15 @@ internal fun PasswordScreen(
                             code = ""
                             codeWindow = VerificationWindow(sent.expiresInSeconds)
                             resendWindow = VerificationWindow(sent.resendAfterSeconds)
-                            notice = "인증번호를 이메일로 보냈습니다"
+                            steps.notice = "인증번호를 이메일로 보냈습니다"
                         }
                     }) { Text(if (cooldown > 0) "${cooldown}초 후 다시 받기" else "인증번호 보내기") }
                     if (codeWindow != null) {
                         Text(if (codeSeconds > 0) "남은 시간 ${verificationTime(codeSeconds)}" else "인증번호가 만료되었습니다")
-                        FeatureField(code, { code = it.filter { digit -> digit in '0'..'9' } }, "인증번호 6자리", 6, !busy && codeSeconds > 0,
+                        FeatureField(code, { code = it.filter { digit -> digit in '0'..'9' } }, "인증번호 6자리", 6, !steps.busy && codeSeconds > 0,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        TextButton(enabled = !busy && codeSeconds > 0 && code.length == 6, onClick = {
-                            runStep("이메일 인증에 실패했습니다") {
+                        TextButton(enabled = !steps.busy && codeSeconds > 0 && code.length == 6, onClick = {
+                            steps.submit("이메일 인증에 실패했습니다") {
                                 val expiry = if (member == null) {
                                     val result = recovery.verify(normalizedEmail, code)
                                     proof = checkNotNull(result.verificationToken)
@@ -173,31 +132,31 @@ internal fun PasswordScreen(
                                 verifiedWindow = VerificationWindow(expiry)
                                 codeWindow = null
                                 code = ""
-                                notice = "이메일 인증을 완료했습니다"
+                                steps.notice = "이메일 인증을 완료했습니다"
                             }
                         }) { Text("인증 확인") }
-                        if (member == null) TextButton(enabled = !busy, onClick = {
+                        if (member == null) TextButton(enabled = !steps.busy, onClick = {
                             codeWindow = null
                             resendWindow = null
                             code = ""
-                            error = null
-                            notice = null
+                            steps.error = null
+                            steps.notice = null
                         }) { Text("이메일 다시 입력") }
                     }
                 } else {
                     OutlinedTextField(
                         password, { password = it }, label = { Text("새 비밀번호") }, modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        enabled = !steps.busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
                     OutlinedTextField(
                         confirmation, { confirmation = it }, label = { Text("새 비밀번호 확인") }, modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        enabled = !steps.busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
                     if (confirmation.isNotEmpty() && password != confirmation) FeatureError("비밀번호가 일치하지 않습니다")
-                    Button(enabled = !busy && password.isNotBlank() && password == confirmation, onClick = {
-                        runStep("비밀번호를 변경하지 못했습니다") {
+                    Button(enabled = !steps.busy && password.isNotBlank() && password == confirmation, onClick = {
+                        steps.submit("비밀번호를 변경하지 못했습니다") {
                             if (member == null) recovery.change(normalizedEmail, password, checkNotNull(proof))
                             else api.changePassword(password)
                             onCompleted()
@@ -205,9 +164,9 @@ internal fun PasswordScreen(
                     }) { Text("비밀번호 변경") }
                 }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-            FeatureError(error)
+            if (steps.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            steps.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            FeatureError(steps.error)
         }
     }
     if (pickBirthday) TodoDatePicker(birthday, false, null, { pickBirthday = false }, clearLabel = "생년월일 지우기") {

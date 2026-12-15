@@ -23,6 +23,20 @@ internal data class WidgetTodo(val title: String, val due: String)
 @Serializable
 internal data class TodoSnapshot(val memberId: Long, val updated: Long, val items: List<WidgetTodo>)
 
+private const val SNAPSHOT_NAME = "todos.json"
+private const val MAX_SEED_AGE_MS = 86_400_000L
+
+data class WidgetPreview(val updated: Long, val today: List<String>, val overdue: List<String>)
+
+internal fun widgetPreview(folder: Path, today: String): WidgetPreview? {
+    val snapshot = readSnapshot(Path(folder, SNAPSHOT_NAME)) ?: return null
+    return WidgetPreview(
+        updated = snapshot.updated,
+        today = snapshot.items.filter { it.due == today }.map { it.title },
+        overdue = snapshot.items.filter { it.due < today }.map { it.title },
+    )
+}
+
 internal class MobileHost(
     source: TokenStore, folder: Path?,
     private val widgetInstalled: () -> Boolean,
@@ -30,7 +44,7 @@ internal class MobileHost(
     private val reloadWidget: () -> Unit,
 ) {
     val inbox = folder?.let { Path(it, "inbox") }
-    private val snapshot = folder?.let { Path(it, "todos.json") }
+    private val snapshot = folder?.let { Path(it, SNAPSHOT_NAME) }
     private val widgetLock = Mutex()
     val tokens: TokenStore = object : TokenStore by source {
         override fun clear() {
@@ -59,12 +73,7 @@ internal class MobileHost(
             clearWidget()
             return@withLock true
         }
-        if (!widgetInstalled()) {
-            // Seed newly added widgets even when the system has not scheduled their first refresh yet.
-            val cached = readSnapshot(file)
-            if (memberId == null || cached != null && cached.memberId == memberId &&
-                Clock.System.now().toEpochMilliseconds() - cached.updated < 86_400_000L) return@withLock true
-        }
+        if (!widgetInstalled() && !needsSeed(file, memberId)) return@withLock true
         val version = api.sessionRevision()
         try {
             val owner = memberId ?: api.me().id
@@ -72,14 +81,7 @@ internal class MobileHost(
                 .distinctBy { it.id }.mapNotNull { task -> task.dueDate?.let { WidgetTodo(task.content, it) } }
             val data = TodoSnapshot(owner, Clock.System.now().toEpochMilliseconds(), items)
             api.inSession(version) {
-                SystemFileSystem.createDirectories(requireNotNull(file.parent))
-                val temporary = Path(requireNotNull(file.parent), "todos-${Uuid.random()}.tmp")
-                try {
-                    SystemFileSystem.sink(temporary).buffered().use { it.writeString(Json.encodeToString(data)) }
-                    SystemFileSystem.atomicMove(temporary, file)
-                } finally {
-                    SystemFileSystem.delete(temporary, mustExist = false)
-                }
+                writeSnapshot(file, data)
                 reloadWidget()
             }
         } catch (cancelled: CancellationException) {
@@ -91,6 +93,26 @@ internal class MobileHost(
             // Keep the last snapshot on a temporary network failure.
             false
         }
+    }
+}
+
+// Seed newly added widgets before the system schedules their first refresh.
+private fun needsSeed(file: Path, memberId: Long?): Boolean {
+    if (memberId == null) return false
+    val cached = readSnapshot(file) ?: return true
+    val age = Clock.System.now().toEpochMilliseconds() - cached.updated
+    return cached.memberId != memberId || age >= MAX_SEED_AGE_MS
+}
+
+private fun writeSnapshot(file: Path, data: TodoSnapshot) {
+    val folder = requireNotNull(file.parent)
+    SystemFileSystem.createDirectories(folder)
+    val temporary = Path(folder, "todos-${Uuid.random()}.tmp")
+    try {
+        SystemFileSystem.sink(temporary).buffered().use { it.writeString(Json.encodeToString(data)) }
+        SystemFileSystem.atomicMove(temporary, file)
+    } finally {
+        SystemFileSystem.delete(temporary, mustExist = false)
     }
 }
 

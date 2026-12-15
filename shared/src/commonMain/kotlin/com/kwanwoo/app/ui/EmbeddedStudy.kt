@@ -22,17 +22,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.FeatureRoute
 import com.kwanwoo.app.data.ApiException
 import com.kwanwoo.app.data.DownloadedStudyFile
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.MemberWebSession
+import com.kwanwoo.app.data.SessionToken
 import com.kwanwoo.app.data.StudyFile
-import com.kwanwoo.app.data.gameRenewalDelayMs
 import com.kwanwoo.app.data.retryDelayMillis
 import com.kwanwoo.app.data.safeHttpLink
 import com.kwanwoo.app.data.secureStudyUrl
 import com.kwanwoo.app.data.studyUrl
+import com.kwanwoo.app.data.webRenewalDelayMs
+import io.ktor.http.Url
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -55,11 +57,13 @@ internal class SiteCallbacks(
     val onBack: () -> Unit,
     val onRooftop: () -> Unit,
     val onBoardHome: () -> Unit,
+    val onNavigate: (Url) -> Boolean = { true },
     val onSessionError: (String) -> Unit = onError,
     val onLimited: (ApiException) -> Unit = { onError(it.message.orEmpty()) },
 ) {
     fun permitsPage(page: EmbeddedPage, url: String, userInitiated: Boolean): Boolean {
-        val path = studyUrl(url)?.encodedPath
+        val local = studyUrl(url)
+        val path = local?.encodedPath
         if ((page == EmbeddedPage.GAMES || page == EmbeddedPage.ADMIN) && path == EmbeddedPage.ROOFTOP.path) {
             onRooftop()
             return false
@@ -81,7 +85,7 @@ internal class SiteCallbacks(
             onDownload(file)
             return false
         }
-        if (page.permits(url)) return true
+        if (local != null && page.permits(url)) return onNavigate(local)
         if (userInitiated) safeHttpLink(url)?.let(onExternal)
         return false
     }
@@ -115,24 +119,25 @@ internal val retryRankingScript = """
 @Composable
 internal fun EmbeddedStudyScreen(
     api: KwanwooApi,
-    page: EmbeddedPage,
-    path: String = page.path,
+    route: FeatureRoute.Web,
     onBack: () -> Unit,
     openExternal: (String) -> Unit,
     onUnauthorized: () -> Unit,
+    onVideo: (FeatureRoute.Web) -> Unit,
     onRooftop: () -> Unit,
     onBoardHome: () -> Unit,
     signedIn: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val save = rememberFileSaver()
-    var revision by remember(page, path) { mutableIntStateOf(0) }
-    val memberGame = page == EmbeddedPage.ROOFTOP || (page == EmbeddedPage.GAMES && signedIn)
-    val requiresSession = page.authenticated || memberGame
+    val page = route.page
+    var revision by remember(route) { mutableIntStateOf(0) }
+    val path = remember(route, revision) { route.path }
+    val requiresSession = page.authenticated || (page == EmbeddedPage.GAMES && signedIn)
     var pageToken by remember(page, revision) { mutableStateOf<String?>(null) }
-    var gameSession by remember(page, memberGame, revision) { mutableStateOf<MemberWebSession?>(null) }
-    val token = gameSession?.token ?: pageToken
-    var renewing by remember(page, memberGame, revision) { mutableStateOf(false) }
+    var webSession by remember(page, requiresSession, revision) { mutableStateOf<SessionToken?>(null) }
+    val token = webSession?.token ?: pageToken
+    var renewing by remember(page, requiresSession, revision) { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var pageFailed by remember(page, path, revision) { mutableStateOf(false) }
     var limit by remember(page, path, revision) { mutableStateOf<ApiException?>(null) }
@@ -146,11 +151,8 @@ internal fun EmbeddedStudyScreen(
         loading = true
         if (requiresSession) {
             try {
-                when {
-                    memberGame -> gameSession = api.openWebSession()
-                    page == EmbeddedPage.RECOMMENDATION -> pageToken = api.openWebSession().token
-                    else -> pageToken = api.adminWebToken()
-                }
+                if (page == EmbeddedPage.ADMIN) pageToken = api.adminWebToken()
+                else webSession = api.openWebSession()
             } catch (exception: Exception) {
                 limit = exception as? ApiException
                 failure = exception.requestError("로그인 세션을 준비하지 못했습니다", onUnauthorized)
@@ -158,38 +160,42 @@ internal fun EmbeddedStudyScreen(
             }
         }
     }
-    suspend fun renewGameSession(session: MemberWebSession): Long? {
-        if (gameSession !== session) return null
+    suspend fun renewSession(session: SessionToken): Long? {
+        if (webSession !== session) return null
         if (renewing) return 30_000L
         renewing = true
         return try {
-            gameSession = api.renewWebSession(session)
+            webSession = api.renewWebSession(session)
             failure = null
             null
         } catch (exception: Exception) {
             limit = exception as? ApiException
-            failure = exception.requestError("게임 로그인 세션을 갱신하지 못했습니다") {}
+            failure = exception.requestError("로그인 세션을 갱신하지 못했습니다") {}
             if (exception is ApiException && exception.statusCode in setOf(401, 403)) null else exception.retryDelayMillis(30_000)
         } finally {
             renewing = false
         }
     }
 
-    val activeGameSession = gameSession.takeUnless { pageFailed }
-    LaunchedEffect(api, activeGameSession) {
-        val session = activeGameSession ?: return@LaunchedEffect
-        delay(gameRenewalDelayMs(session.token, Clock.System.now().epochSeconds))
-        while (gameSession === session) {
-            val retryIn = renewGameSession(session) ?: break
+    val activeSession = webSession.takeUnless { pageFailed }
+    LaunchedEffect(api, activeSession) {
+        val session = activeSession ?: return@LaunchedEffect
+        delay(webRenewalDelayMs(session.token, Clock.System.now().epochSeconds))
+        while (webSession === session) {
+            val retryIn = renewSession(session) ?: break
             delay(retryIn)
         }
     }
 
     fun reconnect() {
         if (!canRetry) return
-        val session = gameSession
-        if (page == EmbeddedPage.GAMES && session != null && !pageFailed) scope.launch { renewGameSession(session) }
+        val session = webSession
+        if (page == EmbeddedPage.GAMES && session != null && !pageFailed) scope.launch { renewSession(session) }
         else revision++
+    }
+
+    fun goBack() {
+        if (route.backToList()) revision++ else onBack()
     }
 
     DisposableEffect(Unit) { onDispose { prompt?.cancel() } }
@@ -224,8 +230,9 @@ internal fun EmbeddedStudyScreen(
         },
         onExternal = openExternal,
         onBack = onBack,
-        onRooftop = if (signedIn) onRooftop else onBack,
+        onRooftop = onRooftop,
         onBoardHome = onBoardHome,
+        onNavigate = { route.follow(it, onVideo) },
         onSessionError = { failure = it },
         onLimited = { error ->
             limit = error
@@ -234,7 +241,7 @@ internal fun EmbeddedStudyScreen(
             pageFailed = true
         },
     )
-    FeaturePage(page.title, onBack, trailing = {
+    FeaturePage(page.title, ::goBack, trailing = {
         if (page == EmbeddedPage.PORTFOLIO) {
             TextButton(enabled = !downloading, onClick = { download(StudyFile.portfolioPdf) }) { Text("PDF 저장") }
         }

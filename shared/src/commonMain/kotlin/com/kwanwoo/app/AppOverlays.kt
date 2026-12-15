@@ -1,0 +1,226 @@
+package com.kwanwoo.app
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.data.EmbeddedPage
+import com.kwanwoo.app.data.MobileFeature
+import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.data.ReportTarget
+import com.kwanwoo.app.data.ReportTargetType
+import com.kwanwoo.app.data.TodoSource
+import com.kwanwoo.app.data.clearMemberShares
+import com.kwanwoo.app.data.rememberDraftStore
+import com.kwanwoo.app.data.withdrawMembership
+import com.kwanwoo.app.ui.AudioCallSetting
+import com.kwanwoo.app.ui.CallAlerts
+import com.kwanwoo.app.ui.CommentBottomSheet
+import com.kwanwoo.app.ui.ConfirmAction
+import com.kwanwoo.app.ui.DeviceSessionsDialog
+import com.kwanwoo.app.ui.FavoriteBottomSheet
+import com.kwanwoo.app.ui.IncomingCallDialog
+import com.kwanwoo.app.ui.LinkedTaskDialog
+import com.kwanwoo.app.ui.NotificationBanner
+import com.kwanwoo.app.ui.ProfilePhotoDialog
+import com.kwanwoo.app.ui.ReportDialog
+import com.kwanwoo.app.ui.RoomMembershipDialog
+import com.kwanwoo.app.ui.SettingsDialog
+import com.kwanwoo.app.ui.ShareBoardDialog
+import com.kwanwoo.app.ui.VoiceCall
+import com.kwanwoo.app.ui.VoiceCallWindow
+import com.kwanwoo.app.ui.model.Screen
+import com.kwanwoo.app.ui.model.toUiChatRoom
+import com.kwanwoo.app.ui.requestError
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun AppState.MemberDialogs() {
+    PostSheets()
+    AccountDialogs()
+    dialogs.joinRoomMode?.let { joining ->
+        RoomMembershipDialog(api, joining, { dialogs.joinRoomMode = null }, onComplete = { room ->
+            dialogs.joinRoomMode = null
+            chats.revision++
+            if (room != null) chats.open(room.toUiChatRoom())
+            else message("채팅방을 만들었습니다. 목록에서 선택하세요.")
+        }, onUnauthorized = ::sessionExpired)
+    }
+    dialogs.reportTarget?.let { target ->
+        ReportDialog(api, target, onDismiss = { dialogs.reportTarget = null }, onSent = {
+            dialogs.reportTarget = null
+            message("신고를 접수했습니다")
+        }, onUnauthorized = ::sessionExpired)
+    }
+    if (dialogs.deviceListOpen) {
+        DeviceSessionsDialog(api, ::sessionExpired) { dialogs.deviceListOpen = false }
+    }
+    dialogs.taskBoardId?.let { id ->
+        LinkedTaskDialog(api, TodoSource(boardId = id), ::sessionExpired) { dialogs.taskBoardId = null }
+    }
+    dialogs.shareBoardId?.let { id ->
+        ShareBoardDialog(api, id, ::sessionExpired, onClose = { dialogs.shareBoardId = null }) { room ->
+            dialogs.shareBoardId = null
+            chats.open(room.toUiChatRoom())
+        }
+    }
+}
+
+@Composable
+private fun AppState.PostSheets() {
+    navigation.postSheet?.let { sheet ->
+        val id = sheet.postId
+        key(sheet) {
+            val dismiss = { navigation.dismissPostSheet(sheet) }
+            val openProfile: (RemoteMember) -> Unit = { member ->
+                navigation.openMember(member, fromSheet = sheet)
+            }
+            when (sheet) {
+                is PostSheet.Comments -> CommentBottomSheet(
+                    state = sheet.state,
+                    memberEmail = currentMember?.email,
+                    isAdmin = currentMember?.role == "ADMIN",
+                    onDismiss = dismiss,
+                    onMemberClick = openProfile,
+                    onReport = { comment -> dialogs.reportTarget = ReportTarget(ReportTargetType.COMMENT, comment.id.toString(), comment.body) },
+                )
+                is PostSheet.Favorites -> FavoriteBottomSheet(
+                    postId = id,
+                    listState = sheet.listState,
+                    viewerEmail = currentMember?.email,
+                    api = api,
+                    onDismiss = dismiss,
+                    onMemberClick = openProfile,
+                    onFollowChanged = boards::refreshProfile,
+                    onUnauthorized = ::sessionExpired,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppState.AccountDialogs() {
+    val editorDrafts = rememberDraftStore()
+    if (dialogs.photoEditorOpen) currentMember?.let { member ->
+        ProfilePhotoDialog(api, member, { dialogs.photoEditorOpen = false }, {
+            dialogs.photoEditorOpen = false
+            scope.launch {
+                try {
+                    val updated = api.me()
+                    setMember(updated)
+                    navigation.memberProfile?.takeIf { it.member.id == updated.id }?.member = updated
+                    loadFeed()
+                    snackbar.showSnackbar("프로필 사진을 변경했습니다")
+                } catch (exception: Exception) {
+                    showError(exception, "사진은 변경했지만 프로필을 다시 불러오지 못했습니다")
+                }
+            }
+        }, ::sessionExpired)
+    }
+    if (dialogs.withdrawDialogOpen) currentMember?.let { member ->
+        ConfirmAction(
+            "회원에서 탈퇴할까요?", "회원 정보와 작성한 콘텐츠가 삭제됩니다.", "탈퇴",
+            onDismiss = { dialogs.withdrawDialogOpen = false }, onUnauthorized = ::sessionExpired,
+            action = { api.withdrawMembership() }, onSuccess = {
+                editorDrafts.clearMember(member.id)
+                clearMemberShares(host.inbox, member.id)
+                dialogs.withdrawDialogOpen = false
+                navigation.screen = Screen.Feed
+                sessionExpired()
+            },
+        )
+    }
+}
+
+@Composable
+internal fun AppState.Banner(appInForeground: Boolean, notifications: AppNotifications, modifier: Modifier) {
+    val current = notifications.banner ?: return
+    if (!appInForeground || features.lastOrNull() is FeatureRoute.Web || dialogs.voiceCall != null ||
+        dialogs.settingsOpen || navigation.postSheet != null || notifications.incomingCall != null
+    ) return
+
+    NotificationBanner(
+        current, modifier.safeDrawingPadding().padding(12.dp),
+        onOpen = {
+            notifications.dismissBanner(current)
+            markRead(current, notifications)
+            openNotification(current)
+        },
+        onDismiss = { notifications.dismissBanner(current) },
+    )
+}
+
+@Composable
+internal fun AppState.CallOverlay(appInForeground: Boolean, notifications: AppNotifications) {
+    val feature = features.lastOrNull()
+    val activeVoiceCall = dialogs.voiceCall
+    if (activeVoiceCall != null) {
+        VoiceCallWindow(
+            api, activeVoiceCall, onClose = { dialogs.voiceCall = null }, onUnauthorized = ::sessionExpired,
+            keepGameSession = (feature as? FeatureRoute.Web)?.page == EmbeddedPage.GAMES,
+        )
+    } else if (appInForeground && feature.allowsCallPrompt() && dialogs.reportTarget == null && dialogs.joinRoomMode == null &&
+        !dialogs.settingsOpen && navigation.postSheet == null && !dialogs.photoEditorOpen && !dialogs.withdrawDialogOpen
+    ) {
+        notifications.incomingCall?.let { call ->
+            IncomingCallDialog(
+                api, call,
+                onAccept = {
+                    notifications.dismissCall(call.callId)
+                    dialogs.voiceCall = VoiceCall(call.roomId, call.callId, call.video)
+                },
+                onDismiss = { notifications.dismissCall(call.callId) },
+                onUnauthorized = ::sessionExpired,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AppState.Settings(callAlerts: CallAlerts, requestPush: (() -> Unit)?) {
+    SettingsDialog(
+        themeMode = themeMode,
+        onThemeChange = ::changeTheme,
+        profilePublic = currentMember?.let { it.visibility == "PUBLIC" },
+        savingVisibility = dialogs.savingVisibility || dialogs.loadingVisibility,
+        errorMessage = dialogs.visibilityError,
+        onVisibilityChange = { isPublic ->
+            if (!dialogs.savingVisibility && !dialogs.loadingVisibility) scope.launch {
+                dialogs.savingVisibility = true
+                dialogs.visibilityError = null
+                try {
+                    val visibility = api.setProfileVisibility(isPublic)
+                    currentMember?.let { setMember(it.copy(visibility = visibility)) }
+                } catch (exception: Exception) {
+                    dialogs.visibilityError = exception.requestError("프로필 공개 범위를 바꾸지 못했습니다", ::sessionExpired)
+                } finally {
+                    dialogs.savingVisibility = false
+                }
+            }
+        },
+        audioSettings = {
+            AudioCallSetting(api, ::sessionExpired, callAlerts::requestPermission)
+        },
+        deviceSettings = {
+            TextButton(onClick = { dialogs.settingsOpen = false; dialogs.deviceListOpen = true }) { Text("내 로그인 기기") }
+            if (requestPush != null) {
+                TextButton(onClick = requestPush) { Text("채팅·할 일 푸시 알림 허용") }
+            }
+        },
+        onMemos = { dialogs.settingsOpen = false; navigation.openScreen(Screen.Memos) },
+        onBugReport = if (MobileFeature.BUG_REPORTS.key in currentMember?.features.orEmpty()) ({
+            dialogs.settingsOpen = false
+            features.add(FeatureRoute.BugReport)
+        }) else null,
+        onPassword = { dialogs.settingsOpen = false; features.add(FeatureRoute.Password) },
+        onAdmin = if (currentMember?.role == "ADMIN") ({ dialogs.settingsOpen = false; features.add(FeatureRoute.Web(EmbeddedPage.ADMIN)) }) else null,
+        onWithdrawal = { dialogs.settingsOpen = false; dialogs.withdrawDialogOpen = true },
+        onDismiss = { dialogs.settingsOpen = false },
+        onLogout = ::logout,
+    )
+}

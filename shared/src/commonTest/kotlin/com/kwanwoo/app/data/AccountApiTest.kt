@@ -1,0 +1,93 @@
+package com.kwanwoo.app.data
+
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToJsonElement
+
+class AccountApiTest {
+    @Test
+    fun transferParsesAccountChoices() {
+        val html = """
+            <p class="account-page-description">이체할 상대 계좌를 선택해주세요</p>
+            <form class="account-page-row" method="get" action="/account">
+                <input type="hidden" name="tranName" value="김가람">
+                <input type="hidden" name="tranAccount" value="0123456789">
+                <div class="account-page-name">생활 &amp; 기록</div>
+                <div class="account-type-badge">입출금</div>
+            </form>
+        """.trimIndent()
+        assertEquals(TransferRecipient("0123456789", "생활 & 기록", "입출금"), parseRecipients(html).single())
+    }
+
+    @Test
+    fun transferParsesRedirectWithoutHttp() = runTest {
+        var requests = 0
+        MockEngine { request ->
+            if (request.url.encodedPath == "/api/mobile/auth/me") return@MockEngine respond("{}", headers = jsonHeaders)
+            requests++
+            assertEquals("https", request.url.protocol.name)
+            assertEquals("/account/transfer", request.url.encodedPath)
+            assertEquals("example@example.invalid", request.url.parameters["email"])
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            respond("", HttpStatusCode.Found, headersOf(
+                HttpHeaders.Location, "http://www.kwanwoo.site/account?tranAccount=0123456789&tranName=%EA%B0%80%EB%9E%8C",
+            ))
+        }.use { engine ->
+            val api = engine.testApi()
+            assertEquals(TransferRecipient("0123456789", "가람", ""), api.loadRecipients("example@example.invalid").single())
+        }
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun accountFieldsMatchServerJson() {
+        val savings = AccountDraft(AccountKind.INSTALLMENT_SAVINGS, savingsSource = "001", acceptsAutoClose = true)
+        val deposit = AccountDraft(AccountKind.TIME_DEPOSIT, timeDepositSource = "002")
+        assertEquals(
+            Json.parseToJsonElement("""{"accountType":"INSTALLMENT_SAVINGS","savingsSourceAccount":"001","autoTerminationAcknowledged":true}"""),
+            Json.encodeToJsonElement(savings),
+        )
+        assertEquals(
+            Json.parseToJsonElement("""{"accountType":"TIME_DEPOSIT","timeDepositSourceAccount":"002"}"""),
+            Json.encodeToJsonElement(deposit),
+        )
+
+        val account = Json.decodeFromString<RemoteAccount>(
+            """{"account":"003","annualInterestRatePercent":3.25,"savingsSourceAccount":"001","nextSavingsPaymentDate":"2027-01-15"}""",
+        )
+        assertEquals(3.25, account.annualRatePercent)
+        assertEquals("001", account.savingsSource)
+        assertEquals("2027-01-15", account.nextPaymentDate)
+    }
+
+    @Test
+    fun settlementPreviewKeepsExactAmounts() = runTest {
+        val requests = mutableListOf<HttpMethod>()
+        val payload = """{"result":10,"settlement":{"terminatedAccount":"123","settlementAccount":"456","principal":9007199254740993,"interest":2,"settlementAmount":9007199254740995,"matured":true}}"""
+        MockEngine { request ->
+            requests.add(request.method)
+            when (request.url.encodedPath) {
+                "/api/account/123/termination-preview" -> assertEquals("456", request.url.parameters["settlementAccount"])
+                "/api/account/123/terminate" -> assertEquals("""{"settlementAccount":"456"}""", request.body.toByteArray().decodeToString())
+                else -> error("Unexpected settlement request")
+            }
+            respond(payload, headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            val estimate = api.previewSettlement("123", "456")
+            assertEquals(9_007_199_254_740_995L, estimate.settlementAmount)
+            assertEquals(listOf(HttpMethod.Get), requests)
+            assertEquals(estimate, api.terminateAccount("123", "456"))
+        }
+        assertEquals(listOf(HttpMethod.Get, HttpMethod.Post), requests)
+    }
+}

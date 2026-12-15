@@ -20,6 +20,7 @@ import platform.Foundation.HTTPMethod
 import platform.Foundation.NSError
 import platform.Foundation.NSHTTPCookie
 import platform.Foundation.NSHTTPURLResponse
+import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.UIKit.UIActivityViewController
@@ -59,6 +60,11 @@ internal actual fun EmbeddedStudyContent(
                     allowsInlineMediaPlayback = true
                     mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone
                 }
+                if ((page == EmbeddedPage.RECOMMENDATION || page == EmbeddedPage.ADMIN) &&
+                    preferences.respondsToSelector(NSSelectorFromString("setElementFullscreenEnabled:"))
+                ) {
+                    preferences.elementFullscreenEnabled = true
+                }
                 websiteDataStore = if (page == EmbeddedPage.GAMES && token == null) {
                     WKWebsiteDataStore.defaultDataStore()
                 } else WKWebsiteDataStore.nonPersistentDataStore()
@@ -79,12 +85,12 @@ internal actual fun EmbeddedStudyContent(
             }
         },
         update = { view ->
-            if (page.isGame && token != null && token != requestedToken) {
+            if (token != null && token != requestedToken) {
                 requestedToken = token
                 val url = NSURL.URLWithString(address)
                 if (url != null) view.setAccessCookie(url, token) { installed ->
                     if (view.navigationDelegate != null && requestedToken == token) {
-                        if (!installed) actions.onSessionError("게임 로그인 세션을 갱신하지 못했습니다")
+                        if (!installed) actions.onSessionError("로그인 세션을 갱신하지 못했습니다")
                         else if (page == EmbeddedPage.GAMES && view.URL?.absoluteString?.let(page::permits) == true) {
                             view.evaluateJavaScript(retryRankingScript, completionHandler = null)
                         }

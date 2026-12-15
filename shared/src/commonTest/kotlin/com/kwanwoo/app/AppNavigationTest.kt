@@ -1,9 +1,11 @@
 package com.kwanwoo.app
 
 import com.kwanwoo.app.data.EmbeddedPage
+import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.ui.model.Screen
+import io.ktor.http.Url
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,6 +14,67 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class AppNavigationTest {
+    @Test
+    fun rooftopOpensOnlyAfterRequestedLogin() {
+        val navigation = AppNavigation()
+        navigation.features.add(FeatureRoute.Web(EmbeddedPage.GAMES))
+        navigation.afterLogin(enterRooftop = true)
+        val rooftop = navigation.features.single() as FeatureRoute.Web
+        assertEquals(EmbeddedPage.ROOFTOP, rooftop.page)
+        assertFalse(rooftop.guestAccessible())
+
+        navigation.closeFeature()
+        assertEquals(Screen.Feed, navigation.screen)
+        navigation.clearSession()
+        navigation.afterLogin(enterRooftop = false)
+        assertTrue(navigation.features.isEmpty())
+        assertEquals(Screen.Feed, navigation.screen)
+    }
+
+    @Test
+    fun videoBackKeepsTheCatalogPage() {
+        val player = FeatureRoute.Web(EmbeddedPage.RECOMMENDATION)
+        val start = "/recommendation?embedded=true"
+        fun follow(query: String) = player.follow(Url(KwanwooApi.BASE_URL + start + query)) {
+            error("Already in the member player")
+        }
+        assertEquals(start, player.path)
+        assertFalse(player.guestAccessible())
+        assertTrue(follow("&page=1"))
+        assertTrue(follow("&id=21&page=1"))
+        assertTrue(follow("&id=22&page=1"))
+        assertEquals("$start&page=1&id=22", player.path)
+        assertFalse(follow("&id=0"))
+        assertFalse(follow("&page=-1"))
+        assertFalse(follow("&id=1&id=2"))
+        assertEquals("$start&page=1&id=22", player.path)
+
+        assertTrue(player.backToList())
+        assertEquals("$start&page=1", player.path)
+        assertTrue(player.backToList())
+        assertEquals(start, player.path)
+        assertFalse(player.backToList())
+        assertTrue(follow("&id=7&page=0"))
+        assertTrue(follow("&page=0"))
+        assertFalse(player.backToList())
+    }
+
+    @Test
+    fun viewingRecommendationsFromAdminReturnsToSettings() {
+        val navigation = AppNavigation()
+        val admin = FeatureRoute.Web(EmbeddedPage.ADMIN)
+        navigation.features.add(admin)
+        fun follow(path: String) = admin.follow(Url(KwanwooApi.BASE_URL + path)) { navigation.features.add(it) }
+        assertTrue(follow("/admin/recommendation?edit=4&page=2"))
+        assertFalse(follow("/recommendation"))
+        val player = navigation.features.last() as FeatureRoute.Web
+        assertEquals(EmbeddedPage.RECOMMENDATION, player.page)
+        assertEquals("/recommendation?embedded=true", player.path)
+        navigation.closeFeature()
+        assertSame(admin, navigation.features.single())
+        assertEquals("/admin/recommendation?page=2&edit=4", admin.path)
+    }
+
     @Test
     fun sharedPostBackRestoresChatThenPost() {
         val navigation = AppNavigation()

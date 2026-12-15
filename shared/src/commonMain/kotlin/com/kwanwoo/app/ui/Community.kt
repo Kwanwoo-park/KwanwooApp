@@ -33,14 +33,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.kwanwoo.app.data.RemoteAppeal
 import com.kwanwoo.app.data.AppealContext
 import com.kwanwoo.app.data.AppealDraft
 import com.kwanwoo.app.data.FollowListType
-import com.kwanwoo.app.data.ProfileInfo
 import com.kwanwoo.app.data.GuestAppeal
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.nextPageIndex
+import com.kwanwoo.app.data.ProfileInfo
+import com.kwanwoo.app.data.RemoteAppeal
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteReport
 import com.kwanwoo.app.data.ReportDraft
@@ -54,10 +53,11 @@ import com.kwanwoo.app.data.isValidAppealEmail
 import com.kwanwoo.app.data.loadAppealContext
 import com.kwanwoo.app.data.loadFollowing
 import com.kwanwoo.app.data.loadReports
+import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.data.setFollowing
 import kotlinx.coroutines.launch
 
-private data class FollowListEntry(val member: RemoteMember, val following: Boolean)
+internal data class FollowListEntry(val member: RemoteMember, val following: Boolean)
 
 @Composable
 internal fun FollowScreen(
@@ -290,7 +290,7 @@ private fun AppealHistory(appeals: List<RemoteAppeal>) {
 
 @Composable
 internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
-    val scope = rememberCoroutineScope()
+    val steps = rememberVerificationSteps()
     val guest = remember(api) { GuestAppeal(api) }
     var history by remember(api) { mutableStateOf<List<RemoteAppeal>?>(null) }
     var email by remember { mutableStateOf("") }
@@ -300,9 +300,6 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
     var token by remember { mutableStateOf<String?>(null) }
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
 
     fun clearVerification() {
         token = null
@@ -310,87 +307,71 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
         codeWindow = null
     }
 
-    fun submitStep(fallback: String, action: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        error = null
-        notice = null
-        scope.launch {
-            try {
-                action()
-            } catch (exception: Exception) {
-                error = exception.requestError(fallback) {}
-            } finally {
-                busy = false
-            }
-        }
-    }
-
     val normalizedEmail = email.trim()
     val validEmail = isValidAppealEmail(normalizedEmail)
     val proof = token
     val codeSeconds = countdownSeconds(codeWindow)
     val resendSeconds = countdownSeconds(resendWindow)
-    FeaturePage("계정 차단 이의제기", { if (!busy) onBack() }) {
+    FeaturePage("계정 차단 이의제기", { if (!steps.busy) onBack() }) {
         FeatureForm {
             Text("차단된 계정의 가입 이메일을 인증하면 내 상소 내역을 확인하거나 새 이의제기를 제출할 수 있습니다.")
             FeatureField(email, { next ->
                 if (next.trim() != normalizedEmail) {
                     clearVerification()
                     history = null
-                    notice = null
-                    error = null
+                    steps.notice = null
+                    steps.error = null
                 }
                 email = next
-            }, "가입 이메일", 254, !busy && proof == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+            }, "가입 이메일", 254, !steps.busy && proof == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
             if (proof == null) {
                 Text(
                     "인증번호는 5분 동안 유효합니다. 5회 잘못 입력하면 이 이메일 주소의 인증이 영구 차단됩니다.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (normalizedEmail.isNotEmpty() && !validEmail) FeatureError("이메일 형식을 확인해 주세요")
-                TextButton(enabled = !busy && validEmail && resendSeconds == 0L, onClick = {
-                    submitStep("인증번호를 보내지 못했습니다") {
+                TextButton(enabled = !steps.busy && validEmail && resendSeconds == 0L, onClick = {
+                    steps.submit("인증번호를 보내지 못했습니다") {
                         val result = guest.sendCode(normalizedEmail)
                         code = ""
                         codeWindow = VerificationWindow(result.expiresInSeconds)
                         resendWindow = VerificationWindow(60)
-                        notice = result.message ?: "차단된 계정의 이메일이라면 인증번호가 발송됩니다"
+                        steps.notice = result.message ?: "차단된 계정의 이메일이라면 인증번호가 발송됩니다"
                     }
                 }) { Text(if (resendSeconds > 0) "${resendSeconds}초 후 다시 받기" else "인증번호 보내기") }
                 if (codeWindow != null) {
                     Text(if (codeSeconds > 0) "남은 시간 ${verificationTime(codeSeconds)}" else "인증번호가 만료되었습니다")
                     FeatureField(code, { code = it.filter { character -> character in '0'..'9' } }, "인증번호 6자리", 6,
-                        !busy && codeSeconds > 0, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    TextButton(enabled = !busy && validEmail && codeSeconds > 0 && code.length == 6, onClick = {
-                        submitStep("이메일 인증에 실패했습니다") {
+                        !steps.busy && codeSeconds > 0, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    TextButton(enabled = !steps.busy && validEmail && codeSeconds > 0 && code.length == 6, onClick = {
+                        steps.submit("이메일 인증에 실패했습니다") {
                             val verification = guest.verify(normalizedEmail, code)
                             history = verification.appeals
                             token = verification.verificationToken
-                            notice = verification.message ?: "이메일 인증을 완료했습니다"
+                            steps.notice = verification.message ?: "이메일 인증을 완료했습니다"
                         }
                     }) { Text("이메일 인증") }
                 }
             } else {
-                FeatureField(title, { title = it }, "제목", 100, !busy)
-                FeatureField(content, { content = it }, "이의제기 내용", 4_000, !busy, multiline = true)
+                FeatureField(title, { title = it }, "제목", 100, !steps.busy)
+                FeatureField(content, { content = it }, "이의제기 내용", 4_000, !steps.busy, multiline = true)
                 Text("${content.length} / 4,000자", style = MaterialTheme.typography.labelMedium)
-                Button(enabled = !busy && title.isNotBlank() && content.isNotBlank(), onClick = {
-                    submitStep("이의제기를 제출하지 못했습니다") {
+                Button(enabled = !steps.busy && title.isNotBlank() && content.isNotBlank(), onClick = {
+                    steps.submit("이의제기를 제출하지 못했습니다") {
                         try {
                             val result = guest.submit(AppealDraft(title.trim(), content.trim(), normalizedEmail, proof))
                             result.appeal?.let { submitted -> history = listOf(submitted) + history.orEmpty() }
                             title = ""
                             content = ""
-                            notice = result.message ?: "이의제기가 접수되었습니다"
+                            steps.notice = result.message ?: "이의제기가 접수되었습니다"
                         } finally {
                             clearVerification()
                         }
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "처리 중…" else "제출") }
+                }, modifier = Modifier.fillMaxWidth()) { Text(if (steps.busy) "처리 중…" else "제출") }
             }
-            FeatureError(error)
-            notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            FeatureError(steps.error)
+            steps.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
             history?.let { AppealHistory(it) }
         }
     }

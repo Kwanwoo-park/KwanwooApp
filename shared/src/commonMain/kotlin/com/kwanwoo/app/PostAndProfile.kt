@@ -1,0 +1,126 @@
+package com.kwanwoo.app
+
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import com.kwanwoo.app.data.EmbeddedPage
+import com.kwanwoo.app.data.FollowListType
+import com.kwanwoo.app.data.ReportTarget
+import com.kwanwoo.app.data.ReportTargetType
+import com.kwanwoo.app.data.absoluteServerUrl
+import com.kwanwoo.app.ui.FollowProfileActions
+import com.kwanwoo.app.ui.MemberDetailScreen
+import com.kwanwoo.app.ui.PostDetailScreen
+import com.kwanwoo.app.ui.ProfileScreen
+import com.kwanwoo.app.ui.model.Screen
+import com.kwanwoo.app.ui.model.toAuthor
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun AppState.PostDetail(page: PostPageState) {
+    val detail = page.detail
+    val post = detail?.post
+    PostDetailScreen(
+        post = post,
+        actions = boardActions(),
+        listState = page.listState,
+        isLoading = page.loading,
+        errorMessage = page.error,
+        canManage = post != null && post.memberEmail == currentMember?.email,
+        onBack = navigation::backFromPost,
+        onRetry = { page.retry++ },
+        onAuthorClick = {
+            if (post != null) {
+                val originEmail = when (page.backScreen) {
+                    Screen.MemberDetail -> navigation.memberProfile?.member?.email
+                    Screen.Profile -> currentMember?.email?.takeIf { page.returnFeatures.isEmpty() }
+                    else -> null
+                }
+                if (post.memberEmail == originEmail) navigation.backFromPost()
+                else navigation.openMember(post.toAuthor())
+            }
+        },
+        onPrevious = detail?.previous?.takeIf { it > 0 }?.let { id -> { navigation.openPost(id) } },
+        onNext = detail?.next?.takeIf { it > 0 }?.let { id -> { navigation.openPost(id) } },
+        onEdit = boards::edit,
+        onDelete = { boards.delete(it, page) },
+    )
+}
+
+@Composable
+internal fun AppState.Profile(padding: PaddingValues) {
+    val member = currentMember
+    ProfileScreen(
+        contentPadding = padding,
+        api = api, gallery = boards.myGallery, onOpenPost = navigation::openPost, onUnauthorized = ::sessionExpired,
+        name = member?.name ?: "회원",
+        email = member?.email.orEmpty(),
+        profileUrl = member?.profile?.absoluteServerUrl().orEmpty(),
+        onOpenPosts = member?.let { { navigation.openMember(it) } },
+        onOpenFollowers = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWERS)) } },
+        onOpenFollowing = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWING)) } },
+        onEditPhoto = member?.let { { dialogs.photoEditorOpen = true } },
+        menuActions = buildList {
+            if (member != null) add("내 일기" to { features.add(FeatureRoute.Diary()) })
+            add("할 일" to { navigation.screen = Screen.Todos })
+            add("내 메모" to { navigation.screen = Screen.Memos })
+            add("계좌 조회" to { navigation.screen = Screen.Account })
+            add("컬렉션" to { features.add(FeatureRoute.Collection) })
+            add("금지어 확인" to { features.add(FeatureRoute.Forbidden) })
+            if (member?.role == "ADMIN") {
+                add("신고 접수 내역" to { features.add(FeatureRoute.Web(EmbeddedPage.ADMIN, "/admin/report")) })
+            } else add("내 신고 내역" to { features.add(FeatureRoute.Reports) })
+            add("제재·이의제기 내역" to { features.add(FeatureRoute.AppealHistory) })
+            add("저장한 게시글" to { features.add(FeatureRoute.SavedBoards) })
+            add("독후감" to { features.add(FeatureRoute.BookReviews) })
+            add("주간 회고" to ::openWeekReview)
+            if (member != null) {
+                add("프로필 사진 변경" to { dialogs.photoEditorOpen = true })
+                add("전화번호·생년월일" to { features.add(FeatureRoute.Contact) })
+            }
+            add("개발 포트폴리오" to { features.add(FeatureRoute.Web(EmbeddedPage.PORTFOLIO)) })
+        },
+    )
+}
+
+@Composable
+internal fun AppState.Member(profile: MemberProfileState) {
+    val member = profile.member
+    MemberDetailScreen(
+        api = api, gallery = profile.gallery, own = member.email == currentMember?.email,
+        onUnauthorized = ::sessionExpired,
+        memberName = member.name,
+        profileUrl = member.profile.absoluteServerUrl(),
+        onBack = navigation::backFromMember,
+        onOpenPost = navigation::openPost,
+        onChat = if (profile.backScreen != Screen.ChatRoom && member.email.isNotBlank() && member.email != currentMember?.email) {
+            {
+                scope.launch {
+                    try {
+                        chats.openDirect(profile)
+                    } catch (exception: Exception) {
+                        showError(exception, "채팅방을 열지 못했습니다")
+                    }
+                }
+            }
+        } else null,
+        isOpeningChat = chats.openingDirect,
+        additionalActions = { info ->
+            val viewer = currentMember
+            if (viewer != null && member.email.isNotBlank()) {
+                FollowProfileActions(
+                    api, viewer.email, member, { features.add(FeatureRoute.Follow(member, it)) },
+                    info = info, onFollowChanged = boards::refreshProfile,
+                    onReport = if (member.email != viewer.email) ({
+                        dialogs.reportTarget = ReportTarget(ReportTargetType.MEMBER, member.email, member.name)
+                    }) else null,
+                    onUnauthorized = ::sessionExpired,
+                )
+                if (info?.canTransfer == true) {
+                    OutlinedButton(onClick = { features.add(FeatureRoute.Transfer(member.email, member.name)) }) { Text("계좌이체") }
+                }
+            }
+        },
+    )
+}

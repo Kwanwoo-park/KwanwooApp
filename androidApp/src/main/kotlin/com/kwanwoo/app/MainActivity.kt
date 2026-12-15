@@ -61,8 +61,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            "com.kwanwoo.app.WIDGET.today" -> openTodoWidget("today")
-            "com.kwanwoo.app.WIDGET.overdue" -> openTodoWidget("overdue")
+            WIDGET_TODAY -> openTodoWidget("today")
+            WIDGET_OVERDUE -> openTodoWidget("overdue")
             else -> intent.dataString?.let(::handleOAuthCallback)
         }
         intent.getStringExtra("studyNotificationId")?.let(::onPushOpened)

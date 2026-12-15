@@ -64,3 +64,10 @@ private const val COOKIE_ATTRIBUTES = "Path=/; Secure; HttpOnly; SameSite=Strict
 internal fun studyAccessCookie(token: String): String = "access_token=$token; $COOKIE_ATTRIBUTES"
 
 internal fun expiredStudyCookie(name: String): String = "$name=; $COOKIE_ATTRIBUTES; Max-Age=0"
+
+internal fun String.absoluteServerUrl(): String = when {
+    isBlank() -> ""
+    startsWith("http://") || startsWith("https://") -> this
+    startsWith('/') -> KwanwooApi.BASE_URL + this
+    else -> "${KwanwooApi.BASE_URL}/$this"
+}

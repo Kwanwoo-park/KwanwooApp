@@ -19,11 +19,32 @@ Android와 iOS에서 공통 Kotlin 코드와 Compose Multiplatform UI를 공유�
 
 Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{registrationId}`로 돌아옵니다. 앱에서 시작한 로그인인 경우 서버가 2분 동안 한 번만 사용할 수 있는 Redis 교환 코드를 생성하고 `kwanwooapp://oauth/callback`으로 앱을 다시 엽니다. JWT는 URL에 넣지 않고 앱이 교환 API를 호출할 때만 발급됩니다.
 
+## 옥상 놀이터와 추천 영상
+
+- 로그인 화면에서 **옥상 놀이터**를 선택하면 이메일이나 Google/Naver로 로그인한 뒤 바로 입장합니다. **취소**를 누르면 로그인 후 피드로 이동합니다.
+- 서버가 `recommendedVideo`를 제공하면 하단에 **관리자의 추천**이 표시됩니다. 영상에서 뒤로 가면 해당 목록 페이지로 돌아갑니다. **다시 연결**을 누르면 선택한 영상을 다시 엽니다.
+- 관리자는 **설정 → 관리자 페이지 → 관리 메뉴 → 관리자의 추천 영상 설정**에서 영상을 관리합니다. **회원 화면 보기**에서 돌아오면 기존 설정 페이지가 열립니다.
+
+앱은 서버의 `/playground`와 `/recommendation?embedded=true`를 앱 내 웹뷰로 엽니다. 옷장 색상 편집과 영상 목록은 서버 배포에 따라 반영됩니다. 조회수는 서버가 제공하는 플레이어에서 재생을 시작할 때 집계합니다.
+
 ## 프로젝트 구성
 
 - `shared`: Android/iOS 공통 UI와 비즈니스 로직
 - `androidApp`: Android 애플리케이션 진입점
 - `iosApp`: iOS Xcode 프로젝트와 SwiftUI 진입점
+
+### 공통 코드 길잡이
+
+공통 코드의 시작점은 [App.kt](shared/src/commonMain/kotlin/com/kwanwoo/app/App.kt)입니다. 아래 파일 경로는 이 파일이 있는 디렉터리를 기준으로 합니다.
+
+| 변경할 동작 | 관련 파일 |
+| --- | --- |
+| 로그인, 계정 전환, 로그아웃 | `AppState.kt`에서 회원별 화면 상태를 관리하고 `AppEffects.kt`에서 조회와 외부 이벤트를 처리합니다. |
+| 탭 이동, 상세 화면, 뒤로 가기 | `AppNavigation.kt`에 이동 규칙이 있습니다. `MainScreen.kt`, `FeatureContent.kt`, `AppOverlays.kt`에서 화면을 구성합니다. |
+| 게시글 수정, 좋아요, 북마크 | `BoardState.kt`에서 피드, 검색, 프로필, 상세 화면의 게시글을 함께 갱신합니다. |
+| 채팅 | `ui/ChatSession.kt`에서 연결과 전송을 관리하고 `ui/ChatHistory.kt`에서 조회 결과와 실시간 이벤트를 합칩니다. |
+| 메모 | `ui/MemoEditor.kt`에서 입력을 받고 `ui/MemoEditorState.kt`에서 임시 저장, 재시도, 버전 충돌을 처리합니다. |
+| 서버 연동 | `data/KwanwooApi.kt`와 기능별 `*Api.kt`에 요청을 정의합니다. 인증 갱신과 세션 전환은 `data/ApiSession.kt`에서 처리합니다. |
 
 ## Android 실행
 
@@ -51,10 +72,10 @@ Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{reg
 ./gradlew :shared:allTests
 ```
 
-`allTests`는 iOS 테스트 실행 파일도 링크하므로 전체 Xcode 설치가 필요합니다. Xcode가 없는 환경에서는 공용 테스트 소스 컴파일과 Android 빌드를 다음과 같이 확인할 수 있습니다.
+`allTests`는 iOS 테스트 실행 파일도 링크하므로 전체 Xcode 설치가 필요합니다. 에뮬레이터 없이 공통 테스트를 실행하고 Android 앱을 빌드하려면 다음 명령을 사용합니다.
 
 ```shell
-./gradlew :shared:compileTestKotlinIosSimulatorArm64 :androidApp:assembleDebug
+./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug
 ```
 
 기본 패키지는 `com.kwanwoo.app`이며 Android application ID와 iOS bundle ID도 동일하게 설정되어 있습니다.

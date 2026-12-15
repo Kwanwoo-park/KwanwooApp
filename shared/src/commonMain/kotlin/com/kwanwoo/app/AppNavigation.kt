@@ -16,6 +16,7 @@ import com.kwanwoo.app.ui.CommentSheetState
 import com.kwanwoo.app.ui.ProfilePosts
 import com.kwanwoo.app.ui.model.PostDetail
 import com.kwanwoo.app.ui.model.Screen
+import io.ktor.http.Url
 
 internal class AppNavigation {
     var screen by mutableStateOf(Screen.Feed)
@@ -55,6 +56,11 @@ internal class AppNavigation {
     fun openScreen(destination: Screen) {
         features.clear()
         screen = destination
+    }
+
+    fun afterLogin(enterRooftop: Boolean) {
+        openScreen(Screen.Feed)
+        if (enterRooftop) features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP))
     }
 
     fun openPost(id: Long) {
@@ -186,7 +192,9 @@ internal sealed interface FeatureRoute {
     data class Diary(val id: Long? = null) : FeatureRoute
     data object Collection : FeatureRoute
     data object BookReviews : FeatureRoute
-    data object Week : FeatureRoute
+    class Week : FeatureRoute {
+        var offset by mutableIntStateOf(0)
+    }
     data object SavedBoards : FeatureRoute
     class BoardSearch(val state: BoardSearchState = BoardSearchState()) : FeatureRoute
     data class Follow(val member: RemoteMember, val type: FollowListType) : FeatureRoute
@@ -204,8 +212,70 @@ internal sealed interface FeatureRoute {
     class WidgetTodos(val due: TodoDueFilter) : FeatureRoute
     data class SharedMemo(val share: IncomingShare) : FeatureRoute
     data object TodoReminder : FeatureRoute
-    data class Web(val page: EmbeddedPage, val path: String = page.path) : FeatureRoute
     data class Transfer(val email: String, val name: String) : FeatureRoute
+
+    class Web(val page: EmbeddedPage, private val startPath: String = page.path) : FeatureRoute {
+        private var video = if (page == EmbeddedPage.RECOMMENDATION) VideoPage() else null
+        private var adminPath: String? = null
+
+        // The WebView handles ordinary links. Only use this path when opening or reconnecting.
+        val path: String get() = video?.path ?: adminPath ?: startPath
+
+        fun follow(url: Url, openVideo: (Web) -> Unit): Boolean {
+            if (url.encodedPath != EmbeddedPage.RECOMMENDATION.path) {
+                if (page == EmbeddedPage.ADMIN) adminPath = videoSettingsPath(url)
+                return true
+            }
+            val destination = VideoPage.from(url) ?: return false
+            if (page == EmbeddedPage.ADMIN) {
+                val player = Web(EmbeddedPage.RECOMMENDATION)
+                player.video = destination
+                openVideo(player)
+                return false
+            }
+            video = destination
+            return true
+        }
+
+        fun backToList(): Boolean {
+            video = video?.back() ?: return false
+            return true
+        }
+    }
+}
+
+private fun videoSettingsPath(url: Url): String? {
+    if (url.encodedPath != "/admin/recommendation") return null
+    val number = url.parameters["page"]?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
+    val edit = url.parameters["edit"]?.toIntOrNull()?.takeIf { it > 0 }
+    return "/admin/recommendation?page=$number" + (edit?.let { "&edit=$it" } ?: "")
+}
+
+private data class VideoPage(val number: Int = 0, val id: Int? = null) {
+    val path: String get() = buildString {
+        append("/recommendation?embedded=true")
+        if (number > 0) append("&page=$number")
+        if (id != null) append("&id=$id")
+    }
+
+    fun back(): VideoPage? = when {
+        id != null -> VideoPage(number)
+        number > 0 -> VideoPage(number - 1)
+        else -> null
+    }
+
+    companion object {
+        fun from(url: Url): VideoPage? {
+            val params = url.parameters
+            val pages = params.getAll("page").orEmpty()
+            val ids = params.getAll("id").orEmpty()
+            if (pages.size > 1 || ids.size > 1) return null
+            val number = (pages.firstOrNull() ?: "0").toIntOrNull() ?: return null
+            val id = ids.firstOrNull()?.toIntOrNull()
+            if (number < 0 || (ids.isNotEmpty() && (id == null || id <= 0))) return null
+            return VideoPage(number, id)
+        }
+    }
 }
 
 internal fun FeatureRoute.guestAccessible(): Boolean =

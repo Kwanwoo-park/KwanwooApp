@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
@@ -42,11 +43,15 @@ class TodoWidgetTest {
                 assertEquals(7L, snapshot.memberId)
                 assertEquals(TodoDueFilter.entries.map { it.name }, calls)
                 assertEquals(calls, snapshot.items.map { it.title })
+                assertEquals(WidgetPreview(snapshot.updated, calls, emptyList()), widgetPreview(folder, "2026-12-12"))
+                assertEquals(WidgetPreview(snapshot.updated, emptyList(), calls), widgetPreview(folder, "2026-12-13"))
+                assertEquals(WidgetPreview(snapshot.updated, emptyList(), emptyList()), widgetPreview(folder, "2026-12-11"))
                 offline = true
                 assertFalse(host.refreshWidget(7))
                 assertEquals(first, SystemFileSystem.source(file).buffered().use { it.readString() })
                 host.selectMember(8)
                 assertFalse(SystemFileSystem.exists(file))
+                assertNull(widgetPreview(folder, "2026-12-12"))
                 offline = false
                 assertTrue(host.refreshWidget(8))
                 host.tokens.clear()
