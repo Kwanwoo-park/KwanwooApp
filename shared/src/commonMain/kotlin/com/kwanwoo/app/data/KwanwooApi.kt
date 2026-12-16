@@ -1,5 +1,20 @@
 package com.kwanwoo.app.data
 
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.core.network.acceptLanguageValue
+import com.kwanwoo.app.core.network.createHttpClient
+import com.kwanwoo.app.core.network.deviceLanguages
+import com.kwanwoo.app.core.network.isSuccessful
+import com.kwanwoo.app.core.network.toApiException
+import com.kwanwoo.app.core.session.ApiSession
+import com.kwanwoo.app.core.session.SessionToken
+import com.kwanwoo.app.feature.chat.CENSORED_CHAT_TEXT
+import com.kwanwoo.app.feature.chat.CHAT_LIMIT_QUEUE
+import com.kwanwoo.app.feature.chat.ChatAccountSuspended
+import com.kwanwoo.app.feature.chat.ChatSendWindow
+import com.kwanwoo.app.feature.chat.loadRoomDetails
+import com.kwanwoo.app.feature.notification.NotificationReadEvent
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -28,6 +43,8 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -37,7 +54,7 @@ class KwanwooApi(
     transport: HttpClient = createHttpClient(),
 ) {
     companion object {
-        const val BASE_URL = "https://www.kwanwoo.site"
+        const val BASE_URL = SERVER_BASE_URL
     }
 
     private val json = Json {
@@ -49,11 +66,14 @@ class KwanwooApi(
 
     private var chatLimitNotices: Boolean? = null
     private val featureMutex = Mutex()
-    private var featureSnapshot: Set<String> = emptySet()
+    private val featureSnapshot = MutableStateFlow<Set<String>>(emptySet())
+    internal val serverFeatures = featureSnapshot.asStateFlow()
+    private var advertised: Set<String> = emptySet()
     private var featuresFetchedAt: TimeMark? = null
 
     private fun cacheFeatures(features: Set<String>) {
-        featureSnapshot = features
+        advertised = features
+        featureSnapshot.value = features
         featuresFetchedAt = TimeSource.Monotonic.markNow()
     }
 
@@ -64,11 +84,11 @@ class KwanwooApi(
             // Older deployments already expose /me. A missing feature list selects their web routes.
             cacheFeatures(authorizedGet("/api/mobile/auth/me").body<RemoteMember>().features)
         }
-        feature.key in featureSnapshot
+        feature.key in featureSnapshot.value
     }
 
     internal suspend fun markUnsupported(feature: MobileFeature) = featureMutex.withLock {
-        featureSnapshot = featureSnapshot - feature.key
+        featureSnapshot.value -= feature.key
     }
 
     private val client = transport.config {
@@ -211,7 +231,7 @@ class KwanwooApi(
 
     suspend fun me(): RemoteMember {
         val member = authorizedGet("/api/mobile/auth/me").body<RemoteMember>()
-        featureMutex.withLock { if (featuresExpired()) cacheFeatures(member.features) }
+        featureMutex.withLock { if (featuresExpired() || member.features != advertised) cacheFeatures(member.features) }
         return member
     }
 

@@ -1,0 +1,152 @@
+package com.kwanwoo.app.feature.board
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.storage.EditorText
+import com.kwanwoo.app.core.storage.IncomingShare
+import com.kwanwoo.app.core.storage.MAX_ATTACHMENTS
+import com.kwanwoo.app.core.storage.PhotoAttachment
+import com.kwanwoo.app.core.storage.rememberEditorDraft
+import com.kwanwoo.app.core.storage.rememberPhotoPicker
+import com.kwanwoo.app.core.storage.writePost
+import com.kwanwoo.app.data.BoardVisibility
+import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.design.AppHeader
+import com.kwanwoo.app.design.AttachmentPreviews
+import com.kwanwoo.app.ui.requestError
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun WriteScreen(
+    contentPadding: PaddingValues,
+    api: KwanwooApi,
+    memberId: Long,
+    share: IncomingShare?,
+    onShareImported: () -> Unit,
+    onPublished: (Long) -> Unit,
+    onUnauthorized: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val draft = rememberEditorDraft(memberId, "board", EditorText(visibility = BoardVisibility.PUBLIC), autoSave = true)
+    val content = draft.text.content
+    val visibility = draft.text.visibility
+    var publishing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val canEdit = memberId > 0 && !publishing && share == null
+    val boardDraft = rememberBoardDraft(memberId)
+    LaunchedEffect(boardDraft, share, publishing) {
+        if (share != null && memberId > 0 && !publishing) {
+            error = boardDraft.importShare(share)
+            val caption = share.payload.text.trim()
+            val existing = draft.text.content
+            if (caption.isNotEmpty() && existing != caption && !existing.endsWith("\n\n$caption")) {
+                draft.update(draft.text.copy(content = if (existing.isBlank()) caption else "$existing\n\n$caption"))
+            }
+            onShareImported()
+        }
+    }
+    val photos = boardDraft.photos
+    val pickPhotos = rememberPhotoPicker(MAX_ATTACHMENTS - photos.size, boardDraft.directory) { selection ->
+        if (memberId > 0 && !publishing) boardDraft.add(selection.photos)
+        else selection.photos.forEach(PhotoAttachment::discard)
+        error = selection.error
+    }
+    DisposableEffect(boardDraft) {
+        onDispose { if (boardDraft.directory == null) boardDraft.clear() }
+    }
+
+    fun canPublish(): Boolean =
+        canEdit && photos.isNotEmpty() && draft.text.content.isNotBlank()
+
+    fun publish() {
+        if (!canPublish()) return
+        val text = draft.text
+        val attachments = photos.toList()
+        publishing = true
+        error = null
+        scope.launch {
+            try {
+                val id = api.writePost(text.content, text.visibility, attachments, boardDraft.submissionId(text))
+                boardDraft.clear()
+                draft.clear()
+                onPublished(id)
+            } catch (exception: Exception) {
+                error = exception.requestError("게시글을 작성하지 못했습니다", onUnauthorized)
+            } finally {
+                publishing = false
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface)
+            .imePadding().verticalScroll(rememberScrollState()),
+    ) {
+        AppHeader("게시글 작성")
+        Column(
+            modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 640.dp)
+                .fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (share != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            OutlinedButton(onClick = pickPhotos, enabled = canEdit && photos.size < MAX_ATTACHMENTS, shape = RoundedCornerShape(6.dp)) {
+                Text(if (photos.isEmpty()) "사진 선택" else "사진 추가 (${photos.size}/$MAX_ATTACHMENTS)")
+            }
+            AttachmentPreviews(photos, canEdit, boardDraft::remove)
+            if (photos.isEmpty()) {
+                Text("본문을 작성하려면 먼저 사진을 선택해 주세요.", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedTextField(
+                value = content,
+                onValueChange = { draft.update(draft.text.copy(content = it)) },
+                enabled = canEdit && photos.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().height(170.dp),
+                label = { Text("본문") },
+                shape = RoundedCornerShape(6.dp),
+            )
+            VisibilityPicker(visibility, canEdit) { draft.update(draft.text.copy(visibility = it)) }
+            if (draft.hasStoredDraft || (photos.isNotEmpty() && boardDraft.directory != null)) {
+                Text("이 기기에 임시저장됨", style = MaterialTheme.typography.bodySmall)
+                TextButton(enabled = !publishing, onClick = {
+                    boardDraft.clear()
+                    draft.clear(restoreOriginal = true)
+                }) { Text("임시저장 지우기") }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(
+                enabled = canPublish(), onClick = ::publish, shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.align(Alignment.End),
+            ) { Text(if (publishing) "게시 중…" else "게시하기") }
+        }
+    }
+}

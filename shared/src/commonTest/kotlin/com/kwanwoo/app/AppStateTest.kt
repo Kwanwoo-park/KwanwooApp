@@ -1,29 +1,244 @@
 package com.kwanwoo.app
 
 import androidx.compose.runtime.mutableStateOf
+import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.data.MemoryTokens
 import com.kwanwoo.app.data.MobileHost
 import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.data.ThemePreference
 import com.kwanwoo.app.data.jsonHeaders
+import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.ui.model.Screen
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
 
 class AppStateTest {
-    private fun state(scope: CoroutineScope, client: HttpClient): AppState {
+    private fun state(scope: CoroutineScope, client: HttpClient, location: String? = null): AppState {
         val host = MobileHost(MemoryTokens(), null, { false }, client) {}
-        return AppState(host, scope, {}, "installation", ThemePreference({ null }, {}), mutableStateOf(false))
+        return AppState(host, scope, {}, "installation", ThemePreference({ null }, {}), mutableStateOf(false), location)
+    }
+
+    @Test
+    fun openingMemosDuringSignInSharesMemberLookupAndRejectsLateSessions() = runTest {
+        val requested = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var requests = 0
+        HttpClient(MockEngine { request ->
+            assertEquals("/api/mobile/auth/me", request.url.encodedPath)
+            requests++
+            requested.complete(Unit)
+            release.await()
+            respond("""{"id":7}""", headers = jsonHeaders)
+        }).use { client ->
+            val app = state(backgroundScope, client)
+            val feed = async { app.ensureMember() }
+            requested.await()
+            val memos = async { app.ensureMember() }
+            release.complete(Unit)
+            feed.await()
+            memos.await()
+            assertEquals(1, requests)
+            assertEquals(7L, app.currentMember?.id)
+        }
+
+        val fetching = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        HttpClient(MockEngine {
+            fetching.complete(Unit)
+            finish.await()
+            respond("""{"id":7}""", headers = jsonHeaders)
+        }).use { client ->
+            val app = state(backgroundScope, client)
+            val load = async { app.ensureMember() }
+            fetching.await()
+            app.sessionExpired()
+            finish.complete(Unit)
+            load.join()
+            assertTrue(load.isCancelled)
+            assertNull(app.currentMember)
+        }
+    }
+
+    @Test
+    fun restorationRequiresMatchingMemberAndPreservesPostOrigin() = runTest {
+        HttpClient(MockEngine { error("Unexpected request") }).use { client ->
+            val member = RemoteMember(3, "me@example.test")
+            val app = state(backgroundScope, client)
+            app.setMember(member)
+            app.navigation.openScreen(Screen.Notifications)
+            app.navigation.openPost(42)
+            app.boards.openComments(42, 10, 11)
+            val location = assertNotNull(app.saveLocation())
+            assertFalse(location.contains(member.email))
+            val restored = state(backgroundScope, client, location)
+            restored.restoreLocation()
+            assertEquals(Screen.Feed, restored.navigation.screen)
+            restored.setMember(member)
+            restored.restoreLocation()
+            assertEquals(42L, restored.navigation.postPage?.id)
+            val sheet = restored.navigation.postSheet as PostSheet.Comments
+            assertEquals(11L, sheet.state.replyId)
+            restored.navigation.back()
+            restored.navigation.back()
+            assertEquals(Screen.Notifications, restored.navigation.screen)
+
+            for (bad in listOf(location, "incomplete")) {
+                val other = state(backgroundScope, client, bad)
+                other.setMember(RemoteMember(4))
+                other.restoreLocation()
+                assertEquals(Screen.Feed, other.navigation.screen)
+                assertNull(other.navigation.postPage)
+            }
+        }
+    }
+
+    @Test
+    fun restoresOnlyJoinedRoomsAndSkipsStaleDestinations() = runTest {
+        var joined = true
+        var requests = 0
+        HttpClient(MockEngine { request ->
+            assertEquals("/api/chat/rooms", request.url.encodedPath)
+            requests++
+            respond(if (joined) """{"result":1,"list":[{"roomId":"a"}]}""" else """{"result":1,"list":[]}""", headers = jsonHeaders)
+        }).use { client ->
+            fun create(saved: String? = null) = state(backgroundScope, client, saved).apply { setMember(RemoteMember(7)) }
+            val first = create()
+            first.navigation.openScreen(Screen.Chats)
+            first.chats.open(assertNotNull(first.chats.findJoinedRoom("a")))
+            val saved = assertNotNull(first.saveLocation())
+            val second = create(saved)
+            second.restoreLocation()
+            assertEquals("a", second.chats.current?.roomId)
+            second.navigation.back()
+            assertEquals(Screen.Chats, second.navigation.screen)
+            joined = false
+            val removed = create(saved)
+            removed.restoreLocation()
+            assertNull(removed.chats.current)
+            assertEquals(Screen.Chats, removed.navigation.screen)
+            val moved = create(saved)
+            moved.openWeekReview()
+            moved.restoreLocation()
+            assertTrue(moved.features.single() is FeatureRoute.Week)
+            assertEquals(3, requests)
+        }
+    }
+
+    @Test
+    fun chatNotificationIsReadOnlyOnceAfterResolvingMembership() = runTest {
+        var joined = false
+        var reads = 0
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/chat/rooms" -> respond(
+                    if (joined) """{"result":1,"list":[{"roomId":"target"}]}""" else """{"result":1,"list":[]}""",
+                    headers = jsonHeaders,
+                )
+                "/api/notification/mark-as-read" -> {
+                    assertEquals("23", request.url.parameters["id"])
+                    reads++
+                    respond("")
+                }
+                "/api/notification/count/unread" -> respond("""{"count":0}""", headers = jsonHeaders)
+                else -> error("Unexpected request")
+            }
+        }
+        HttpClient(engine).use { client ->
+            val app = state(backgroundScope, client)
+            app.setMember(RemoteMember(1, "first@example.test"))
+            val alerts = AppNotifications(app.api)
+            val alert = RemoteNotification(23, "새 메시지", notiGroup = "CHAT", url = "target")
+            assertNotNull(app.openNotification(alert.copy(url = null), alerts)).join()
+            assertNotNull(app.openNotification(alert, alerts)).join()
+            assertEquals(0, reads)
+            assertNull(app.chats.current)
+            joined = true
+            val pending = assertNotNull(app.openNotification(alert, alerts))
+            assertNull(app.openNotification(alert, alerts))
+            pending.join()
+            assertEquals("target", app.chats.current?.roomId)
+            assertEquals(1, reads)
+        }
+    }
+
+    @Test
+    fun postAlertsRequireVisibleContentAndDoNotLoadItTwice() = runTest {
+        var loads = 0
+        val reads = mutableListOf<String?>()
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/board/detail" -> {
+                    loads++
+                    if (request.url.parameters["id"] != "42") respond("", HttpStatusCode.Forbidden)
+                    else respond("""{"board":{"id":42,"member":{"email":"me@example.test"}}}""", headers = jsonHeaders)
+                }
+                "/api/account/list" -> respond("""{"result":1,"list":[]}""", headers = jsonHeaders)
+                "/api/notification/mark-as-read" -> {
+                    reads.add(request.url.parameters["id"])
+                    respond("")
+                }
+                "/api/notification/count/unread" -> respond("""{"count":0}""", headers = jsonHeaders)
+                else -> error("Unexpected request")
+            }
+        }
+        HttpClient(engine).use { client ->
+            val app = state(backgroundScope, client)
+            app.setMember(RemoteMember(1, "me@example.test"))
+            app.navigation.openScreen(Screen.Notifications)
+            val alerts = AppNotifications(app.api)
+            val alert = RemoteNotification(4, "답글", notiGroup = "REPLY", url = "42", commentId = 1, replyId = 2)
+            for (invalid in listOf(alert.copy(url = "0"), alert.copy(url = "11"), alert.copy(notiGroup = "TRAN"))) {
+                assertNotNull(app.openNotification(invalid, alerts)).join()
+                assertEquals(Screen.Notifications, app.navigation.screen)
+                assertTrue(reads.isEmpty())
+            }
+            assertNotNull(app.openNotification(alert, alerts)).join()
+            val page = assertNotNull(app.navigation.postPage)
+            assertEquals(42L, page.detail?.post?.id)
+            assertNotNull(app.navigation.postSheet)
+            app.boards.loadDetail(page)
+            assertEquals(2, loads)
+            assertEquals(listOf<String?>("4"), reads)
+            assertEquals(1, alerts.listRevision)
+        }
+    }
+
+    @Test
+    fun slowAlertLookupMustNotReplaceNewerNavigation() = runTest {
+        val loading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            assertEquals("/api/board/detail", request.url.encodedPath)
+            loading.complete(Unit)
+            release.await()
+            respond("""{"board":{"id":42,"member":{"email":"me@example.test"}}}""", headers = jsonHeaders)
+        }
+        HttpClient(engine).use { client ->
+            val app = state(backgroundScope, client)
+            app.setMember(RemoteMember(1))
+            val alert = RemoteNotification(4, "좋아요", notiGroup = "FAVORITE", url = "42")
+            val opening = assertNotNull(app.openNotification(alert, AppNotifications(app.api)))
+            loading.await()
+            app.navigation.openScreen(Screen.Chats)
+            release.complete(Unit)
+            opening.join()
+            assertEquals(Screen.Chats, app.navigation.screen)
+            assertNull(app.navigation.postPage)
+        }
     }
 
     @Test

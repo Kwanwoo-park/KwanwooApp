@@ -27,12 +27,20 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.kwanwoo.app.core.network.absoluteServerUrl
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.SavedBoard
 import com.kwanwoo.app.data.WeekReview
-import com.kwanwoo.app.data.absoluteServerUrl
 import com.kwanwoo.app.data.loadSavedBoards
 import com.kwanwoo.app.data.loadWeekReview
+import com.kwanwoo.app.design.ConfirmAction
+import com.kwanwoo.app.design.FeatureError
+import com.kwanwoo.app.design.FeatureForm
+import com.kwanwoo.app.design.FeatureItems
+import com.kwanwoo.app.design.FeaturePage
+import com.kwanwoo.app.design.FeaturePager
+import com.kwanwoo.app.design.FeaturePagerState
+import com.kwanwoo.app.feature.journal.JournalRow
 
 @Composable
 internal fun SavedBoardsScreen(api: KwanwooApi, onBack: () -> Unit, onOpen: (Long) -> Unit, onRemoved: (Long) -> Unit, onUnauthorized: () -> Unit) {
@@ -96,6 +104,9 @@ internal fun WeekReviewScreen(api: KwanwooApi, offset: Int, onOffsetChange: (Int
             if (current != null) {
                 Text("완료한 할 일 ${current.completedCount}", style = MaterialTheme.typography.titleMedium)
                 if (current.todos.isEmpty()) Text("이 주에 완료한 할 일이 없습니다")
+                if ((current.completedCount.toLongOrNull() ?: 0) > current.todos.size) {
+                    Text("최근 완료한 ${current.todos.size}개를 표시합니다.")
+                }
                 current.todos.forEach { todo ->
                     Column {
                         Text(todo.content)
@@ -105,6 +116,9 @@ internal fun WeekReviewScreen(api: KwanwooApi, offset: Int, onOffsetChange: (Int
                 HorizontalDivider()
                 Text("작성한 일기 ${current.diaryCount}", style = MaterialTheme.typography.titleMedium)
                 if (current.diaries.isEmpty()) Text("이 주에 작성한 일기가 없습니다")
+                if ((current.diaryCount.toLongOrNull() ?: 0) > current.diaries.size) {
+                    Text("최근 작성한 ${current.diaries.size}개를 표시합니다.")
+                }
                 current.diaries.forEach { diary -> JournalRow(diary.title, diary.createdAt) { onDiary(diary.id) } }
             }
         }

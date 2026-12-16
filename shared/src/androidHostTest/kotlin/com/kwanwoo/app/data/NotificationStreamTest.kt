@@ -1,18 +1,23 @@
 package com.kwanwoo.app.data
 
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.retryDelayMillis
+import com.kwanwoo.app.feature.chat.RECONNECT_DELAY_MS
+import com.kwanwoo.app.feature.notification.NotificationReadEvent
+import com.kwanwoo.app.feature.notification.isTodoReminder
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import java.net.InetSocketAddress
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 class NotificationStreamTest {
     @Test

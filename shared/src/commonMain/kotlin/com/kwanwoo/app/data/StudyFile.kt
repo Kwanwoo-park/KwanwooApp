@@ -1,17 +1,18 @@
 package com.kwanwoo.app.data
 
+import com.kwanwoo.app.core.network.studyUrl
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentDisposition
 import io.ktor.http.HttpHeaders
 import io.ktor.utils.io.readAvailable
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
-import kotlin.uuid.Uuid
 
 internal enum class EmbeddedPage(val title: String, val path: String, val authenticated: Boolean = false) {
     SIGN_UP("회원가입", "/member/register"),

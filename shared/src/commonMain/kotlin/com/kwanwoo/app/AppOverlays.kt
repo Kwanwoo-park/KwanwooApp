@@ -5,34 +5,39 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.navigation.PostSheet
+import com.kwanwoo.app.core.navigation.allowsCallPrompt
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.core.storage.clearMemberShares
+import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.data.EmbeddedPage
-import com.kwanwoo.app.data.MobileFeature
 import com.kwanwoo.app.data.RemoteMember
-import com.kwanwoo.app.data.ReportTarget
-import com.kwanwoo.app.data.ReportTargetType
-import com.kwanwoo.app.data.TodoSource
-import com.kwanwoo.app.data.clearMemberShares
-import com.kwanwoo.app.data.rememberDraftStore
-import com.kwanwoo.app.data.withdrawMembership
-import com.kwanwoo.app.ui.AudioCallSetting
-import com.kwanwoo.app.ui.CallAlerts
-import com.kwanwoo.app.ui.CommentBottomSheet
-import com.kwanwoo.app.ui.ConfirmAction
+import com.kwanwoo.app.design.ConfirmAction
+import com.kwanwoo.app.design.SettingsDialog
+import com.kwanwoo.app.feature.board.CommentBottomSheet
+import com.kwanwoo.app.feature.board.FavoriteBottomSheet
+import com.kwanwoo.app.feature.board.ShareBoardDialog
+import com.kwanwoo.app.feature.chat.AudioCallSetting
+import com.kwanwoo.app.feature.chat.CallAlerts
+import com.kwanwoo.app.feature.chat.IncomingCallDialog
+import com.kwanwoo.app.feature.chat.RoomMembershipDialog
+import com.kwanwoo.app.feature.chat.VoiceCall
+import com.kwanwoo.app.feature.chat.VoiceCallWindow
+import com.kwanwoo.app.feature.member.ProfilePhotoDialog
+import com.kwanwoo.app.feature.member.ReportDialog
+import com.kwanwoo.app.feature.member.ReportTarget
+import com.kwanwoo.app.feature.member.ReportTargetType
+import com.kwanwoo.app.feature.member.withdrawMembership
+import com.kwanwoo.app.feature.notification.AppNotifications
+import com.kwanwoo.app.feature.notification.NotificationBanner
+import com.kwanwoo.app.feature.todo.TodoSource
 import com.kwanwoo.app.ui.DeviceSessionsDialog
-import com.kwanwoo.app.ui.FavoriteBottomSheet
-import com.kwanwoo.app.ui.IncomingCallDialog
 import com.kwanwoo.app.ui.LinkedTaskDialog
-import com.kwanwoo.app.ui.NotificationBanner
-import com.kwanwoo.app.ui.ProfilePhotoDialog
-import com.kwanwoo.app.ui.ReportDialog
-import com.kwanwoo.app.ui.RoomMembershipDialog
-import com.kwanwoo.app.ui.SettingsDialog
-import com.kwanwoo.app.ui.ShareBoardDialog
-import com.kwanwoo.app.ui.VoiceCall
-import com.kwanwoo.app.ui.VoiceCallWindow
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.model.toUiChatRoom
 import com.kwanwoo.app.ui.requestError
@@ -148,8 +153,7 @@ internal fun AppState.Banner(appInForeground: Boolean, notifications: AppNotific
         current, modifier.safeDrawingPadding().padding(12.dp),
         onOpen = {
             notifications.dismissBanner(current)
-            markRead(current, notifications)
-            openNotification(current)
+            openNotification(current, notifications)
         },
         onDismiss = { notifications.dismissBanner(current) },
     )
@@ -183,6 +187,7 @@ internal fun AppState.CallOverlay(appInForeground: Boolean, notifications: AppNo
 
 @Composable
 internal fun AppState.Settings(callAlerts: CallAlerts, requestPush: (() -> Unit)?) {
+    val supported = api.serverFeatures.collectAsState().value
     SettingsDialog(
         themeMode = themeMode,
         onThemeChange = ::changeTheme,
@@ -207,13 +212,15 @@ internal fun AppState.Settings(callAlerts: CallAlerts, requestPush: (() -> Unit)
             AudioCallSetting(api, ::sessionExpired, callAlerts::requestPermission)
         },
         deviceSettings = {
-            TextButton(onClick = { dialogs.settingsOpen = false; dialogs.deviceListOpen = true }) { Text("내 로그인 기기") }
-            if (requestPush != null) {
+            if (MobileFeature.DEVICES.key in supported) {
+                TextButton(onClick = { dialogs.settingsOpen = false; dialogs.deviceListOpen = true }) { Text("내 로그인 기기") }
+            }
+            if (requestPush != null && MobileFeature.PUSH.key in supported) {
                 TextButton(onClick = requestPush) { Text("채팅·할 일 푸시 알림 허용") }
             }
         },
         onMemos = { dialogs.settingsOpen = false; navigation.openScreen(Screen.Memos) },
-        onBugReport = if (MobileFeature.BUG_REPORTS.key in currentMember?.features.orEmpty()) ({
+        onBugReport = if (MobileFeature.BUG_REPORTS.key in supported) ({
             dialogs.settingsOpen = false
             features.add(FeatureRoute.BugReport)
         }) else null,

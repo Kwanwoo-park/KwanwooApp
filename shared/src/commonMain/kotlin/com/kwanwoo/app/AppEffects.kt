@@ -4,16 +4,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.kwanwoo.app.data.ApiException
-import com.kwanwoo.app.data.checkSharedItems
-import com.kwanwoo.app.data.inboxChanges
+import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.storage.checkSharedItems
+import com.kwanwoo.app.core.storage.inboxChanges
+import com.kwanwoo.app.core.storage.nextShare
 import com.kwanwoo.app.data.loadNotification
-import com.kwanwoo.app.data.nextShare
 import com.kwanwoo.app.data.openedPush
 import com.kwanwoo.app.data.pushToken
 import com.kwanwoo.app.data.registerPush
 import com.kwanwoo.app.data.todoChanges
 import com.kwanwoo.app.data.widgetLink
+import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.CancellationException
@@ -24,12 +26,16 @@ internal fun AppState.SessionEffects(notifications: AppNotifications) {
         if (loggedIn) loadFeed()
     }
 
+    LaunchedEffect(loggedIn, currentMember?.id) {
+        if (loggedIn && openedPush.value == null && widgetLink.value == null) restoreLocation()
+    }
+
     LaunchedEffect(loggedIn, navigation.screen) {
         if (loggedIn && navigation.screen == Screen.Account && accounts.items.isEmpty()) accounts.load()
     }
 
     LaunchedEffect(loggedIn, navigation.screen, currentMember?.id, currentMember?.role, chats.revision) {
-        if (loggedIn && navigation.screen == Screen.Chats) chats.load(currentMember) { setMember(api.me()) }
+        if (loggedIn && navigation.screen == Screen.Chats) chats.load(currentMember, ::ensureMember)
     }
 
     LaunchedEffect(loggedIn, navigation.screen) {
@@ -104,9 +110,9 @@ internal fun AppState.PushEffects(appInForeground: Boolean, notifications: AppNo
     val devicePushToken by pushToken.collectAsState()
     val openedPushId by openedPush.collectAsState()
 
-    LaunchedEffect(loggedIn, appInForeground, devicePushToken) {
+    LaunchedEffect(loggedIn, currentMember?.id, appInForeground, devicePushToken) {
         val token = devicePushToken ?: return@LaunchedEffect
-        if (loggedIn && appInForeground) {
+        if (loggedIn && currentMember != null && appInForeground) {
             try {
                 api.registerPush(pushInstallId, token)
             } catch (exception: CancellationException) {
@@ -127,8 +133,7 @@ internal fun AppState.PushEffects(appInForeground: Boolean, notifications: AppNo
             showError(exception, "푸시 알림을 열지 못했습니다")
             return@LaunchedEffect
         }
-        openNotification(notification)
-        markRead(notification, notifications)
+        openNotification(notification, notifications)
         openedPush.compareAndSet(id, null)
     }
 }

@@ -2,11 +2,12 @@ package com.kwanwoo.app.data
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import com.kwanwoo.app.core.network.serverStorage
+import kotlin.uuid.Uuid
 import platform.Foundation.NSUserDefaults
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNUserNotificationCenter
-import kotlin.uuid.Uuid
 
 @Composable
 internal actual fun rememberPushPermission(): (() -> Unit)? = remember {
@@ -22,7 +23,8 @@ internal actual fun rememberPushPermission(): (() -> Unit)? = remember {
 @Composable
 internal actual fun rememberPushInstallId(): String = remember {
     val defaults = NSUserDefaults.standardUserDefaults
-    defaults.stringForKey("study-push-installation") ?: Uuid.random().toString().also {
-        defaults.setObject(it, "study-push-installation")
+    val key = serverStorage("study-push-installation")
+    defaults.stringForKey(key) ?: Uuid.random().toString().also {
+        defaults.setObject(it, key)
     }
 }

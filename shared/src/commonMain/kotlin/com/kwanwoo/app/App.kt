@@ -9,31 +9,36 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.navigation.PostSheet
+import com.kwanwoo.app.core.navigation.guestAccessible
+import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.EmbeddedPage
-import com.kwanwoo.app.data.MobileFeature
-import com.kwanwoo.app.data.ReportTarget
-import com.kwanwoo.app.data.ReportTargetType
 import com.kwanwoo.app.data.oauthCallbacks
 import com.kwanwoo.app.data.rememberMobileHost
 import com.kwanwoo.app.data.rememberPushInstallId
 import com.kwanwoo.app.data.rememberPushPermission
 import com.kwanwoo.app.data.rememberThemeStore
 import com.kwanwoo.app.data.rememberUrlOpener
-import com.kwanwoo.app.ui.BoardActions
-import com.kwanwoo.app.ui.BottomNavigation
-import com.kwanwoo.app.ui.KwanwooTheme
-import com.kwanwoo.app.ui.LoginScreen
+import com.kwanwoo.app.design.BottomNavigation
+import com.kwanwoo.app.design.KwanwooTheme
+import com.kwanwoo.app.feature.auth.LoginScreen
+import com.kwanwoo.app.feature.board.BoardActions
+import com.kwanwoo.app.feature.chat.rememberCallAlerts
+import com.kwanwoo.app.feature.member.ReportTarget
+import com.kwanwoo.app.feature.member.ReportTargetType
+import com.kwanwoo.app.feature.notification.AppNotifications
+import com.kwanwoo.app.feature.notification.rememberNotifications
 import com.kwanwoo.app.ui.SystemBackHandler
-import com.kwanwoo.app.ui.model.toAuthor
 import com.kwanwoo.app.ui.model.Screen
-import com.kwanwoo.app.ui.rememberCallAlerts
+import com.kwanwoo.app.ui.model.toAuthor
 import com.kwanwoo.app.ui.rememberDailyQuote
 import kotlinx.coroutines.launch
 
@@ -45,9 +50,11 @@ fun App() {
     val theme = rememberThemeStore()
     val installId = rememberPushInstallId()
     val rooftop = rememberSaveable { mutableStateOf(false) }
-    val app = remember(host, scope, opener, theme, installId) {
-        AppState(host, scope, opener, installId, theme, rooftop)
-    }
+    fun newState(location: String? = null) = AppState(host, scope, opener, installId, theme, rooftop, location)
+    val app = rememberSaveable(
+        host, scope, opener, theme, installId,
+        saver = Saver<AppState, String>(save = { it.saveLocation() }, restore = { newState(it) }),
+    ) { newState() }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val foreground = lifecycle.isAtLeast(Lifecycle.State.STARTED)
     LaunchedEffect(app) {
@@ -107,7 +114,7 @@ private fun AppState.NavigationBar(unread: Int) {
         unreadNotifications = unread,
         onNavigate = navigation::openScreen,
         onSettings = { dialogs.visibilityError = null; dialogs.settingsOpen = true },
-        onRecommendation = if (MobileFeature.RECOMMENDED_VIDEO.key in currentMember?.features.orEmpty()) ({
+        onRecommendation = if (MobileFeature.RECOMMENDED_VIDEO.key in api.serverFeatures.collectAsState().value) ({
             features.add(FeatureRoute.Web(EmbeddedPage.RECOMMENDATION))
         }) else null,
         profileName = currentMember?.name.orEmpty(),

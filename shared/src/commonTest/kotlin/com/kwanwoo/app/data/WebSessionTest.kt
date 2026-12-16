@@ -1,5 +1,11 @@
 package com.kwanwoo.app.data
 
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.core.network.secureStudyUrl
+import com.kwanwoo.app.core.network.serverStorage
+import com.kwanwoo.app.core.network.studyHost
+import com.kwanwoo.app.core.session.webRenewalDelayMs
 import com.kwanwoo.app.ui.SiteCallbacks
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -17,6 +23,20 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
 class WebSessionTest {
+    @Test
+    fun serverAndStorageAlwaysUseTheSameBuildEnvironment() {
+        if (SERVER_ENVIRONMENT == "production") {
+            assertEquals("https://www.kwanwoo.site", KwanwooApi.BASE_URL)
+            assertEquals("mobile", serverStorage("mobile"))
+        } else {
+            assertTrue(SERVER_ENVIRONMENT in setOf("development", "test"))
+            assertNull(secureStudyUrl("https://www.kwanwoo.site/private"))
+            assertEquals("mobile-$SERVER_ENVIRONMENT-$studyHost", serverStorage("mobile"))
+        }
+        assertEquals("https://$studyHost", KwanwooApi.BASE_URL)
+        assertEquals(studyHost, secureStudyUrl("/member/detail")?.host)
+    }
+
     @Test
     fun gamesKeepMemberSessionAndRoute() = runTest {
         MockEngine { request ->
@@ -127,7 +147,7 @@ class WebSessionTest {
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?status=4xx&page=1"))
         assertTrue(EmbeddedPage.ADMIN.permits("$site/admin/system/incidents?status=5xx"))
         assertFalse(EmbeddedPage.PORTFOLIO.permits("$site/admin/administrator"))
-        assertFalse(EmbeddedPage.ADMIN.permits("https://www.kwanwoo.site.example.invalid/admin/administrator"))
+        assertFalse(EmbeddedPage.ADMIN.permits("https://$studyHost.example.invalid/admin/administrator"))
         assertNull(StudyFile.fromUrl(adminFile, EmbeddedPage.PORTFOLIO))
         assertTrue(requireNotNull(StudyFile.fromUrl(adminFile, EmbeddedPage.ADMIN)).admin)
         assertNull(StudyFile.fromUrl(pdf, EmbeddedPage.SIGN_UP))
@@ -139,11 +159,11 @@ class WebSessionTest {
 
     @Test
     fun onlyStudyRedirectsUpgradeToHttps() {
-        val secure = secureStudyUrl("http://www.kwanwoo.site/member/register/verify?next=email%26code")
+        val secure = secureStudyUrl("http://$studyHost/member/register/verify?next=email%26code")
         assertEquals("/member/register/verify", secure?.encodedPath)
         assertEquals("email&code", secure?.parameters?.get("next"))
         assertTrue(EmbeddedPage.SIGN_UP.permits(requireNotNull(secure).toString()))
-        assertNull(secureStudyUrl("http://www.kwanwoo.site:8080/member/register/verify"))
+        assertNull(secureStudyUrl("http://$studyHost:8080/member/register/verify"))
         assertNull(secureStudyUrl("http://example.invalid/member/register/verify"))
         assertNull(secureStudyUrl("//example.invalid/member/register/verify"))
     }

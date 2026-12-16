@@ -1,6 +1,7 @@
 package com.kwanwoo.app.data
 
 import androidx.compose.runtime.Composable
+import com.kwanwoo.app.core.network.serverStorage
 import com.liftric.kvault.KVault
 import kotlinx.io.files.Path
 
@@ -9,7 +10,7 @@ private var installed = false
 private var widgetReload: () -> Unit = {}
 
 fun configureIosExtensions(path: String?, reload: () -> Unit) {
-    groupPath = path
+    groupPath = path?.takeIf { it.trimEnd('/').substringAfterLast('/') == serverStorage("mobile") }
     widgetReload = reload
 }
 
@@ -20,7 +21,7 @@ fun setIosWidgetInstalled(value: Boolean) {
 }
 
 private val iosHost by lazy {
-    MobileHost(VaultTokenStore(KVault(serviceName = "com.kwanwoo.app")), groupPath?.let(::Path), widgetInstalled = { installed }) { widgetReload() }
+    MobileHost(VaultTokenStore(KVault(serviceName = serverStorage("com.kwanwoo.app"))), groupPath?.let(::Path), widgetInstalled = { installed }) { widgetReload() }
 }
 
 @Composable

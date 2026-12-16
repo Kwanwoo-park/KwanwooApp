@@ -207,6 +207,9 @@ data class ChatMessageLoadResponse(
     val img: Map<String, List<RemoteChatImage>> = emptyMap(),
     val hasMore: Boolean = false,
     val lastReadAt: String? = null,
+    val lastReadId: String? = null,
+    val before: String? = null,
+    val serverTime: String? = null,
 )
 
 @Serializable

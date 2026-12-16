@@ -8,11 +8,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
+import com.kwanwoo.app.core.network.requestLimitError
+import com.kwanwoo.app.core.network.studyAccessCookie
+import com.kwanwoo.app.core.network.studyHost
 import com.kwanwoo.app.data.DownloadedStudyFile
 import com.kwanwoo.app.data.EmbeddedPage
-import com.kwanwoo.app.data.requestLimitError
-import com.kwanwoo.app.data.studyAccessCookie
-import com.kwanwoo.app.data.studyHost
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
 import platform.CoreGraphics.CGRectMake
@@ -26,8 +26,8 @@ import platform.Foundation.NSURLRequest
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.popoverPresentationController
-import platform.WebKit.WKFrameInfo
 import platform.WebKit.WKAudiovisualMediaTypeNone
+import platform.WebKit.WKFrameInfo
 import platform.WebKit.WKMediaCaptureType
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
@@ -35,9 +35,9 @@ import platform.WebKit.WKNavigationActionPolicy
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKNavigationResponse
 import platform.WebKit.WKNavigationResponsePolicy
+import platform.WebKit.WKNavigationTypeLinkActivated
 import platform.WebKit.WKPermissionDecision
 import platform.WebKit.WKSecurityOrigin
-import platform.WebKit.WKNavigationTypeLinkActivated
 import platform.WebKit.WKUIDelegateProtocol
 import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration

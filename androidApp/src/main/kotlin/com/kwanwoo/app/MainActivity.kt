@@ -6,21 +6,21 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import com.kwanwoo.app.data.receiveAndroidShare
-import com.kwanwoo.app.data.openTodoWidget
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import com.kwanwoo.app.core.storage.receiveAndroidShare
 import com.kwanwoo.app.data.configureAndroidPush
 import com.kwanwoo.app.data.handleOAuthCallback
 import com.kwanwoo.app.data.onPushOpened
+import com.kwanwoo.app.data.openTodoWidget
 import com.kwanwoo.app.data.registerPushToken
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

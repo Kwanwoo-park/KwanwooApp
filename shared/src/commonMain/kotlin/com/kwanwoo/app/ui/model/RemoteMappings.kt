@@ -1,5 +1,6 @@
 package com.kwanwoo.app.ui.model
 
+import com.kwanwoo.app.core.network.absoluteServerUrl
 import com.kwanwoo.app.data.BoardDetailResponse
 import com.kwanwoo.app.data.BoardLoadResponse
 import com.kwanwoo.app.data.RemoteAccount
@@ -8,9 +9,8 @@ import com.kwanwoo.app.data.RemoteChatRoom
 import com.kwanwoo.app.data.RemoteComment
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteReply
-import com.kwanwoo.app.data.absoluteServerUrl
-import com.kwanwoo.app.data.groupedDigits
-import com.kwanwoo.app.data.interestDetails
+import com.kwanwoo.app.feature.account.groupedDigits
+import com.kwanwoo.app.feature.account.interestDetails
 
 internal data class PostDetail(val post: Post, val previous: Long, val next: Long)
 

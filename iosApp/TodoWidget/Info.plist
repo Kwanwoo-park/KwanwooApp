@@ -18,7 +18,11 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
-	<key>StudyAppGroup</key>
+	<key>StudyEnvironment</key>
+    <string>$(STUDY_ENVIRONMENT)</string>
+    <key>StudyHost</key>
+    <string>$(STUDY_HOST)</string>
+    <key>StudyAppGroup</key>
 	<string>$(APP_GROUP_ID)</string>
 	<key>NSExtension</key>
 	<dict>

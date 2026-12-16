@@ -3,29 +3,29 @@ package com.kwanwoo.app
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
+import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.storage.checkSharedItems
 import com.kwanwoo.app.data.EmbeddedPage
-import com.kwanwoo.app.data.checkSharedItems
-import com.kwanwoo.app.ui.AppealHistoryScreen
-import com.kwanwoo.app.ui.BoardSearchScreen
-import com.kwanwoo.app.ui.BookReviewsScreen
-import com.kwanwoo.app.ui.BugReportScreen
-import com.kwanwoo.app.ui.CollectionScreen
-import com.kwanwoo.app.ui.ContactScreen
-import com.kwanwoo.app.ui.DiaryScreen
+import com.kwanwoo.app.feature.account.ManageAccountsScreen
+import com.kwanwoo.app.feature.account.TransactionScreen
+import com.kwanwoo.app.feature.account.TransferScreen
+import com.kwanwoo.app.feature.board.BoardSearchScreen
+import com.kwanwoo.app.feature.journal.BookReviewsScreen
+import com.kwanwoo.app.feature.journal.CollectionScreen
+import com.kwanwoo.app.feature.journal.DiaryScreen
+import com.kwanwoo.app.feature.member.AppealHistoryScreen
+import com.kwanwoo.app.feature.member.BugReportScreen
+import com.kwanwoo.app.feature.member.ContactScreen
+import com.kwanwoo.app.feature.member.FollowScreen
+import com.kwanwoo.app.feature.member.ForbiddenWordsScreen
+import com.kwanwoo.app.feature.member.GuestAppealScreen
+import com.kwanwoo.app.feature.member.PasswordScreen
+import com.kwanwoo.app.feature.member.ReportsScreen
+import com.kwanwoo.app.feature.memo.MemoEditor
+import com.kwanwoo.app.feature.todo.TodoScreen
 import com.kwanwoo.app.ui.EmbeddedStudyScreen
-import com.kwanwoo.app.ui.FollowScreen
-import com.kwanwoo.app.ui.ForbiddenWordsScreen
-import com.kwanwoo.app.ui.GuestAppealScreen
-import com.kwanwoo.app.ui.ManageAccountsScreen
-import com.kwanwoo.app.ui.MemoEditor
-import com.kwanwoo.app.ui.PasswordScreen
 import com.kwanwoo.app.ui.PublicDemoScreen
-import com.kwanwoo.app.ui.ReportsScreen
 import com.kwanwoo.app.ui.SavedBoardsScreen
-import com.kwanwoo.app.ui.TodoScreen
-import com.kwanwoo.app.ui.TransactionScreen
-import com.kwanwoo.app.ui.TransferScreen
 import com.kwanwoo.app.ui.WeekReviewScreen
 import com.kwanwoo.app.ui.model.Screen
 import kotlinx.coroutines.launch
@@ -55,6 +55,9 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, bottomNavigation: @C
             onUnauthorized = ::sessionExpired,
         )
         FeatureRoute.Reports -> ReportsScreen(api, navigation::closeFeature, ::sessionExpired)
+        is FeatureRoute.SavedMemo -> MemoAccess(navigation::closeFeature) { owner ->
+            MemoEditor(api, feature.memo, owner, ::sessionExpired, onBack = navigation::closeFeature)
+        }
         FeatureRoute.BugReport -> BugReportScreen(api, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.AppealHistory -> AppealHistoryScreen(api, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.Appeal -> GuestAppealScreen(api, navigation::closeFeature)
@@ -85,19 +88,21 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, bottomNavigation: @C
         is FeatureRoute.WidgetTodos -> {
             TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource, feature.due)
         }
-        is FeatureRoute.SharedMemo -> key(feature.share.id) {
-            MemoEditor(api, null, ::sessionExpired, feature.share) {
+        is FeatureRoute.SharedMemo -> MemoAccess(navigation::closeFeature) { owner ->
+            MemoEditor(api, null, owner, ::sessionExpired, feature.share) {
                 feature.share.finish()
                 navigation.closeFeature()
                 checkSharedItems()
             }
         }
+        is FeatureRoute.SelectedTodo -> TodoScreen(api, navigation::closeFeature, ::openWeekReview,
+            ::sessionExpired, ::openTodoSource, initialId = feature.id)
         FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource)
         is FeatureRoute.Transfer -> TransferScreen(
-            api, feature.email, feature.name, navigation::closeFeature, { scope.launch { accounts.load() } }, ::sessionExpired,
+            api, currentMember?.id ?: return, feature.email, feature.name, navigation::closeFeature, { scope.launch { accounts.load() } }, ::sessionExpired,
         )
         FeatureRoute.AccountManagement -> ManageAccountsScreen(
-            api, navigation::closeFeature,
+            api, currentMember?.id ?: return, navigation::closeFeature,
             onHistory = { account -> features.add(FeatureRoute.Transaction(account.account, account.name)) },
             onChanged = { scope.launch { accounts.load() } }, onUnauthorized = ::sessionExpired,
         )

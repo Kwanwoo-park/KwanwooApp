@@ -1,5 +1,16 @@
 package com.kwanwoo.app.data
 
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.feature.board.BoardMatch
+import com.kwanwoo.app.feature.board.BoardSearchGroup
+import com.kwanwoo.app.feature.board.loadBoardMatches
+import com.kwanwoo.app.feature.board.parseBoardMatches
+import com.kwanwoo.app.feature.hub.loadHub
+import com.kwanwoo.app.feature.memo.memoHistory
+import com.kwanwoo.app.feature.notification.pushOption
+import com.kwanwoo.app.feature.member.ProfileInfo
+import com.kwanwoo.app.feature.member.loadProfileInfo
+import com.kwanwoo.app.feature.member.sendBugReport
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -18,6 +29,90 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 class StudyFeaturesApiTest {
+    @Test
+    fun unsupportedFeaturesNeverSendRequestsEvenWhenOpenedFromAnOldMenu() = runTest {
+        val paths = mutableListOf<String>()
+        MockEngine { request ->
+            paths.add(request.url.encodedPath)
+            respond("{}", headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            assertFailsWith<ApiException> { api.loadHub("") }
+            assertFailsWith<ApiException> { api.memoHistory(7) }
+            assertFailsWith<ApiException> { api.pushOption(null) }
+            assertFailsWith<ApiException> { api.pushOption("joined", true) }
+        }
+        assertEquals(listOf("/api/mobile/auth/me"), paths)
+    }
+
+    @Test
+    fun rolledBackRoutesAreSuppressedButDeletedItemsDoNotDisableOtherItems() = runTest {
+        var hub = 0
+        var previews = 0
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("""{"features":["personalHub","memoHistory","pushPreferences"]}""", headers = jsonHeaders)
+                "/api/member/hub" -> {
+                    hub++
+                    respond("", HttpStatusCode.NotFound)
+                }
+                "/api/mobile/push/preview" -> {
+                    previews++
+                    respond("", HttpStatusCode.NotFound)
+                }
+                "/api/memos/7/history", "/api/mobile/push/rooms/missing/mute" -> respond("", HttpStatusCode.NotFound)
+                "/api/memos/8/history" -> respond(
+                    """{"current":{"id":8,"title":"메모","content":"","color":"MINT","pinned":false,"version":2},"history":[]}""",
+                    headers = jsonHeaders,
+                )
+                "/api/mobile/push/rooms/joined/mute" -> respond("""{"enabled":true}""", headers = jsonHeaders)
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            assertFailsWith<ApiException> { api.memoHistory(7) }
+            assertEquals(8L, api.memoHistory(8).current.id)
+            assertFailsWith<ApiException> { api.pushOption("missing") }
+            assertTrue(api.pushOption("joined"))
+            repeat(2) {
+                assertFailsWith<ApiException> { api.loadHub("메모") }
+                assertFailsWith<ApiException> { api.pushOption(null) }
+            }
+        }
+        assertEquals(1, hub)
+        assertEquals(1, previews)
+    }
+
+    @Test
+    fun profileRooftopAndBoardResultsUseTheAdvertisedJsonRoutes() = runTest {
+        MockEngine { request ->
+            val response = when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> """{"features":["profileInfo","rooftopCount","boardMatches"]}"""
+                "/api/mobile/profile" -> {
+                    assertEquals("member@example.test", request.url.parameters["email"])
+                    """{"followers":12,"following":4,"canTransfer":true}"""
+                }
+                "/api/mobile/rooftop/count" -> """{"count":7}"""
+                "/api/mobile/board/matches" -> {
+                    assertEquals("REPLY", request.url.parameters["group"])
+                    assertEquals("1", request.url.parameters["page"])
+                    assertEquals("true", request.url.parameters["savedOnly"])
+                    assertEquals("검색", request.url.parameters["query"])
+                    """[{"group":"REPLY","hits":[{"boardId":42,"author":"회원","text":"검색"}],"hasNext":true}]"""
+                }
+                else -> error("Unexpected HTML fallback")
+            }
+            respond(response, headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            assertEquals(ProfileInfo(12, 4, true), api.loadProfileInfo("member@example.test", false))
+            assertEquals(7, api.loadRooftopCount())
+            val result = api.loadBoardMatches("검색", true, BoardSearchGroup.REPLY, 1)!!.single()
+            assertEquals(BoardMatch(42L, "회원", "검색"), result.hits.single())
+            assertTrue(result.hasNext)
+        }
+    }
+
     @Test
     fun readsServerSelectedQuoteOnlyWhenSupported() = runTest {
         for (advertised in listOf(false, true)) {
@@ -183,6 +278,7 @@ class StudyFeaturesApiTest {
         MockEngine { request ->
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
             when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("{}", headers = jsonHeaders)
                 "/board/main" -> respond("""<a href="/playground">옥상 놀이터 <span>0명 접속 중</span></a>""", headers = html)
                 "/board/search" -> {
                     assertEquals(mapOf("query" to "C++ & 글", "savedOnly" to "true", "group" to "REPLY", "page" to "1"),
@@ -214,6 +310,7 @@ class StudyFeaturesApiTest {
     fun legacyBoardFallbackSkipsRooftop() = runTest {
         MockEngine { request ->
             when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("{}", headers = jsonHeaders)
                 "/board/main" -> respond("""<a href="/games">미니게임</a>""")
                 "/board/search" -> respond("", HttpStatusCode.NotFound)
                 else -> error("Unexpected path")

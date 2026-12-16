@@ -11,6 +11,10 @@ dependencies {
     implementation(libs.androidx.activity.compose)
 }
 
+val environment = providers.environmentVariable("STUDY_ENVIRONMENT")
+    .orElse(providers.gradleProperty("studyEnvironment")).orElse("production").get()
+val fcmPrefix = if (environment == "production") "study" else "study" + environment.replaceFirstChar { it.uppercase() }
+
 android {
     namespace = "com.kwanwoo.app"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -19,14 +23,15 @@ android {
 
     defaultConfig {
         applicationId = "com.kwanwoo.app"
+        if (environment != "production") applicationIdSuffix = ".$environment"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
-        resValue("string", "google_app_id", providers.gradleProperty("studyFcmAppId").orElse("").get())
-        resValue("string", "google_api_key", providers.gradleProperty("studyFcmApiKey").orElse("").get())
-        resValue("string", "gcm_defaultSenderId", providers.gradleProperty("studyFcmSenderId").orElse("").get())
-        resValue("string", "project_id", providers.gradleProperty("studyFcmProjectId").orElse("").get())
+        resValue("string", "google_app_id", providers.gradleProperty("${fcmPrefix}FcmAppId").orElse("").get())
+        resValue("string", "google_api_key", providers.gradleProperty("${fcmPrefix}FcmApiKey").orElse("").get())
+        resValue("string", "gcm_defaultSenderId", providers.gradleProperty("${fcmPrefix}FcmSenderId").orElse("").get())
+        resValue("string", "project_id", providers.gradleProperty("${fcmPrefix}FcmProjectId").orElse("").get())
     }
     packaging {
         resources {

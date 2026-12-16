@@ -4,7 +4,7 @@ Android와 iOS에서 공통 Kotlin 코드와 Compose Multiplatform UI를 공유�
 
 기존 Spring 프로젝트의 `templates`, `static/css`, `static/js`를 기준으로 모바일 앱 UI를 구성했습니다. 로그인, 게시글 피드와 이미지 스와이프, 회원 검색, 게시글 작성, 채팅 목록/대화, 알림, 개인 설정, 프로필, 계좌 조회 화면을 Android와 iOS가 공유합니다.
 
-앱은 `https://www.kwanwoo.site`의 Spring API에 연결됩니다. 이메일 및 Google/Naver 로그인, 자동 토큰 갱신, 게시글, 회원 검색, 게시글 작성, 계좌, 채팅, 알림, 프로필 데이터를 실서버에서 가져옵니다.
+기본 빌드는 `https://www.kwanwoo.site`의 Spring API에 연결됩니다. 이메일 및 Google/Naver 로그인, 자동 토큰 갱신, 게시글, 회원 검색, 게시글 작성, 계좌, 채팅, 알림, 프로필 데이터를 실서버에서 가져옵니다.
 
 모바일 인증 토큰은 브라우저 `localStorage` 대신 운영체제의 보안 로컬 저장소에 보관합니다. Android에서는 암호화된 SharedPreferences, iOS에서는 Keychain을 사용하며 API 요청마다 Access Token을 Bearer 헤더에 넣습니다. Access Token 만료 시 Refresh Token을 한 번 회전하고 요청을 재시도합니다.
 
@@ -40,11 +40,42 @@ Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{reg
 | 변경할 동작 | 관련 파일 |
 | --- | --- |
 | 로그인, 계정 전환, 로그아웃 | `AppState.kt`에서 회원별 화면 상태를 관리하고 `AppEffects.kt`에서 조회와 외부 이벤트를 처리합니다. |
-| 탭 이동, 상세 화면, 뒤로 가기 | `AppNavigation.kt`에 이동 규칙이 있습니다. `MainScreen.kt`, `FeatureContent.kt`, `AppOverlays.kt`에서 화면을 구성합니다. |
-| 게시글 수정, 좋아요, 북마크 | `BoardState.kt`에서 피드, 검색, 프로필, 상세 화면의 게시글을 함께 갱신합니다. |
-| 채팅 | `ui/ChatSession.kt`에서 연결과 전송을 관리하고 `ui/ChatHistory.kt`에서 조회 결과와 실시간 이벤트를 합칩니다. |
-| 메모 | `ui/MemoEditor.kt`에서 입력을 받고 `ui/MemoEditorState.kt`에서 임시 저장, 재시도, 버전 충돌을 처리합니다. |
-| 서버 연동 | `data/KwanwooApi.kt`와 기능별 `*Api.kt`에 요청을 정의합니다. 인증 갱신과 세션 전환은 `data/ApiSession.kt`에서 처리합니다. |
+| 탭 이동, 상세 화면, 뒤로 가기 | `core/navigation/AppNavigation.kt`에 이동 규칙이 있습니다. `MainScreen.kt`, `FeatureContent.kt`, `AppOverlays.kt`에서 화면을 구성합니다. |
+| 게시글 수정, 좋아요, 북마크 | `feature/board/BoardState.kt`에서 피드, 검색, 프로필, 상세 화면의 게시글을 함께 갱신합니다. |
+| 채팅 | `feature/chat/ChatSession.kt`에서 연결과 전송을 관리하고 `feature/chat/ChatHistory.kt`에서 조회 결과와 실시간 이벤트를 합칩니다. |
+| 메모 | `feature/memo/MemoEditor.kt`에서 입력을 받고 `feature/memo/MemoEditorState.kt`에서 임시 저장, 재시도, 버전 충돌을 처리합니다. |
+| 서버 연동 | `data/KwanwooApi.kt`와 기능별 `*Api.kt`에 요청을 정의합니다. 인증 갱신과 세션 전환은 `core/session/ApiSession.kt`에서 처리합니다. |
+| 공통 UI | `design`에 테마, 목록, 공통 폼과 대화상자를 모았습니다. |
+| 기기 저장소 | `core/storage`에서 회원별 초안, 사진 파일, 공유 받은 항목을 처리합니다. |
+| 서버 호환성 | `core/network/MobileFeature.kt`와 `MobileRead.kt`에서 서버 기능 키, JSON 조회와 구버전 대체 경로를 관리합니다. |
+
+`feature` 아래에는 기능별 화면, 상태, API를 함께 둡니다. 공통 테스트는 `shared/src/commonTest`의 같은 패키지에 둡니다. Android와 iOS별 구현은 각각 `androidMain`, `iosMain`에 둡니다.
+
+## 서버 환경 선택
+
+| 환경 | Android Gradle 설정 | Xcode 빌드 설정 |
+| --- | --- | --- |
+| 운영 | 기본값 `production` | 기본값 `production` |
+| 테스트 | `-PstudyEnvironment=test -PstudyHost=staging.example.test` | `STUDY_ENVIRONMENT=test STUDY_HOST=staging.example.test` |
+| 개발 | `-PstudyEnvironment=development -PstudyHost=dev.example.test` | `STUDY_ENVIRONMENT=development STUDY_HOST=dev.example.test` |
+
+예시 호스트를 실제 HTTPS 서버의 호스트명으로 바꿉니다. 프로토콜, 포트와 경로는 생략합니다. 셸에서 Gradle을 직접 실행할 때도 `STUDY_ENVIRONMENT`와 `STUDY_HOST`를 지정할 수 있으며 환경 변수가 Gradle 속성보다 우선합니다. 운영 호스트는 고정입니다. 환경과 호스트별로 로그인 토큰·작성 중인 글·채팅 사진·위젯·공유 항목을 분리하고, 운영 빌드는 기존 저장 위치를 유지합니다.
+
+Android의 개발·테스트 앱 ID에는 `.development`, `.test`가 붙습니다. 별도 Firebase 앱을 연결할 때는 아래의 `studyFcm` 접두어를 각각 `studyDevelopmentFcm`, `studyTestFcm`으로 바꿉니다. iOS의 기본 번들 ID와 서명 설정은 동일합니다. 앱과 두 확장에 같은 Xcode 설정을 전달해야 합니다.
+
+## 서버 배포와 호환성
+
+서버를 먼저 배포합니다. 앱은 로그인과 `GET /api/mobile/auth/me`의 `features`를 확인합니다. 프로필 통계·옥상 접속자 수·게시글 검색은 지원되는 서버에서 JSON으로 조회하고, 구버전에서는 기존 웹 화면을 읽습니다. 로그인 기기와 푸시 설정, 메시지 저장 확인은 해당 기능이 제공될 때만 요청합니다.
+
+관리자 채팅방 검색은 30건씩 표시하며, 구버전에서는 기존 전체 목록을 앱에서 검색합니다. 대화 검색은 응답의 `X-Has-Next`로 50건 이후의 결과를 이어서 불러옵니다. 사진은 회원과 방을 구분해 복구합니다. 전송 완료, 첨부 취소, 채팅방 나가기 또는 회원 탈퇴 시 해당 임시 파일을 정리합니다.
+
+서버에서 지원 기능을 변경할 때는 서버의 `docs/mobile.openapi.json`과 앱의 [모바일 API 명세](shared/src/androidHostTest/resources/mobile.openapi.json)를 함께 갱신합니다. Android 호스트 테스트는 기능 키와 주요 요청·응답 예시를 검증합니다. 두 프로젝트가 나란히 있으면 `../study/docs/mobile.openapi.json`과 앱의 명세가 같은지도 검사합니다.
+
+## 화면과 메모 복구
+
+시스템이 화면을 다시 만들 때 같은 서버와 회원인지 확인한 뒤 이전 탭, 게시글·댓글 또는 채팅방을 복원합니다. 화면 위치에는 식별자와 표시 상태만 남깁니다. 채팅방은 참여 여부를 다시 확인하며, 푸시나 위젯으로 앱을 열면 해당 이동을 우선합니다. 게시글·채팅방·계좌 알림은 연결된 항목을 확인하고 화면을 연 뒤 읽음 처리합니다.
+
+메모는 입력이 0.3초간 멈추거나 편집기가 닫힐 때, 앱이 백그라운드로 갈 때, 저장 요청을 보낼 때 기기에 초안을 남깁니다. 초안과 저장 재시도 정보는 서버와 회원별로 구분합니다. **개인 메모**에서 **기기 초안**을 선택해 이어 쓰거나 삭제할 수 있습니다. 서버 원본이 변경됐거나 확인되지 않으면 새 메모로 복구할 수 있습니다. 저장이 확인되면 해당 초안을 지웁니다.
 
 ## Android 실행
 
@@ -68,11 +99,13 @@ Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{reg
 
 ## 테스트
 
+`.github/workflows/verify.yml`에서 푸시와 풀 리퀘스트마다 Android 호스트 테스트·Lint·디버그 빌드와 테스트 환경 빌드를 검사합니다. iOS는 기기용 코드를 컴파일하고 시뮬레이터에서 공통 테스트를 실행한 뒤 앱과 확장을 빌드합니다. CI에는 배포용 서명이나 푸시 서비스 키가 필요하지 않습니다.
+
 ```shell
 ./gradlew :shared:allTests
 ```
 
-`allTests`는 iOS 테스트 실행 파일도 링크하므로 전체 Xcode 설치가 필요합니다. 에뮬레이터 없이 공통 테스트를 실행하고 Android 앱을 빌드하려면 다음 명령을 사용합니다.
+`allTests`로 iOS 테스트까지 실행하려면 Xcode와 iOS 시뮬레이터 런타임이 필요합니다. 에뮬레이터 없이 공통 테스트를 실행하고 Android 앱을 빌드하려면 다음 명령을 사용합니다.
 
 ```shell
 ./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug

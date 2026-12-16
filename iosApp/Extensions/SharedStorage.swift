@@ -6,7 +6,10 @@ enum SharedStorage {
 
     static var directory: URL? {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "StudyAppGroup") as? String else { return nil }
+        let environment = Bundle.main.object(forInfoDictionaryKey: "StudyEnvironment") as? String ?? "production"
+        let host = Bundle.main.object(forInfoDictionaryKey: "StudyHost") as? String ?? ""
+        let folder = environment == "production" ? "mobile" : "mobile-\(environment)-\(host)"
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
-            .appendingPathComponent("mobile", isDirectory: true)
+            .appendingPathComponent(folder, isDirectory: true)
     }
 }

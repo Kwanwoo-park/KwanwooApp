@@ -8,6 +8,45 @@ plugins {
     alias(libs.plugins.kotlinxSerialization)
 }
 
+// Xcode exports the same settings to its Gradle build phase and its extensions.
+val environment = providers.environmentVariable("STUDY_ENVIRONMENT")
+    .orElse(providers.gradleProperty("studyEnvironment")).orElse("production").get()
+val hostOverride = providers.environmentVariable("STUDY_HOST")
+    .orElse(providers.gradleProperty("studyHost")).orElse("").get()
+val productionHost = "www.kwanwoo.site"
+val serverHost = if (environment == "production") {
+    require(hostOverride.isBlank() || hostOverride == productionHost) { "Production host cannot be overridden" }
+    productionHost
+} else {
+    require(environment in setOf("development", "test")) { "Use development, test or production" }
+    val label = Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+    require(hostOverride.length <= 200 && hostOverride != productionHost && hostOverride.split('.').all(label::matches)) {
+        "Set studyHost to a separate HTTPS hostname without protocol, port or path"
+    }
+    hostOverride
+}
+
+val generateEnvironment = tasks.register("generateEnvironment") {
+    val host = serverHost
+    val target = environment
+    val directory = layout.buildDirectory.dir("generated/environment/commonMain")
+    inputs.property("environment", environment)
+    inputs.property("host", serverHost)
+    outputs.dir(directory)
+    doLast {
+        val output = directory.get().file("ServerEnvironment.kt").asFile
+        output.parentFile.mkdirs()
+        output.writeText(
+            """
+            package com.kwanwoo.app.data
+
+            internal const val SERVER_BASE_URL = "https://$host"
+            internal const val SERVER_ENVIRONMENT = "$target"
+            """.trimIndent() + "\n",
+        )
+    }
+}
+
 kotlin {
     listOf(
         iosArm64(),
@@ -34,6 +73,7 @@ kotlin {
     }
 
     sourceSets {
+        commonMain { kotlin.srcDir(generateEnvironment) }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.ktor.client.okhttp)
@@ -67,4 +107,13 @@ kotlin {
 
 compose.resources {
     packageOfResClass = "com.kwanwoo.app.generated.resources"
+}
+
+// A standalone checkout uses its own fixture. Local integration builds also check the Spring checkout.
+val serverSpec = rootProject.layout.projectDirectory.file("../study/docs/mobile.openapi.json")
+tasks.withType<Test>().configureEach {
+    if (serverSpec.asFile.isFile) {
+        inputs.file(serverSpec)
+        systemProperty("study.serverSpec", serverSpec.asFile.absolutePath)
+    }
 }

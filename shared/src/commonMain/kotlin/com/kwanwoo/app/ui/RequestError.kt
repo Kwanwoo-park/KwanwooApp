@@ -6,7 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.kwanwoo.app.data.ApiException
+import com.kwanwoo.app.core.network.ApiException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 

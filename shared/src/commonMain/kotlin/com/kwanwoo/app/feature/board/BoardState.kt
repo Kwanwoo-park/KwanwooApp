@@ -1,0 +1,196 @@
+package com.kwanwoo.app.feature.board
+
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.kwanwoo.app.core.navigation.AppNavigation
+import com.kwanwoo.app.core.navigation.PostPageState
+import com.kwanwoo.app.core.navigation.PostSheet
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.data.BoardVisibility
+import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.nextPageIndex
+import com.kwanwoo.app.feature.member.ProfilePosts
+import com.kwanwoo.app.ui.model.Post
+import com.kwanwoo.app.ui.model.toUiDetail
+import com.kwanwoo.app.ui.model.toUiPosts
+import com.kwanwoo.app.ui.requestError
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+internal class BoardState(
+    private val api: KwanwooApi,
+    private val navigation: AppNavigation,
+    private val scope: CoroutineScope,
+    private val onUnauthorized: () -> Unit,
+    private val showError: (Exception, String) -> Unit,
+) {
+    val listState = LazyListState()
+    private val feed = mutableStateListOf<Post>()
+    val posts: List<Post> get() = feed
+    private val pendingLikes = mutableSetOf<Long>()
+    private val pendingBookmarks = mutableSetOf<Long>()
+    var myGallery by mutableStateOf<ProfilePosts?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var appendError by mutableStateOf<String?>(null)
+        private set
+    var nextPage by mutableStateOf<Int?>(null)
+        private set
+    var revision by mutableIntStateOf(0)
+        private set
+    var rooftopCount by mutableStateOf<Int?>(null)
+
+    fun selectProfile(email: String?) {
+        if (email != myGallery?.email) {
+            myGallery = email?.takeIf { it.isNotBlank() }?.let(::ProfilePosts)
+        }
+    }
+
+    suspend fun loadFeed(append: Boolean, ensureMember: suspend () -> Unit) {
+        if (loading) return
+        val page = if (append) nextPage ?: return else 0
+        loading = true
+        error = null
+        appendError = null
+        try {
+            ensureMember()
+            val response = api.loadPosts(cursor = page, limit = 10)
+            if (!append) feed.clear()
+            val existing = feed.mapTo(mutableSetOf()) { it.id }
+            feed.addAll(response.toUiPosts().filter { existing.add(it.id) })
+            nextPage = nextPageIndex(page, response.nextCursor)
+        } catch (exception: Exception) {
+            val message = exception.requestError("게시글을 불러오지 못했습니다", onUnauthorized)
+            if (append) appendError = message else error = message
+        } finally {
+            loading = false
+            if (!append) revision++
+        }
+    }
+
+    private fun galleries(): List<ProfilePosts> = buildList {
+        myGallery?.let(::add)
+        for (profile in generateSequence(navigation.memberProfile) { it.previousMember }) add(profile.gallery)
+    }
+
+    fun refreshProfile(email: String) {
+        galleries().filter { it.email == email }.forEach { it.refresh() }
+    }
+
+    fun findPost(id: Long): Post? = navigation.postPage?.detail?.post?.takeIf { it.id == id }
+        ?: navigation.boardSearch?.findPost(id)
+        ?: feed.firstOrNull { it.id == id }
+        ?: galleries().firstNotNullOfOrNull { gallery -> gallery.pager.entries.firstOrNull { it.id == id } }
+
+    fun updatePost(id: Long, change: (Post) -> Post) {
+        navigation.boardSearch?.updatePost(id, findPost(id), change)
+        val index = feed.indexOfFirst { it.id == id }
+        if (index >= 0) feed[index] = change(feed[index])
+        galleries().forEach { it.pager.updateFirst({ post -> post.id == id }, change) }
+        navigation.postPage?.let { page ->
+            page.detail?.takeIf { it.post.id == id }?.let { page.detail = it.copy(post = change(it.post)) }
+        }
+    }
+
+    fun openComments(id: Long, commentId: Long? = null, replyId: Long? = null) {
+        val discussion = PostDiscussionState(
+            api, id,
+            updateCommentCount = { change -> updatePost(id) { it.copy(commentCount = change(it.commentCount)) } },
+            onUnauthorized = onUnauthorized,
+        )
+        navigation.openPostSheet(PostSheet.Comments(id, CommentSheetState(discussion, commentId, replyId)))
+    }
+
+    fun toggleLike(id: Long) {
+        val post = findPost(id) ?: return
+        if (!pendingLikes.add(id)) return
+        val liked = !post.liked
+        updatePost(id) { it.copy(liked = liked, likeCount = (it.likeCount + if (liked) 1 else -1).coerceAtLeast(0)) }
+        scope.launch {
+            try {
+                if (liked) api.likePost(id) else api.unlikePost(id)
+            } catch (exception: Exception) {
+                updatePost(id) { it.copy(liked = post.liked, likeCount = post.likeCount) }
+                showError(exception, "좋아요를 변경하지 못했습니다")
+            } finally {
+                pendingLikes.remove(id)
+            }
+        }
+    }
+
+    fun toggleBookmark(id: Long) {
+        val post = findPost(id) ?: return
+        if (!pendingBookmarks.add(id)) return
+        scope.launch {
+            try {
+                val bookmarked = api.setBookmark(id, !post.bookmarked)
+                updatePost(id) { it.copy(bookmarked = bookmarked) }
+            } catch (exception: Exception) {
+                showError(exception, "북마크를 변경하지 못했습니다")
+            } finally {
+                pendingBookmarks.remove(id)
+            }
+        }
+    }
+
+    // Keep the current screen until the server confirms that the linked post is visible.
+    suspend fun openLinkedPost(id: Long, stillHere: () -> Boolean): Boolean {
+        val detail = api.loadPost(id).toUiDetail()
+        if (!stillHere()) return false
+        if (detail.post.id != id) throw ApiException("요청한 게시글을 확인할 수 없습니다")
+        navigation.openPost(id)
+        updatePost(id) { detail.post }
+        checkNotNull(navigation.postPage).apply {
+            this.detail = detail
+            prefetched = true
+        }
+        return true
+    }
+
+    suspend fun loadDetail(page: PostPageState) {
+        if (page.prefetched && page.retry == 0) {
+            page.prefetched = false
+            return
+        }
+        page.loading = true
+        page.error = null
+        try {
+            val detail = api.loadPost(page.id).toUiDetail()
+            if (navigation.postPage === page) {
+                updatePost(page.id) { detail.post }
+                page.detail = detail
+            }
+        } catch (exception: Exception) {
+            page.error = exception.requestError("게시글을 불러오지 못했습니다", onUnauthorized)
+            if (exception is ApiException && exception.statusCode in setOf(403, 404)) page.detail = null
+        } finally {
+            page.loading = false
+        }
+    }
+
+    suspend fun edit(post: Post, content: String, visibility: BoardVisibility): String? = try {
+        api.updatePost(post.id, content, visibility)
+        updatePost(post.id) { it.copy(content = content.trim(), visibility = visibility) }
+        null
+    } catch (exception: Exception) {
+        exception.requestError("게시글을 수정하지 못했습니다", onUnauthorized)
+    }
+
+    suspend fun delete(post: Post, page: PostPageState): String? = try {
+        api.deletePost(post.id)
+        feed.removeAll { it.id == post.id }
+        navigation.boardSearch?.invalidatePost(post.id)
+        galleries().filter { it.email == post.memberEmail }.forEach { it.remove(post.id) }
+        if (navigation.postPage === page) navigation.backFromPost()
+        null
+    } catch (exception: Exception) {
+        exception.requestError("게시글을 삭제하지 못했습니다", onUnauthorized)
+    }
+}

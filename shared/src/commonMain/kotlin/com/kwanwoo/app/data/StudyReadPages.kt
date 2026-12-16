@@ -1,21 +1,19 @@
 package com.kwanwoo.app.data
 
-import io.ktor.client.call.body
-import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.request.accept
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.COLLECTION_PAGE_PATH
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.core.network.decodeHtml
+import com.kwanwoo.app.core.network.htmlOptions
+import com.kwanwoo.app.core.network.loadMemberPage
+import com.kwanwoo.app.core.network.mobileRead
+import com.kwanwoo.app.core.network.secureRedirect
+import com.kwanwoo.app.core.network.textFrom
+import com.kwanwoo.app.feature.todo.TodoFrequency
 import io.ktor.client.request.parameter
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
 import kotlinx.serialization.Serializable
-
-internal enum class MobileFeature(val key: String) {
-    BOOKMARKS("bookmarks"), WEEK("weekReview"), COLLECTION("collectionTotal"), CONTACT("memberContact"),
-    RECIPIENTS("transferRecipients"), ADMIN_ROOMS("adminChatRooms"), RECURRING_TODOS("recurringTodos"),
-    BUG_REPORTS("bugReports"), DAILY_QUOTE("dailyQuote"), RECOMMENDED_VIDEO("recommendedVideo"),
-}
 
 @Serializable
 internal data class DailyQuote(
@@ -107,161 +105,14 @@ internal suspend fun KwanwooApi.loadRecipients(email: String): List<TransferReci
         ?: parseRecipients(response.bodyAsText())
 }
 
-private suspend inline fun <reified T> KwanwooApi.mobileRead(
-    feature: MobileFeature,
-    path: String,
-    parameters: Map<String, String> = emptyMap(),
-): T? {
-    if (!supports(feature)) return null
-    return try {
-        authorizedGet(path, parameters).body<T>()
-    } catch (exception: ApiException) {
-        if (exception.statusCode != 404) throw exception
-        markUnsupported(feature)
-        null
-    }
-}
-
-private suspend fun KwanwooApi.loadMemberPage(path: String, configure: HttpRequestBuilder.() -> Unit = {}): HttpResponse {
-    suspend fun request() = readMemberPage(path) {
-        accept(ContentType.Text.Html)
-        configure()
-    }
-    val response = request()
-    // The HTML routes redirect an expired access token to login. The mobile account endpoint can rotate it.
-    if (response.secureRedirect()?.encodedPath == "/member/login") {
-        me()
-        return request()
-    }
-    return response
-}
-
-private fun HttpResponse.secureRedirect(): Url? = headers[HttpHeaders.Location]
-    ?.takeIf { status.value in 300..399 }?.let(::secureStudyUrl)
-
-private val htmlOptions = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-
-internal data class ProfileInfo(val followers: Long, val following: Long, val canTransfer: Boolean)
-
-private val followersLabel = Regex("""<label\b[^>]*\bid=["']follower_label["'][^>]*>\s*(\d+)\s*</label>""", htmlOptions)
-private val followingLabel = Regex("""<label\b[^>]*\bid=["']following_label["'][^>]*>\s*(\d+)\s*</label>""", htmlOptions)
-private val transferButton = Regex("""<a\b[^>]*\bid=["']memberTransferBtn["'][^>]*>""", htmlOptions)
-
-internal suspend fun KwanwooApi.loadProfileInfo(email: String, own: Boolean): ProfileInfo {
-    val path = if (own) "/member/detail" else "/member/search/detail"
-    val response = loadMemberPage(path) { parameter("email", email) }
-    if (response.secureRedirect()?.encodedPath == "/member/login") throw ApiException("로그인이 필요합니다", 401)
-    val html = response.bodyAsText()
-    val followers = followersLabel.textFrom(html).toLongOrNull()
-    val following = followingLabel.textFrom(html).toLongOrNull()
-    if (followers == null || following == null) throw ApiException("프로필 정보를 불러오지 못했습니다")
-    return ProfileInfo(followers, following, !own && transferButton.containsMatchIn(html))
-}
-
-internal data class AdminChatRoom(val number: Int, val roomId: String, val name: String, val participantCount: Long)
-
-@Serializable
-private data class AdminRoomList(val rooms: List<RoomRow>)
-
-@Serializable
-private data class RoomRow(val roomId: String, val name: String, val participantCount: Long)
-
-// Legacy servers expose this directory through the chat list page.
-private val adminChatBody = Regex(
-    """<div\b[^>]*\baria-labelledby=["']admin-chat-list-title["'][^>]*>\s*<table\b[^>]*>\s*<thead\b[^>]*>.*?</thead>\s*<tbody\b[^>]*>(.*?)</tbody>""",
-    htmlOptions,
-)
-private val adminChatRow = Regex(
-    """<tr\b[^>]*>\s*<td\b[^>]*>\s*<span\b[^>]*>\s*(\d+)\s*</span>\s*</td>\s*""" +
-        """<td\b[^>]*>\s*<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>([^<]*)</a>\s*</td>\s*""" +
-        """<td\b[^>]*>\s*<span\b[^>]*>\s*(\d+)\s*</span>\s*</td>\s*</tr>\s*""",
-    htmlOptions,
-)
-
-internal suspend fun KwanwooApi.loadAdminChatRooms(): List<AdminChatRoom> {
-    val result = mobileRead<AdminRoomList>(MobileFeature.ADMIN_ROOMS, "/api/admin/chat/rooms")
-    if (result != null) return result.rooms.mapIndexed { index, room ->
-        AdminChatRoom(index + 1, room.roomId, room.name, room.participantCount)
-    }
-    val response = loadMemberPage("/chat/chatList")
-    if (response.secureRedirect()?.encodedPath == "/member/login") throw ApiException("로그인이 필요합니다", 401)
-    return parseAdminChatRooms(response.bodyAsText())
-}
-
-internal fun parseAdminChatRooms(html: String): List<AdminChatRoom> {
-    val body = adminChatBody.find(html)?.groupValues?.get(1)?.trim()
-        ?: throw ApiException("관리자 채팅방 목록을 불러오지 못했습니다")
-    return buildList {
-        var offset = 0
-        while (offset < body.length) {
-            val row = adminChatRow.matchAt(body, offset) ?: throw ApiException("채팅방 정보를 읽지 못했습니다")
-            val (number, href, name, count) = row.destructured
-            val link = href.decodeHtml()
-            val path = if (link.startsWith("chatRoom?")) "/chat/$link" else link
-            val roomId = secureStudyUrl(path)?.let(::chatRoomId) ?: throw ApiException("채팅방 링크를 읽지 못했습니다")
-            add(AdminChatRoom(number.toInt(), roomId, name.decodeHtml(), count.toLong()))
-            offset = row.range.last + 1
-        }
-    }
-}
-
 private val rooftopCount = Regex("""<a\b[^>]*\bhref="/playground"[^>]*>[^<]*<span\b[^>]*>\s*(\d+)명\s*접속 중\s*</span>""", htmlOptions)
 
+@Serializable
+private data class RooftopCount(val count: Int)
+
 internal suspend fun KwanwooApi.loadRooftopCount(): Int? =
-    rooftopCount.find(loadMemberPage("/board/main").bodyAsText())?.groupValues?.get(1)?.toIntOrNull()
-
-internal enum class BoardSearchGroup(val label: String) {
-    CONTENT("게시글 본문"), AUTHOR("게시글 작성자"), COMMENT("댓글"), REPLY("답글"),
-}
-
-internal data class BoardMatch(val boardId: Long, val author: String, val text: String)
-internal data class BoardMatchCard(val group: BoardSearchGroup, val hits: List<BoardMatch>, val hasNext: Boolean)
-
-// The grouped view includes matching comment and reply text. The older JSON API only returns posts.
-internal suspend fun KwanwooApi.loadBoardMatches(
-    query: String, savedOnly: Boolean, group: BoardSearchGroup?, page: Int,
-): List<BoardMatchCard>? {
-    val response = try {
-        loadMemberPage("/board/search") {
-            parameter("query", query)
-            parameter("savedOnly", savedOnly)
-            if (group != null) {
-                parameter("group", group.name)
-                parameter("page", page)
-            }
-        }
-    } catch (exception: ApiException) {
-        if (exception.statusCode == 404) return null
-        throw exception
-    }
-    if (response.secureRedirect()?.encodedPath == "/member/login") throw ApiException("로그인이 필요합니다", 401)
-    return parseBoardMatches(response.bodyAsText())
-}
-
-private val matchSection = Regex("""<section\b[^>]*\bid="board-search-results"[^>]*>(.*?)</section>""", htmlOptions)
-private val matchCard = Regex("""<article\b[^>]*\bclass="board-match-card"[^>]*>(.*?)</article>""", htmlOptions)
-private val matchHeading = Regex("""<h2\b[^>]*>(.*?)</h2>""", htmlOptions)
-private val nextMatches = Regex("""<a\b[^>]*\brel="next"[^>]*>""", htmlOptions)
-private val matchHit = Regex(
-    """<li>\s*<a\b[^>]*\bhref="/board/view\?id=(\d+)"[^>]*>\s*<strong>(.*?)</strong>\s*<span>(.*?)</span>\s*</a>\s*</li>""", htmlOptions,
-)
-
-internal fun parseBoardMatches(html: String): List<BoardMatchCard>? {
-    val section = matchSection.find(html)?.groupValues?.get(1) ?: throw ApiException("게시글 검색 결과를 읽지 못했습니다")
-    if (section.isBlank() && html.contains("id=\"board-search-more\"")) return null
-    return matchCard.findAll(section).map { article ->
-        val card = article.groupValues[1]
-        val heading = matchHeading.textFrom(card)
-        val group = if (heading == "저장한 글") BoardSearchGroup.CONTENT else
-            BoardSearchGroup.entries.firstOrNull { it.label == heading } ?: throw ApiException("검색 결과 분류를 읽지 못했습니다")
-        val hits = matchHit.findAll(card).map { row ->
-            val (id, author, text) = row.destructured
-            BoardMatch(id.toLong(), author.decodeHtml(), text.decodeHtml())
-        }.toList()
-        if (hits.isEmpty()) throw ApiException("게시글 검색 결과를 읽지 못했습니다")
-        BoardMatchCard(group, hits, nextMatches.containsMatchIn(card))
-    }.toList()
-}
+    mobileRead<RooftopCount>(MobileFeature.ROOFTOP_COUNT, "/api/mobile/rooftop/count")?.count
+        ?: rooftopCount.find(loadMemberPage("/board/main").bodyAsText())?.groupValues?.get(1)?.toIntOrNull()
 
 private val denialHeading = Regex("""<h1\b[^>]*>\s*([^<>]+?)\s*</h1>""", htmlOptions)
 
@@ -354,32 +205,4 @@ internal fun parseWeekReview(html: String): WeekReview {
         WeekDiary(link.groupValues[1].toLong(), link.groupValues[2].decodeHtml(), weekTime.textFrom(row))
     }.toList()
     return WeekReview(period, weekCount.textFrom(completed), weekCount.textFrom(written), todos, diaries)
-}
-
-private fun Regex.textFrom(html: String): String = find(html)?.groupValues?.get(1)?.trim()?.decodeHtml().orEmpty()
-
-private val htmlEntity = Regex("""&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);""")
-
-private fun String.decodeHtml(): String = htmlEntity.replace(this) { match ->
-    val value = match.groupValues[1]
-    when (value) {
-        "amp" -> "&"
-        "lt" -> "<"
-        "gt" -> ">"
-        "quot" -> "\""
-        "apos" -> "'"
-        "nbsp" -> "\u00a0"
-        else -> {
-            val code = (if (value.startsWith("#x")) value.drop(2).toIntOrNull(16) else value.drop(1).toIntOrNull())
-                ?: return@replace match.value
-            when (code) {
-                in 0..0xffff -> code.toChar().toString()
-                in 0x10000..0x10ffff -> {
-                    val offset = code - 0x10000
-                    charArrayOf((0xd800 + (offset shr 10)).toChar(), (0xdc00 + (offset and 0x3ff)).toChar()).concatToString()
-                }
-                else -> match.value
-            }
-        }
-    }
 }

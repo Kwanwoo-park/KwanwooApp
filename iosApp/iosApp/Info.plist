@@ -12,6 +12,10 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
+    <key>StudyEnvironment</key>
+    <string>$(STUDY_ENVIRONMENT)</string>
+    <key>StudyHost</key>
+    <string>$(STUDY_HOST)</string>
     <key>StudyAppGroup</key>
     <string>$(APP_GROUP_ID)</string>
     <key>BGTaskSchedulerPermittedIdentifiers</key>

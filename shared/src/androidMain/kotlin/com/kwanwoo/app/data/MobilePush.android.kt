@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.kwanwoo.app.core.network.serverStorage
 import java.util.UUID
 
 private var refreshToken: (() -> Unit)? = null
@@ -39,7 +40,7 @@ internal actual fun rememberPushPermission(): (() -> Unit)? {
 internal actual fun rememberPushInstallId(): String {
     val context = LocalContext.current.applicationContext
     return remember(context) {
-        val prefs = context.getSharedPreferences("study_push", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(serverStorage("study_push"), Context.MODE_PRIVATE)
         prefs.getString("installation", null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString("installation", it).apply()
         }

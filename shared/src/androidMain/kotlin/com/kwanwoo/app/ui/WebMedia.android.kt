@@ -13,7 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import com.kwanwoo.app.data.studyUrl
+import com.kwanwoo.app.core.network.studyUrl
 
 internal class WebMediaPermissions(private val context: Context, private val allowCamera: Boolean) {
     var ask: ((Array<String>) -> Unit)? = null

@@ -11,14 +11,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.kwanwoo.app.data.ApiException
+import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.LoginDevice
-import com.kwanwoo.app.data.TodoSource
-import com.kwanwoo.app.data.createTodo
-import com.kwanwoo.app.data.loginDevices
-import com.kwanwoo.app.data.pushOption
-import com.kwanwoo.app.data.revokeDevice
+import com.kwanwoo.app.design.FeatureError
+import com.kwanwoo.app.design.PreferenceSwitch
+import com.kwanwoo.app.feature.auth.LoginDevice
+import com.kwanwoo.app.feature.auth.loginDevices
+import com.kwanwoo.app.feature.auth.revokeDevice
+import com.kwanwoo.app.feature.notification.pushOption
+import com.kwanwoo.app.feature.todo.TodoEditorDialog
+import com.kwanwoo.app.feature.todo.TodoSource
+import com.kwanwoo.app.feature.todo.createTodo
 import kotlinx.coroutines.launch
 
 @Composable
@@ -65,7 +68,7 @@ internal fun DeviceSessionsDialog(api: KwanwooApi, onUnauthorized: () -> Unit, o
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                 if (devices != null) {
-                    PushOptionSwitch(api, "/api/mobile/push/preview", "잠금화면 알림 내용 표시", onUnauthorized)
+                    PushOptionSwitch(api, null, "잠금화면 알림 내용 표시", onUnauthorized)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (devices?.isEmpty() == true) Text("다시 로그인하면 이 기기가 목록에 표시됩니다.")
@@ -112,19 +115,19 @@ internal fun DeviceSessionsDialog(api: KwanwooApi, onUnauthorized: () -> Unit, o
 }
 
 @Composable
-internal fun PushOptionSwitch(api: KwanwooApi, path: String, label: String, onUnauthorized: () -> Unit) {
+internal fun PushOptionSwitch(api: KwanwooApi, roomId: String?, label: String, onUnauthorized: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var enabled by remember(path) { mutableStateOf<Boolean?>(null) }
-    var busy by remember(path) { mutableStateOf(false) }
-    var error by remember(path) { mutableStateOf<String?>(null) }
-    var unavailable by remember(path) { mutableStateOf(false) }
+    var enabled by remember(roomId) { mutableStateOf<Boolean?>(null) }
+    var busy by remember(roomId) { mutableStateOf(false) }
+    var error by remember(roomId) { mutableStateOf<String?>(null) }
+    var unavailable by remember(roomId) { mutableStateOf(false) }
 
     suspend fun update(value: Boolean?) {
         if (busy) return
         busy = true
         error = null
         try {
-            enabled = api.pushOption(path, value)
+            enabled = api.pushOption(roomId, value)
         } catch (exception: Exception) {
             if (exception is ApiException && exception.statusCode == 404) {
                 unavailable = true
@@ -136,7 +139,7 @@ internal fun PushOptionSwitch(api: KwanwooApi, path: String, label: String, onUn
         }
     }
 
-    LaunchedEffect(api, path) { update(null) }
+    LaunchedEffect(api, roomId) { update(null) }
     if (!unavailable) {
         PreferenceSwitch(label, enabled, !busy) { next -> scope.launch { update(next) } }
         FeatureError(error) { if (!busy) scope.launch { update(null) } }

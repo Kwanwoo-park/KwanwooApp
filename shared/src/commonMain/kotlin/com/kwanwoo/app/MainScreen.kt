@@ -1,31 +1,46 @@
 package com.kwanwoo.app
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.core.storage.checkSharedItems
+import com.kwanwoo.app.data.DailyQuote
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.RemoteMember
-import com.kwanwoo.app.data.checkSharedItems
 import com.kwanwoo.app.data.loadRooftopCount
-import com.kwanwoo.app.ui.AccountScreen
-import com.kwanwoo.app.ui.ChatListScreen
-import com.kwanwoo.app.ui.ChatRoomScreen
-import com.kwanwoo.app.ui.FeedScreen
-import com.kwanwoo.app.ui.MemberSearchScreen
-import com.kwanwoo.app.ui.MemoScreen
-import com.kwanwoo.app.ui.NotificationScreen
-import com.kwanwoo.app.ui.TodoScreen
-import com.kwanwoo.app.ui.TransactionScreen
-import com.kwanwoo.app.ui.VoiceCall
-import com.kwanwoo.app.ui.WriteScreen
+import com.kwanwoo.app.design.FeatureError
+import com.kwanwoo.app.design.FeaturePage
+import com.kwanwoo.app.feature.account.AccountScreen
+import com.kwanwoo.app.feature.account.TransactionScreen
+import com.kwanwoo.app.feature.board.FeedScreen
+import com.kwanwoo.app.feature.board.WriteScreen
+import com.kwanwoo.app.feature.chat.ChatListScreen
+import com.kwanwoo.app.feature.chat.ChatRoomScreen
+import com.kwanwoo.app.feature.chat.VoiceCall
+import com.kwanwoo.app.feature.chat.rememberShareLink
+import com.kwanwoo.app.feature.member.MemberSearchScreen
+import com.kwanwoo.app.feature.hub.HubCard
+import com.kwanwoo.app.feature.memo.MemoScreen
+import com.kwanwoo.app.feature.memo.loadMemo
+import com.kwanwoo.app.feature.notification.AppNotifications
+import com.kwanwoo.app.feature.notification.NotificationScreen
+import com.kwanwoo.app.feature.todo.TodoScreen
 import com.kwanwoo.app.ui.model.ChatRoom
 import com.kwanwoo.app.ui.model.Screen
-import com.kwanwoo.app.data.DailyQuote
-import com.kwanwoo.app.ui.rememberShareLink
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
 
@@ -82,7 +97,7 @@ internal fun AppState.MainScreen(
                 api = api,
                 liveRevision = notifications.listRevision,
                 onUnreadChanged = { scope.launch { notifications.refreshUnread(::sessionExpired) } },
-                onOpen = ::openNotification,
+                onOpen = { openNotification(it, notifications) },
                 onUnauthorized = ::sessionExpired,
             )
             Screen.Profile -> Profile(padding)
@@ -101,8 +116,34 @@ internal fun AppState.MainScreen(
                 TransactionScreen(history.number, history.name, api, onBack = navigation::back, onUnauthorized = ::sessionExpired)
             }
             Screen.Todos -> TodoScreen(api, onBack = { navigation.screen = Screen.Profile }, onWeekReview = ::openWeekReview, onUnauthorized = ::sessionExpired, onOpenSource = ::openTodoSource)
-            Screen.Memos -> MemoScreen(api, onBack = { navigation.screen = Screen.Profile }, onUnauthorized = ::sessionExpired)
+            Screen.Memos -> {
+                val back = { navigation.screen = Screen.Profile }
+                MemoAccess(back) { owner -> MemoScreen(api, owner, back, ::sessionExpired) }
+            }
         }
+    }
+}
+
+// Opening the editor with a temporary owner would reset its text as soon as /me returns.
+@Composable
+internal fun AppState.MemoAccess(onBack: () -> Unit, content: @Composable (Long) -> Unit) {
+    val owner = currentMember?.id?.takeIf { it > 0 }
+    if (owner != null) {
+        key(owner) { content(owner) }
+        return
+    }
+    var attempt by remember { mutableIntStateOf(0) }
+    var error by remember(attempt) { mutableStateOf<String?>(null) }
+    LaunchedEffect(views, attempt) {
+        try {
+            ensureMember()
+        } catch (exception: Exception) {
+            error = exception.requestError("회원 정보를 불러오지 못했습니다", ::sessionExpired)
+        }
+    }
+    FeaturePage("개인 메모", onBack) {
+        if (error == null) LinearProgressIndicator()
+        else FeatureError(error) { attempt++ }
     }
 }
 
@@ -117,6 +158,8 @@ private fun AppState.Feed(padding: PaddingValues, dailyQuote: DailyQuote?) {
             }
         }
     }
+    val owner = currentMember?.id
+    val supported = api.serverFeatures.collectAsState().value
     FeedScreen(
         contentPadding = padding,
         listState = boards.listState,
@@ -134,6 +177,24 @@ private fun AppState.Feed(padding: PaddingValues, dailyQuote: DailyQuote?) {
         onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
         rooftopCount = boards.rooftopCount,
         dailyQuote = dailyQuote,
+        hub = if (owner != null && MobileFeature.HUB.key in supported) ({
+            HubCard(api, owner, boards.revision, ::sessionExpired) { item ->
+                fun stillHere() = currentMember?.id == owner && features.isEmpty() && navigation.screen == Screen.Feed
+                when (item.type) {
+                    "BOARD" -> boards.openLinkedPost(item.id.toLong(), ::stillHere)
+                    "MEMO" -> {
+                        val memo = api.loadMemo(item.id.toLong())
+                        if (stillHere()) features.add(FeatureRoute.SavedMemo(memo))
+                    }
+                    "CHAT" -> {
+                        val room = chats.findJoinedRoom(item.id) ?: throw ApiException("참여 중인 채팅방을 찾을 수 없습니다")
+                        if (stillHere()) chats.open(room)
+                    }
+                    "TODAY", "OVERDUE", "TODO" -> features.add(FeatureRoute.SelectedTodo(item.id.toLong()))
+                    else -> throw ApiException("앱에서 열 수 없는 기록입니다")
+                }
+            }
+        }) else null,
         openSource = openExternalUrl,
         onRooftop = ::openRooftop,
     )
@@ -145,6 +206,10 @@ private fun AppState.RoomList(padding: PaddingValues) {
         contentPadding = padding,
         rooms = chats.rooms,
         adminRooms = chats.adminRooms.takeIf { currentMember?.role == "ADMIN" },
+        query = chats.adminQuery,
+        page = chats.adminPage,
+        hasNext = chats.hasMoreRooms,
+        onPage = chats::showAdminRooms,
         isLoading = chats.loading || (currentMember == null && chats.error == null),
         errorMessage = chats.error,
         onRefresh = { chats.revision++ },
