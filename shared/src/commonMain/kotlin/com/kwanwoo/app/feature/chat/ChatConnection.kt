@@ -77,7 +77,7 @@ internal class ChatSendWindow(clock: TimeSource = TimeSource.Monotonic) {
 }
 
 internal suspend fun KwanwooApi.loadChatPage(roomId: String, cursor: Int = 0, limit: Int = 50, before: String? = null): ChatMessageLoadResponse =
-    authorizedRequest(if (cursor == 0) "/api/chat/load" else "/api/chat/previous/load") {
+    authorizedRequest(if (cursor == 0) "/api/chat/load" else "/api/chat/previous/load", retryBurst = true) {
         parameter("roomId", roomId)
         parameter("cursor", cursor)
         if (before != null) parameter("before", before)
@@ -85,7 +85,7 @@ internal suspend fun KwanwooApi.loadChatPage(roomId: String, cursor: Int = 0, li
     }.body()
 
 internal suspend fun KwanwooApi.loadMissedChat(roomId: String, after: String): ChatMessageLoadResponse =
-    authorizedRequest("/api/chat/missed") {
+    authorizedRequest("/api/chat/missed", retryBurst = true) {
         parameter("roomId", roomId)
         parameter("after", after)
     }.body()

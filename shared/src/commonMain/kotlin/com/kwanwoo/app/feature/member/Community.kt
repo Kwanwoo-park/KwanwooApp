@@ -12,8 +12,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,6 +37,7 @@ import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.design.Avatar
 import com.kwanwoo.app.design.ConfirmAction
+import com.kwanwoo.app.design.FeatureChoice
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.design.FeatureForm
@@ -53,13 +52,35 @@ import com.kwanwoo.app.feature.auth.verificationTime
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
 
-internal data class FollowListEntry(val member: RemoteMember, val following: Boolean)
+internal class FollowListEntry(val member: RemoteMember, following: Boolean) {
+    var following by mutableStateOf(following)
+        private set
+    var working by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    suspend fun toggle(api: KwanwooApi, onUnauthorized: () -> Unit, onChanged: (String) -> Unit) {
+        if (working) return
+        working = true
+        error = null
+        try {
+            following = api.setFollowing(member.email, !following)
+            onChanged(member.email)
+        } catch (exception: Exception) {
+            error = exception.requestError("팔로우 상태를 변경하지 못했습니다", onUnauthorized)
+        } finally {
+            working = false
+        }
+    }
+}
 
 @Composable
 internal fun FollowScreen(
     api: KwanwooApi, member: RemoteMember, viewer: String, initialType: FollowListType,
     onBack: () -> Unit, onMember: (RemoteMember) -> Unit, onFollowChanged: (String) -> Unit, onUnauthorized: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var type by remember(member.email, initialType) { mutableStateOf(initialType) }
     var count by remember(member.email, type) { mutableStateOf<Long?>(null) }
     FeaturePage(type.label, onBack, subtitle = member.name) {
@@ -84,7 +105,9 @@ internal fun FollowScreen(
                     Avatar(entry.member.name, Modifier.size(44.dp), imageUrl = entry.member.profile.absoluteServerUrl())
                     Text(entry.member.name, style = MaterialTheme.typography.titleSmall)
                 }
-                if (entry.member.email != viewer) FollowToggle(api, entry.member.email, entry.following, onUnauthorized, onFollowChanged)
+                if (entry.member.email != viewer) FollowToggle(entry) {
+                    scope.launch { entry.toggle(api, onUnauthorized, onFollowChanged) }
+                }
             }
             HorizontalDivider()
         }
@@ -96,7 +119,8 @@ internal fun FollowProfileActions(
     api: KwanwooApi, viewerEmail: String, profile: RemoteMember, onList: (FollowListType) -> Unit,
     info: ProfileInfo?, onFollowChanged: (String) -> Unit, onReport: (() -> Unit)?, onUnauthorized: () -> Unit,
 ) {
-    var following by remember(viewerEmail, profile.email) { mutableStateOf<Boolean?>(null) }
+    val scope = rememberCoroutineScope()
+    var relation by remember(viewerEmail, profile.email) { mutableStateOf<FollowListEntry?>(null) }
     var error by remember(viewerEmail, profile.email) { mutableStateOf<String?>(null) }
     var retry by remember(viewerEmail, profile.email) { mutableIntStateOf(0) }
     val otherMember = viewerEmail.isNotBlank() && profile.email != viewerEmail
@@ -104,7 +128,7 @@ internal fun FollowProfileActions(
         if (!otherMember) return@LaunchedEffect
         error = null
         try {
-            following = api.followsMember(viewerEmail, profile.email)
+            relation = FollowListEntry(profile, api.followsMember(viewerEmail, profile.email))
         } catch (exception: Exception) {
             error = exception.requestError("팔로우 상태를 불러오지 못했습니다", onUnauthorized)
         }
@@ -116,38 +140,21 @@ internal fun FollowProfileActions(
         }
     }
     if (otherMember) {
-        following?.let { FollowToggle(api, profile.email, it, onUnauthorized, onFollowChanged) }
+        relation?.let { entry ->
+            FollowToggle(entry) { scope.launch { entry.toggle(api, onUnauthorized, onFollowChanged) } }
+        }
         FeatureError(error) { retry++ }
         if (onReport != null) TextButton(onClick = onReport) { Text("회원 신고") }
     }
 }
 
 @Composable
-internal fun FollowToggle(
-    api: KwanwooApi, email: String, initiallyFollowing: Boolean, onUnauthorized: () -> Unit, onChanged: (String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var following by remember(email, initiallyFollowing) { mutableStateOf(initiallyFollowing) }
-    var working by remember(email) { mutableStateOf(false) }
-    var error by remember(email) { mutableStateOf<String?>(null) }
+internal fun FollowToggle(entry: FollowListEntry, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.End) {
-        OutlinedButton(enabled = !working, onClick = {
-            if (!working) scope.launch {
-                working = true
-                error = null
-                try {
-                    val next = !following
-                    api.setFollowing(email, next)
-                    following = next
-                    onChanged(email)
-                } catch (exception: Exception) {
-                    error = exception.requestError("팔로우 상태를 변경하지 못했습니다", onUnauthorized)
-                } finally {
-                    working = false
-                }
-            }
-        }) { Text(if (following) "팔로우 취소" else "팔로우") }
-        FeatureError(error)
+        OutlinedButton(enabled = !entry.working, onClick = onClick) {
+            Text(if (entry.following) "팔로우 취소" else "팔로우")
+        }
+        FeatureError(entry.error)
     }
 }
 
@@ -369,22 +376,6 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
             FeatureError(steps.error)
             steps.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
             history?.let { AppealHistory(it) }
-        }
-    }
-}
-
-@Composable
-internal fun <T> FeatureChoice(label: String, options: List<T>, optionLabel: (T) -> String, enabled: Boolean, onSelect: (T) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    androidx.compose.foundation.layout.Box {
-        OutlinedButton(onClick = { expanded = true }, enabled = enabled) { Text(label) }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { option ->
-                DropdownMenuItem(text = { Text(optionLabel(option)) }, onClick = {
-                    expanded = false
-                    onSelect(option)
-                })
-            }
         }
     }
 }

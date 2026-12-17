@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun ChatRoomScreen(
+    onRooftop: () -> Unit,
     room: ChatRoom,
     api: KwanwooApi,
     email: String?,
@@ -83,6 +84,10 @@ internal fun ChatRoomScreen(
     isAdmin: Boolean,
     appInForeground: Boolean,
     startMessageId: String? = null,
+    onManage: (() -> Unit)? = null,
+    onTeam: (() -> Unit)? = null,
+    onReact: ((String) -> Unit)? = null,
+    onFilm: ((Long, Int) -> Unit)? = null,
     onBack: () -> Unit,
     onLeave: () -> Unit,
     onShare: (String) -> Unit,
@@ -99,8 +104,26 @@ internal fun ChatRoomScreen(
     val composer = remember(store, memberId, room.roomId) { ChatComposer(store, memberId, room.roomId) }
     val session = remember(api, composer, email) { ChatSession(api, room.roomId, email, composer) }
     val history = session.history
+    var preference by remember(room.roomId) { mutableStateOf<RoomPreference?>(null) }
+    LaunchedEffect(room.roomId, onManage != null, appInForeground) {
+        if (onManage != null && appInForeground) {
+            try {
+                preference = api.roomPreferences().find { it.roomId == room.roomId }
+            } catch (exception: Exception) {
+                exception.requestError("공지 조회 실패", onUnauthorized)
+            }
+        }
+    }
     val messages = history.messages
     val ordered = history.ordered
+    LaunchedEffect(history.loaded, ordered) {
+        if (!history.loaded) return@LaunchedEffect
+        kotlinx.coroutines.delay(350)
+        val preview = ordered.take(50).asReversed().filter { !it.deleted && !it.censored }.joinToString("\n") {
+            it.sender + " · " + it.time + "\n" + if (it.type == "IMAGE") "사진" else it.body
+        }
+        api.offline?.put(memberId, "chat:" + room.roomId, "채팅 · " + room.name, preview.ifBlank { "메시지가 없습니다." })
+    }
     val unread = history.unread
     val presence = remember(session, appInForeground) { ChatPresence() }
     val boardPreviews = rememberBoardPreviews(api, room.roomId, messages, appInForeground, onUnauthorized)
@@ -193,6 +216,17 @@ internal fun ChatRoomScreen(
             onSearch = { searching = true },
             onDetails = { roomFeature = RoomFeature.DETAILS },
         )
+        if (onManage != null) androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            if (onTeam != null) TextButton(onClick = onTeam) { Text("그룹 할 일 · 고정") }
+            androidx.compose.material3.TextButton(onClick = onManage) { Text("방 관리 · 예약") }
+            preference?.let { row ->
+                if (row.notice != null && row.noticeId != null && !history.isRemoved(row.noticeId)) {
+                    androidx.compose.material3.TextButton(onClick = { referenceId = row.noticeId }) {
+                        Text("공지 · ${row.notice}", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
         HorizontalDivider()
         if (session.connectionError != null || !session.connected) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -215,6 +249,8 @@ internal fun ChatRoomScreen(
                     }
                     if (message.id == unread) ChatSeparator("여기까지 읽었습니다")
                     MessageBubble(
+                        onRooftop = onRooftop,
+                        studioApi = api, onFilm = onFilm, onReact = onReact,
                         message = message,
                         boardPreviews = boardPreviews,
                         onOpenBoard = onOpenBoard,
@@ -316,6 +352,8 @@ private fun ChatRoomHeader(
 
 @Composable
 private fun MessageBubble(
+    studioApi: com.kwanwoo.app.data.KwanwooApi, onFilm: ((Long, Int) -> Unit)?, onReact: ((String) -> Unit)?,
+    onRooftop: () -> Unit,
     message: ChatMessage,
     boardPreviews: Map<Long, BoardPreview?>,
     onOpenBoard: (Long) -> Unit,
@@ -364,8 +402,14 @@ private fun MessageBubble(
                         }
                         HorizontalDivider()
                     }
-                    if (message.sharedBoardId != null) {
+                    val video = if (onFilm!=null && !message.deleted && !message.censored)
+                        com.kwanwoo.app.feature.studio.sharedVideo(message.body) else null
+                    if (video != null && onFilm != null) {
+                        com.kwanwoo.app.feature.studio.VideoPreview(studioApi,video.first,video.second,onFilm)
+                    } else if (message.sharedBoardId != null) {
                         SharedBoardCard(message.sharedBoardId, boardPreviews, onOpenBoard)
+                    } else if (message.body == "옥상 놀이터에 초대합니다.\n/playground" && !message.deleted && !message.censored) {
+                        TextButton(onClick = onRooftop) { Text("옥상 놀이터에 초대합니다 · 입장하기") }
                     } else if (message.images.isEmpty()) Text(message.body)
                     message.images.forEachIndexed { index, url ->
                         AsyncImage(
@@ -387,6 +431,7 @@ private fun MessageBubble(
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.MoreVert, "메시지 메뉴") }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 val actions = message.availableActions(isAdmin, serverNow())
+                if (onReact!=null) DropdownMenuItem(text = { Text("반응 · 고정") }, onClick = { menuOpen = false; onReact(message.id) })
                 DropdownMenuItem(text = { Text("인용 답장") }, onClick = { menuOpen = false; onQuote() })
                 DropdownMenuItem(text = { Text("할 일로 저장") }, onClick = { menuOpen = false; onSaveTask() })
                 if (actions.canEdit) {

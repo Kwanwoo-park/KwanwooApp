@@ -38,6 +38,7 @@ import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.design.FeatureForm
 import com.kwanwoo.app.design.FeaturePage
+import com.kwanwoo.app.design.LocalDarkTheme
 import io.ktor.http.Url
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
@@ -64,7 +65,14 @@ internal class SiteCallbacks(
     val onNavigate: (Url) -> Boolean = { true },
     val onSessionError: (String) -> Unit = onError,
     val onLimited: (ApiException) -> Unit = { onError(it.message.orEmpty()) },
+    val onOrganizerLink: (String) -> Unit = {},
+    val darkTheme: Boolean = false,
 ) {
+    fun themeScript(): String = """
+        document.body?.classList.toggle('dark-mode', $darkTheme);
+        window.dispatchEvent(new CustomEvent('kwanwoo-theme', {detail: $darkTheme}));
+    """.trimIndent()
+
     fun permitsPage(page: EmbeddedPage, url: String, userInitiated: Boolean): Boolean {
         val local = studyUrl(url)
         val path = local?.encodedPath
@@ -72,7 +80,7 @@ internal class SiteCallbacks(
             onRooftop()
             return false
         }
-        if (page == EmbeddedPage.ROOFTOP && path == "/board/main") {
+        if (page in setOf(EmbeddedPage.ROOFTOP, EmbeddedPage.ORGANIZER) && path == "/board/main") {
             onBoardHome()
             return false
         }
@@ -87,6 +95,10 @@ internal class SiteCallbacks(
         val file = StudyFile.fromUrl(url, page)
         if (file != null) {
             onDownload(file)
+            return false
+        }
+        if (page == EmbeddedPage.ORGANIZER && local != null && path in setOf("/chat/chatRoom", "/board/view", "/todo")) {
+            onOrganizerLink(url)
             return false
         }
         if (local != null && page.permits(url)) return onNavigate(local)
@@ -131,6 +143,7 @@ internal fun EmbeddedStudyScreen(
     onRooftop: () -> Unit,
     onBoardHome: () -> Unit,
     signedIn: Boolean = false,
+    onOrganizerLink: (String) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val save = rememberFileSaver()
@@ -220,6 +233,7 @@ internal fun EmbeddedStudyScreen(
         }
     }
     val callbacks = SiteCallbacks(
+        darkTheme = LocalDarkTheme.current,
         onLoading = { loading = it; if (it) failure = null },
         onError = { failure = it; loading = false; pageFailed = true },
         onPrompt = { next -> prompt?.cancel(); prompt = next },
@@ -237,6 +251,7 @@ internal fun EmbeddedStudyScreen(
         onRooftop = onRooftop,
         onBoardHome = onBoardHome,
         onNavigate = { route.follow(it, onVideo) },
+        onOrganizerLink = onOrganizerLink,
         onSessionError = { failure = it },
         onLimited = { error ->
             limit = error

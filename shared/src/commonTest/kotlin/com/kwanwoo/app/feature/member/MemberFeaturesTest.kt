@@ -5,6 +5,7 @@ import com.kwanwoo.app.core.network.profileImageUrl
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MemberContact
 import com.kwanwoo.app.data.MemoryTokens
+import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.data.parseMemberContact
 import com.kwanwoo.app.data.testApi
@@ -27,6 +28,41 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 class MemberFeaturesTest {
+    @Test
+    fun followEntryHonorsConfirmedStateAndSupportsLegacyReplies() = runTest {
+        val methods = mutableListOf<HttpMethod>()
+        val refreshed = mutableListOf<String>()
+        val email = "author@example.test"
+        MockEngine { request ->
+            assertEquals("/api/follow", request.url.encodedPath)
+            assertEquals("""{"email":"$email"}""", request.body.toByteArray().decodeToString())
+            methods += request.method
+            val reply = when (methods.size) {
+                1 -> """{"result":10,"following":false}"""
+                2 -> """{"result":1}"""
+                3 -> """{"result":-10,"message":"변경 실패"}"""
+                else -> """{"result":1,"following":false}"""
+            }
+            respond(reply, headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            val entry = FollowListEntry(RemoteMember(7, email), false)
+            suspend fun toggle() = entry.toggle(api, { error("Unexpected logout") }) { refreshed += it }
+            toggle()
+            assertFalse(entry.following)
+            toggle()
+            assertTrue(entry.following)
+            toggle()
+            assertTrue(entry.following)
+            assertEquals("변경 실패", entry.error)
+            toggle()
+            assertNull(entry.error)
+            assertFalse(entry.following)
+            assertEquals(listOf(HttpMethod.Post, HttpMethod.Post, HttpMethod.Delete, HttpMethod.Delete), methods)
+            assertEquals(listOf(email, email, email), refreshed)
+        }
+    }
+
     @Test
     fun defaultProfilePhotoUsesStaticImagePath() {
         val filename = "KakaoTalk_Photo_2023-04-14-21-36-15.jpeg"

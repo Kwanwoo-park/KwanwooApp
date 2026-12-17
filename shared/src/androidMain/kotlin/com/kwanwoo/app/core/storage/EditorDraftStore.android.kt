@@ -20,7 +20,9 @@ internal actual fun rememberDraftStore(): EditorDraftStore {
             override fun read(key: String): String? = preferences.getString(key, null)
 
             override fun write(key: String, value: String?) {
-                preferences.edit().putString(key, value).apply()
+                val editor = preferences.edit()
+                writeDraft(key, value) { name, text -> editor.putString(name, text) }
+                editor.apply()
             }
 
             override fun clearMember(memberId: Long) {

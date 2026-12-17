@@ -69,6 +69,19 @@ class AppNavigationTest {
     }
 
     @Test
+    fun reconnectRestoresRedisPageAndOnlyItsSupportedLogFilter() {
+        val admin = FeatureRoute.Web(EmbeddedPage.ADMIN)
+        for (path in listOf("/admin/redis", "/admin/event-logs?broker=REDIS&extra=discard", "/admin/menu")) {
+            val url = KwanwooApi.BASE_URL + path
+            assertTrue(EmbeddedPage.ADMIN.permits(url))
+            assertFalse(EmbeddedPage.RECOMMENDATION.permits(url))
+            assertTrue(admin.follow(Url(url)) { error("Unexpected video") })
+            val expected = if (path == "/admin/menu") EmbeddedPage.ADMIN.path else path.substringBefore('&')
+            assertEquals(expected, admin.path)
+        }
+    }
+
+    @Test
     fun viewingRecommendationsFromAdminReturnsToSettings() {
         val navigation = AppNavigation()
         val admin = FeatureRoute.Web(EmbeddedPage.ADMIN)
@@ -82,6 +95,19 @@ class AppNavigationTest {
         navigation.closeFeature()
         assertSame(admin, navigation.features.single())
         assertEquals("/admin/recommendation?page=2&edit=4", admin.path)
+    }
+
+    @Test
+    fun returningFromWeekReviewDoesNotReopenACompletedTask() {
+        val navigation = AppNavigation()
+        val task = FeatureRoute.SelectedTodo(37)
+        navigation.features.add(task)
+        assertEquals(37L, task.selectedId)
+        task.showList()
+        navigation.features.add(FeatureRoute.Week())
+        navigation.closeFeature()
+        assertSame(task, navigation.features.single())
+        assertNull(task.selectedId)
     }
 
     @Test

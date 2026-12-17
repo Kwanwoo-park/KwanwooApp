@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.storage.checkSharedItems
+import com.kwanwoo.app.feature.studio.StudioScreen
 import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.feature.account.ManageAccountsScreen
 import com.kwanwoo.app.feature.account.TransactionScreen
@@ -58,7 +59,7 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, bottomNavigation: @C
         is FeatureRoute.SavedMemo -> MemoAccess(navigation::closeFeature) { owner ->
             MemoEditor(api, feature.memo, owner, ::sessionExpired, onBack = navigation::closeFeature)
         }
-        FeatureRoute.BugReport -> BugReportScreen(api, navigation::closeFeature, ::sessionExpired)
+        FeatureRoute.BugReport -> BugReportScreen(api, navigation::closeFeature, ::sessionExpired, navigation.screen.name)
         FeatureRoute.AppealHistory -> AppealHistoryScreen(api, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.Appeal -> GuestAppealScreen(api, navigation::closeFeature)
         FeatureRoute.Forbidden -> ForbiddenWordsScreen(api, navigation::closeFeature, ::sessionExpired)
@@ -74,11 +75,34 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, bottomNavigation: @C
                 loginError = null
             }, ::sessionExpired,
         )
+        is FeatureRoute.Studio -> StudioScreen(
+            route = feature,
+            api = api,
+            admin = currentMember?.role == "ADMIN",
+            back = navigation::closeFeature,
+            unauthorized = ::sessionExpired,
+            post = navigation::openPost,
+            film = ::openVideo,
+            roof = ::openRooftop,
+            watch = { features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP, "/playground?club=watch")) },
+        )
+        FeatureRoute.Library -> LocalLibrary()
+        FeatureRoute.Compatibility -> CompatibilityScreen(api, navigation::closeFeature, ::sessionExpired)
+        FeatureRoute.DeviceLock -> DeviceLockSettings(navigation::closeFeature)
+        FeatureRoute.QuickTodo -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired,
+            ::openTodoSource, startAdding = true)
+        is FeatureRoute.LocalMemo -> MemoAccess(navigation::closeFeature) { owner ->
+            MemoEditor(api, feature.original, owner, ::sessionExpired, local = feature.draft, onBack = navigation::closeFeature)
+        }
         FeatureRoute.Demo -> PublicDemoScreen(navigation::closeFeature)
         is FeatureRoute.Web -> {
             // Release the rooftop microphone before joining a private call.
             if (feature.page != EmbeddedPage.ROOFTOP || dialogs.voiceCall == null) EmbeddedStudyScreen(
-                api, feature, navigation::closeFeature, openExternalUrl, ::sessionExpired,
+                api, feature, {
+                    navigation.closeFeature()
+                    if (feature.page == EmbeddedPage.ORGANIZER) chats.refresh()
+                }, openExternalUrl, ::sessionExpired,
+                onOrganizerLink = ::openTodoSource,
                 onVideo = { features.add(it) },
                 onRooftop = ::openRooftop,
                 onBoardHome = { navigation.openScreen(Screen.Feed) },
@@ -95,8 +119,10 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, bottomNavigation: @C
                 checkSharedItems()
             }
         }
-        is FeatureRoute.SelectedTodo -> TodoScreen(api, navigation::closeFeature, ::openWeekReview,
-            ::sessionExpired, ::openTodoSource, initialId = feature.id)
+        is FeatureRoute.SelectedTodo -> TodoScreen(
+            api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource,
+            selectedId = feature.selectedId, showList = feature::showList,
+        )
         FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource)
         is FeatureRoute.Transfer -> TransferScreen(
             api, currentMember?.id ?: return, feature.email, feature.name, navigation::closeFeature, { scope.launch { accounts.load() } }, ::sessionExpired,

@@ -7,6 +7,7 @@ import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.data.loadRecipients
 import com.kwanwoo.app.data.parseRecipients
 import com.kwanwoo.app.data.testApi
+import com.kwanwoo.app.ui.model.toUiAccount
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -21,6 +22,49 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToJsonElement
 
 class AccountApiTest {
+    @Test
+    fun accountLabelsAndPermissionsWorkWithBothResponseFormats() = runTest {
+        MockEngine { request ->
+            assertEquals("/api/account/list", request.url.encodedPath)
+            respond("""{"result":10,"list":[
+                {"account":"1","accountType":"DEPOSIT_WITHDRAWAL","accountTypeName":"보통예금","outgoingTransferAllowed":false},
+                {"account":"2","accountType":"INSTALLMENT_SAVINGS","depositAllowed":false},
+                {"account":"3","accountType":"TIME_DEPOSIT","accountTypeName":null},
+                {"account":"4","accountType":"DEPOSIT_WITHDRAWAL"},
+                {"account":"5","accountType":"INSTALLMENT_SAVINGS","accountStatus":"TERMINATED","depositAllowed":true}
+            ]}""", headers = jsonHeaders)
+        }.use { engine ->
+            val accounts = engine.testApi().loadAccounts().list
+            assertEquals(listOf("보통예금", "적금", "예금", "입출금", "적금"), accounts.map { it.toUiAccount().type })
+            assertEquals(listOf("1", "4"), accounts.filter { it.isActiveChecking }.map { it.account })
+            assertEquals(listOf("4"), accounts.filter { it.canTransfer }.map { it.account })
+            assertEquals(listOf("1", "4"), accounts.filter { it.canDeposit }.map { it.account })
+        }
+    }
+
+    @Test
+    fun checkingActionsRespectBalanceAndPermissions() {
+        val checking = RemoteAccount(account = "001", amount = 10_000)
+        assertEquals(
+            listOf(AccountAction.RENAME, AccountAction.TRANSFER, AccountAction.DEPOSIT),
+            checking.managementActions(),
+        )
+        val restricted = checking.copy(amount = 0, outgoingTransferAllowed = false, depositAllowed = false)
+        assertEquals(listOf(AccountAction.RENAME, AccountAction.DELETE), restricted.managementActions())
+    }
+
+    @Test
+    fun depositActionsFollowMaturityAndClosure() {
+        val deposit = RemoteAccount(account = "002", accountType = "TIME_DEPOSIT", amount = 10_000)
+        val matured = deposit.copy(accountStatus = "MATURED", depositAllowed = true)
+        val closed = deposit.copy(accountStatus = "TERMINATED")
+        val openActions = listOf(AccountAction.RENAME, AccountAction.TERMINATE)
+        assertEquals(openActions, deposit.managementActions())
+        assertEquals(openActions, matured.managementActions())
+        assertEquals(listOf(AccountAction.RENAME), closed.managementActions())
+        assertEquals(listOf(AccountAction.RENAME, AccountAction.DELETE), closed.copy(amount = 0).managementActions())
+    }
+
     @Test
     fun transferParsesAccountChoices() {
         val html = """

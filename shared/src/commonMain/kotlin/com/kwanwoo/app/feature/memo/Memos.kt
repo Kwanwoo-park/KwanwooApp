@@ -45,6 +45,7 @@ import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.AppHeader
+import com.kwanwoo.app.design.LocalDarkTheme
 import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.ui.SystemBackHandler
 import com.kwanwoo.app.ui.requestError
@@ -215,10 +216,12 @@ internal fun MemoColorChip(color: MemoColor, selected: Boolean, enabled: Boolean
 
 @Composable
 private fun MemoColorDot(color: MemoColor) {
-    Box(Modifier.size(10.dp).background(when (color) {
-        MemoColor.LAVENDER -> Color(0xFF967BD3)
-        MemoColor.MINT -> Color(0xFF329D82)
-        MemoColor.AMBER -> Color(0xFFB57C10)
-        MemoColor.ROSE -> Color(0xFFD06E94)
-    }, CircleShape))
+    val dark = LocalDarkTheme.current
+    val tint = when (color) {
+        MemoColor.LAVENDER -> if (dark) Color(0xFFC4B5FD) else Color(0xFF8058B7)
+        MemoColor.MINT -> if (dark) Color(0xFF6EE7B7) else Color(0xFF18745D)
+        MemoColor.AMBER -> if (dark) Color(0xFFFCD34D) else Color(0xFF995D0B)
+        MemoColor.ROSE -> if (dark) Color(0xFFF9A8CA) else Color(0xFFBD4878)
+    }
+    Box(Modifier.size(10.dp).background(tint, CircleShape))
 }

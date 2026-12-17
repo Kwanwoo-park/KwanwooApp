@@ -15,6 +15,7 @@ import com.kwanwoo.app.feature.board.CommentSheetState
 import com.kwanwoo.app.feature.member.FollowListType
 import com.kwanwoo.app.feature.member.ProfilePosts
 import com.kwanwoo.app.feature.notification.destination
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.feature.todo.TodoDueFilter
 import com.kwanwoo.app.ui.model.PostDetail
 import com.kwanwoo.app.ui.model.Screen
@@ -202,6 +203,23 @@ internal sealed interface FeatureRoute {
     data class Follow(val member: RemoteMember, val type: FollowListType) : FeatureRoute
     data object Reports : FeatureRoute
     data class SavedMemo(val memo: com.kwanwoo.app.feature.memo.RemoteMemo) : FeatureRoute
+    class Studio(
+        initial: StudioTab = StudioTab.MONTH,
+        val room: String = "",
+        val target: String = "",
+        val author: Long = 0,
+    ) : FeatureRoute {
+        var tab by mutableStateOf(initial)
+    }
+
+    data object Library : FeatureRoute
+    data object QuickTodo : FeatureRoute
+    data object Compatibility : FeatureRoute
+    data object DeviceLock : FeatureRoute
+    data class LocalMemo(
+        val draft: com.kwanwoo.app.feature.memo.MemoDraft? = null,
+        val original: com.kwanwoo.app.feature.memo.RemoteMemo? = null,
+    ) : FeatureRoute
     data object BugReport : FeatureRoute
     data object Appeal : FeatureRoute
     data object AppealHistory : FeatureRoute
@@ -214,12 +232,18 @@ internal sealed interface FeatureRoute {
     data object Demo : FeatureRoute
     class WidgetTodos(val due: TodoDueFilter) : FeatureRoute
     data class SharedMemo(val share: IncomingShare) : FeatureRoute
-    data class SelectedTodo(val id: Long) : FeatureRoute
+    class SelectedTodo(id: Long) : FeatureRoute {
+        var selectedId by mutableStateOf<Long?>(id)
+            private set
+
+        fun showList() { selectedId = null }
+    }
     data object TodoReminder : FeatureRoute
     data class Transfer(val email: String, val name: String) : FeatureRoute
 
-    class Web(val page: EmbeddedPage, private val startPath: String = page.path) : FeatureRoute {
-        private var video = if (page == EmbeddedPage.RECOMMENDATION) VideoPage() else null
+    class Web(val page: EmbeddedPage, private val startPath: String = page.path,
+              videoId: Int? = null, seconds: Int = 0) : FeatureRoute {
+        private var video = if (page == EmbeddedPage.RECOMMENDATION) VideoPage(id = videoId, seconds = seconds) else null
         private var adminPath: String? = null
 
         // The WebView handles ordinary links. Only use this path when opening or reconnecting.
@@ -227,7 +251,7 @@ internal sealed interface FeatureRoute {
 
         fun follow(url: Url, openVideo: (Web) -> Unit): Boolean {
             if (url.encodedPath != EmbeddedPage.RECOMMENDATION.path) {
-                if (page == EmbeddedPage.ADMIN) adminPath = videoSettingsPath(url)
+                if (page == EmbeddedPage.ADMIN) adminPath = adminResumePath(url)
                 return true
             }
             val destination = VideoPage.from(url) ?: return false
@@ -248,19 +272,24 @@ internal sealed interface FeatureRoute {
     }
 }
 
-private fun videoSettingsPath(url: Url): String? {
+private fun adminResumePath(url: Url): String? {
+    if (url.encodedPath == "/admin/redis") return "/admin/redis"
+    if (url.encodedPath == "/admin/event-logs") {
+        return if (url.parameters["broker"] == "REDIS") "/admin/event-logs?broker=REDIS" else "/admin/event-logs"
+    }
     if (url.encodedPath != "/admin/recommendation") return null
     val number = url.parameters["page"]?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
     val edit = url.parameters["edit"]?.toIntOrNull()?.takeIf { it > 0 }
     return "/admin/recommendation?page=$number" + (edit?.let { "&edit=$it" } ?: "")
 }
 
-private data class VideoPage(val number: Int = 0, val id: Int? = null, val saved: Boolean = false) {
+private data class VideoPage(val number: Int = 0, val id: Int? = null, val saved: Boolean = false, val seconds: Int = 0) {
     val path: String get() = buildString {
         append("/recommendation?embedded=true")
         if (saved) append("&saved=true")
         if (number > 0) append("&page=$number")
         if (id != null) append("&id=$id")
+        if (id != null && seconds > 0) append("&t=$seconds")
     }
 
     fun back(): VideoPage? = when {
@@ -279,7 +308,7 @@ private data class VideoPage(val number: Int = 0, val id: Int? = null, val saved
             val number = (pages.firstOrNull() ?: "0").toIntOrNull() ?: return null
             val id = ids.firstOrNull()?.toIntOrNull()
             if (number < 0 || (ids.isNotEmpty() && (id == null || id <= 0))) return null
-            return VideoPage(number, id, params["saved"] == "true")
+            return VideoPage(number, id, params["saved"] == "true", params["t"]?.toIntOrNull()?.coerceIn(0,3599999) ?: 0)
         }
     }
 }

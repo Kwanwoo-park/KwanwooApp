@@ -27,7 +27,7 @@ internal fun AppState.SessionEffects(notifications: AppNotifications) {
     }
 
     LaunchedEffect(loggedIn, currentMember?.id) {
-        if (loggedIn && openedPush.value == null && widgetLink.value == null) restoreLocation()
+        if (loggedIn && openedPush.value == null && widgetLink.value == null && quickLink.value == null) restoreLocation()
     }
 
     LaunchedEffect(loggedIn, navigation.screen) {
@@ -63,6 +63,20 @@ internal fun AppState.SessionEffects(notifications: AppNotifications) {
 
 @Composable
 internal fun AppState.ShareEffects(appInForeground: Boolean) {
+    val shortcut by quickLink.collectAsState()
+    LaunchedEffect(loggedIn, currentMember?.id, appInForeground, shortcut) {
+        val action = shortcut ?: return@LaunchedEffect
+        if (!loggedIn || currentMember == null || !appInForeground) return@LaunchedEffect
+        dialogs.settingsOpen = false
+        navigation.postSheet?.let(navigation::dismissPostSheet)
+        when (action) {
+            Shortcut.MEMO -> features.add(FeatureRoute.LocalMemo())
+            Shortcut.TODO -> features.add(FeatureRoute.QuickTodo)
+            Shortcut.WRITE -> navigation.openScreen(Screen.Write)
+            Shortcut.CHATS -> navigation.openScreen(Screen.Chats)
+        }
+        quickLink.compareAndSet(action, null)
+    }
     val incomingRevision by inboxChanges.collectAsState()
     val widgetFilter by widgetLink.collectAsState()
     val todoRevision by todoChanges.collectAsState()

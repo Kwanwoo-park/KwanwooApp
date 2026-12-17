@@ -64,7 +64,7 @@ internal suspend fun KwanwooApi.loadNotifications(
 }.body()
 
 internal suspend fun KwanwooApi.countUnread(): Long =
-    authorizedGet("/api/notification/count/unread").body<UnreadNotificationCount>().count
+    authorizedRequest("/api/notification/count/unread", retryBurst = true).body<UnreadNotificationCount>().count
 
 internal suspend fun KwanwooApi.markAllRead() {
     authorizedRequest("/api/notification/mark-all-as-read", HttpMethod.Patch)

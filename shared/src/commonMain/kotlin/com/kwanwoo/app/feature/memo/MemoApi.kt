@@ -113,6 +113,7 @@ internal suspend fun KwanwooApi.reloadMemo(id: Long, version: Long): RemoteMemo 
 
 internal suspend fun KwanwooApi.deleteMemo(id: Long, version: Long) {
     writeMemo("/api/memos/$id", HttpMethod.Delete) { parameter("version", version) }
+    offline?.remove("memo:" + id)
 }
 
 private const val MEMO_CSRF_COOKIE = "MEMOS-CSRF"

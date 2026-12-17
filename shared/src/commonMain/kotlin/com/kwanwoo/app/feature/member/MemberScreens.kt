@@ -45,7 +45,6 @@ import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.Avatar
-import com.kwanwoo.app.design.StudyBlue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -113,7 +112,7 @@ fun MemberSearchScreen(
                 tonalElevation = 2.dp,
             ) {
                 Row(modifier = Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(member.name, Modifier.size(56.dp), StudyBlue, member.profile)
+                    Avatar(member.name, Modifier.size(56.dp), imageUrl = member.profile)
                     Column(modifier = Modifier.padding(start = 13.dp).weight(1f)) {
                         Text(member.name, fontWeight = FontWeight.Bold)
                     }

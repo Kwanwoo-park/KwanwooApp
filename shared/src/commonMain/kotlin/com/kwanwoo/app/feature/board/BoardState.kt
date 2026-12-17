@@ -12,13 +12,13 @@ import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.data.BoardVisibility
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.feature.member.ProfilePosts
 import com.kwanwoo.app.ui.model.Post
 import com.kwanwoo.app.ui.model.toUiDetail
 import com.kwanwoo.app.ui.model.toUiPosts
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal class BoardState(
@@ -41,8 +41,8 @@ internal class BoardState(
         private set
     var appendError by mutableStateOf<String?>(null)
         private set
-    var nextPage by mutableStateOf<Int?>(null)
-        private set
+    private var nextCursor by mutableStateOf<BoardCursor?>(null)
+    val nextPage get() = nextCursor?.page
     var revision by mutableIntStateOf(0)
         private set
     var rooftopCount by mutableStateOf<Int?>(null)
@@ -55,17 +55,18 @@ internal class BoardState(
 
     suspend fun loadFeed(append: Boolean, ensureMember: suspend () -> Unit) {
         if (loading) return
-        val page = if (append) nextPage ?: return else 0
+        val cursor = if (append) nextCursor ?: return else BoardCursor()
         loading = true
         error = null
         appendError = null
         try {
             ensureMember()
-            val response = api.loadPosts(cursor = page, limit = 10)
+            val response = api.loadPosts(cursor.page, limit = 10, before = cursor.before)
+            val posts = response.toUiPosts()
             if (!append) feed.clear()
             val existing = feed.mapTo(mutableSetOf()) { it.id }
-            feed.addAll(response.toUiPosts().filter { existing.add(it.id) })
-            nextPage = nextPageIndex(page, response.nextCursor)
+            feed.addAll(posts.filter { existing.add(it.id) })
+            nextCursor = cursor.next(response)
         } catch (exception: Exception) {
             val message = exception.requestError("게시글을 불러오지 못했습니다", onUnauthorized)
             if (append) appendError = message else error = message
@@ -108,16 +109,28 @@ internal class BoardState(
         navigation.openPostSheet(PostSheet.Comments(id, CommentSheetState(discussion, commentId, replyId)))
     }
 
-    fun toggleLike(id: Long) {
-        val post = findPost(id) ?: return
-        if (!pendingLikes.add(id)) return
-        val liked = !post.liked
-        updatePost(id) { it.copy(liked = liked, likeCount = (it.likeCount + if (liked) 1 else -1).coerceAtLeast(0)) }
-        scope.launch {
+    fun setLiked(id: Long, liked: Boolean): Job? {
+        val post = findPost(id) ?: return null
+        if (post.liked == liked || !pendingLikes.add(id)) return null
+
+        val originalCount = post.likeCount.toLong()
+        fun applyLike(value: Boolean, serverCount: Long? = null) {
+            val total = when {
+                serverCount != null -> serverCount
+                value == post.liked -> originalCount
+                value -> originalCount + 1
+                else -> originalCount - 1
+            }.coerceIn(0, Int.MAX_VALUE.toLong())
+            updatePost(id) { it.copy(liked = value, likeCount = total.toInt()) }
+        }
+
+        applyLike(liked)
+        return scope.launch {
             try {
-                if (liked) api.likePost(id) else api.unlikePost(id)
+                val confirmed = if (liked) api.likePost(id) else api.unlikePost(id)
+                applyLike(confirmed.liked ?: liked, confirmed.count)
             } catch (exception: Exception) {
-                updatePost(id) { it.copy(liked = post.liked, likeCount = post.likeCount) }
+                applyLike(post.liked)
                 showError(exception, "좋아요를 변경하지 못했습니다")
             } finally {
                 pendingLikes.remove(id)

@@ -54,6 +54,7 @@ internal fun WriteScreen(
     share: IncomingShare?,
     onShareImported: () -> Unit,
     onPublished: (Long) -> Unit,
+    onShelved: (() -> Unit)? = null,
     onUnauthorized: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -88,7 +89,8 @@ internal fun WriteScreen(
     fun canPublish(): Boolean =
         canEdit && photos.isNotEmpty() && draft.text.content.isNotBlank()
 
-    fun publish() {
+    var publishTime by remember { mutableStateOf("") }
+    fun publish(shelve: Boolean = false, at: String? = null) {
         if (!canPublish()) return
         val text = draft.text
         val attachments = photos.toList()
@@ -96,10 +98,12 @@ internal fun WriteScreen(
         error = null
         scope.launch {
             try {
-                val id = api.writePost(text.content, text.visibility, attachments, boardDraft.submissionId(text))
+                val destination = at ?: if (shelve) "draft" else "live"
+                val id = api.writePost(text.content, text.visibility, attachments,
+                    boardDraft.submissionId(text, destination), shelve && at == null, at)
                 boardDraft.clear()
                 draft.clear()
-                onPublished(id)
+                if (shelve) onShelved?.invoke() else onPublished(id)
             } catch (exception: Exception) {
                 error = exception.requestError("게시글을 작성하지 못했습니다", onUnauthorized)
             } finally {
@@ -143,8 +147,15 @@ internal fun WriteScreen(
                 }) { Text("임시저장 지우기") }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (onShelved != null && photos.isNotEmpty()) {
+                OutlinedButton(onClick = { publish(true) }, enabled = canPublish()) { Text("사진과 함께 서버에 임시저장") }
+                OutlinedTextField(publishTime, { publishTime = it }, Modifier.fillMaxWidth(), enabled = canEdit,
+                    label = { Text("예약 시각 · 한국 시간 YYYY-MM-DD HH:mm") }, singleLine = true)
+                OutlinedButton(onClick = { publish(true,publishTime.trim().replace(" ","T")) },
+                    enabled = canPublish() && publishTime.isNotBlank()) { Text("예약하기") }
+            }
             Button(
-                enabled = canPublish(), onClick = ::publish, shape = RoundedCornerShape(6.dp),
+                enabled = canPublish(), onClick = { publish() }, shape = RoundedCornerShape(6.dp),
                 modifier = Modifier.align(Alignment.End),
             ) { Text(if (publishing) "게시 중…" else "게시하기") }
         }

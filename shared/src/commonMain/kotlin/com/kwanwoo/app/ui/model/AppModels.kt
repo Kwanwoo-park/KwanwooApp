@@ -30,6 +30,7 @@ data class Post(
     val liked: Boolean = false,
     val profileUrl: String = "",
     val memberEmail: String = "",
+    val authorId: Long = 0,
     val bookmarked: Boolean = false,
     val visibility: BoardVisibility = BoardVisibility.PUBLIC,
 )

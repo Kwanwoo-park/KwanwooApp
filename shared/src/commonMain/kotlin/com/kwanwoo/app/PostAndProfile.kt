@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.navigation.MemberProfileState
 import com.kwanwoo.app.core.navigation.PostPageState
@@ -54,6 +56,7 @@ internal fun AppState.PostDetail(page: PostPageState) {
 @Composable
 internal fun AppState.Profile(padding: PaddingValues) {
     val member = currentMember
+    val supported = api.serverFeatures.collectAsState().value
     ProfileScreen(
         contentPadding = padding,
         api = api, gallery = boards.myGallery, onOpenPost = navigation::openPost, onUnauthorized = ::sessionExpired,
@@ -68,6 +71,11 @@ internal fun AppState.Profile(padding: PaddingValues) {
             if (member != null) add("내 일기" to { features.add(FeatureRoute.Diary()) })
             add("할 일" to { navigation.screen = Screen.Todos })
             add("내 메모" to { navigation.screen = Screen.Memos })
+            if (MobileFeature.ORGANIZER.key in supported) add("일정과 보관함" to { openOrganizer() })
+            if (MobileFeature.STUDIO.key in supported) add("내 작업실" to { features.add(FeatureRoute.Studio()) })
+            add("내 기기 보관함" to { features.add(FeatureRoute.Library) })
+            add("앱·서버 호환성" to { features.add(FeatureRoute.Compatibility) })
+            add("앱 잠금" to { features.add(FeatureRoute.DeviceLock) })
             add("계좌 조회" to { navigation.screen = Screen.Account })
             add("컬렉션" to { features.add(FeatureRoute.Collection) })
             add("금지어 확인" to { features.add(FeatureRoute.Forbidden) })
@@ -126,4 +134,9 @@ internal fun AppState.Member(profile: MemberProfileState) {
             }
         },
     )
+}
+
+internal fun AppState.openOrganizer(roomId: String? = null) {
+    val route = if (roomId == null) "" else "&tab=rooms&room=$roomId"
+    features.add(FeatureRoute.Web(EmbeddedPage.ORGANIZER, "/organizer?embedded=true$route"))
 }

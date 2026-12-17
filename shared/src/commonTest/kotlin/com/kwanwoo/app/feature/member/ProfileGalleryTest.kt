@@ -22,6 +22,50 @@ import kotlinx.serialization.json.Json
 
 class ProfileGalleryTest {
     @Test
+    fun keysetSurvivesDeletingTheBoundaryAndPagesWithoutTotals() = runTest {
+        val member = RemoteMember(email = "author+test@example.test")
+        val first = "2026-12-17T12:05:06.123|4"
+        val queries = mutableListOf<Pair<String, String?>>()
+        MockEngine { request ->
+            val params = request.url.parameters
+            assertEquals("/api/board/member/detail", request.url.encodedPath)
+            assertEquals(member.email, params["email"])
+            queries += requireNotNull(params["cursor"]) to params["before"]
+            val page = when (queries.size) {
+                1 -> BoardLoadResponse(10, listOf(5L, 4L).map { RemoteBoard(it, member = member) }, 2,
+                    totalCount = 3, nextBefore = first)
+                2 -> return@MockEngine respond("", HttpStatusCode.ServiceUnavailable)
+                3 -> BoardLoadResponse(10, listOf(RemoteBoard(3, member = member)), 0)
+                else -> BoardLoadResponse(10, listOf(RemoteBoard(6, member = member)), 2,
+                    totalCount = 3, nextBefore = "2026-12-17T12:06|6")
+            }
+            respond(Json.encodeToString(page), headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            val gallery = ProfilePosts(member.email)
+            suspend fun load() = gallery.load(api, assertNotNull(gallery.pager.request)) { error("Unexpected logout") }
+            load()
+            val pager = gallery.pager
+            gallery.remove(4)
+            assertSame(pager, gallery.pager)
+            pager.loadMore()
+            load()
+            assertNotNull(pager.error)
+            pager.retry()
+            load()
+            assertEquals(2L, gallery.count)
+            assertEquals(listOf(5L, 3L), pager.entries.map { it.id })
+            assertNull(pager.nextPage)
+            gallery.refresh()
+            load()
+            gallery.refresh()
+            load()
+            assertEquals(3L, gallery.count)
+            assertEquals(listOf("0" to null, "1" to first, "1" to first, "0" to null, "0" to null), queries)
+        }
+    }
+
+    @Test
     fun deletionAndRetryKeepPhotosInServerOrder() = runTest {
         val member = RemoteMember(email = "member@example.test")
         val ids = (1L..32L).toMutableList()

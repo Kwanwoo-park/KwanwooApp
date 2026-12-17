@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.storage.checkSharedItems
@@ -32,8 +33,9 @@ import com.kwanwoo.app.feature.chat.ChatListScreen
 import com.kwanwoo.app.feature.chat.ChatRoomScreen
 import com.kwanwoo.app.feature.chat.VoiceCall
 import com.kwanwoo.app.feature.chat.rememberShareLink
-import com.kwanwoo.app.feature.member.MemberSearchScreen
 import com.kwanwoo.app.feature.hub.HubCard
+import com.kwanwoo.app.feature.hub.HubItem
+import com.kwanwoo.app.feature.member.MemberSearchScreen
 import com.kwanwoo.app.feature.memo.MemoScreen
 import com.kwanwoo.app.feature.memo.loadMemo
 import com.kwanwoo.app.feature.notification.AppNotifications
@@ -78,6 +80,10 @@ internal fun AppState.MainScreen(
                     boardShare = null
                     checkSharedItems()
                 },
+                onShelved = if (MobileFeature.STUDIO.key in api.serverFeatures.collectAsState().value) ({
+                    navigation.screen = Screen.Feed
+                    features.add(FeatureRoute.Studio(StudioTab.POSTS))
+                }) else null,
                 onPublished = { id ->
                     currentMember?.email?.let(boards::refreshProfile)
                     navigation.screen = Screen.Feed
@@ -178,26 +184,30 @@ private fun AppState.Feed(padding: PaddingValues, dailyQuote: DailyQuote?) {
         rooftopCount = boards.rooftopCount,
         dailyQuote = dailyQuote,
         hub = if (owner != null && MobileFeature.HUB.key in supported) ({
-            HubCard(api, owner, boards.revision, ::sessionExpired) { item ->
-                fun stillHere() = currentMember?.id == owner && features.isEmpty() && navigation.screen == Screen.Feed
-                when (item.type) {
-                    "BOARD" -> boards.openLinkedPost(item.id.toLong(), ::stillHere)
-                    "MEMO" -> {
-                        val memo = api.loadMemo(item.id.toLong())
-                        if (stillHere()) features.add(FeatureRoute.SavedMemo(memo))
-                    }
-                    "CHAT" -> {
-                        val room = chats.findJoinedRoom(item.id) ?: throw ApiException("참여 중인 채팅방을 찾을 수 없습니다")
-                        if (stillHere()) chats.open(room)
-                    }
-                    "TODAY", "OVERDUE", "TODO" -> features.add(FeatureRoute.SelectedTodo(item.id.toLong()))
-                    else -> throw ApiException("앱에서 열 수 없는 기록입니다")
-                }
-            }
+            HubCard(api, owner, boards.revision, ::sessionExpired) { item -> openHubItem(owner, item) }
         }) else null,
         openSource = openExternalUrl,
         onRooftop = ::openRooftop,
     )
+}
+
+private suspend fun AppState.openHubItem(owner: Long, item: HubItem) {
+    fun stillHere() = currentMember?.id == owner && features.isEmpty() && navigation.screen == Screen.Feed
+
+    when (item.type) {
+        "VIDEO" -> features.add(FeatureRoute.Web(EmbeddedPage.RECOMMENDATION, videoId = item.id.toInt()))
+        "BOARD" -> boards.openLinkedPost(item.id.toLong(), ::stillHere)
+        "MEMO" -> {
+            val memo = api.loadMemo(item.id.toLong())
+            if (stillHere()) features.add(FeatureRoute.SavedMemo(memo))
+        }
+        "CHAT" -> {
+            val room = chats.findJoinedRoom(item.id) ?: throw ApiException("참여 중인 채팅방을 찾을 수 없습니다")
+            if (stillHere()) chats.open(room, item.messageId)
+        }
+        "TODAY", "OVERDUE", "TODO" -> features.add(FeatureRoute.SelectedTodo(item.id.toLong()))
+        else -> throw ApiException("앱에서 열 수 없는 기록입니다")
+    }
 }
 
 @Composable
@@ -212,7 +222,7 @@ private fun AppState.RoomList(padding: PaddingValues) {
         onPage = chats::showAdminRooms,
         isLoading = chats.loading || (currentMember == null && chats.error == null),
         errorMessage = chats.error,
-        onRefresh = { chats.revision++ },
+        onRefresh = chats::refresh,
         onOpenRoom = chats::open,
         onOpenAdminRoom = { roomId ->
             try {
@@ -221,21 +231,37 @@ private fun AppState.RoomList(padding: PaddingValues) {
                 showError(exception, "채팅방을 열지 못했습니다")
             }
         },
-        onCreateRoom = { dialogs.joinRoomMode = false },
-        onJoinRoom = { dialogs.joinRoomMode = true },
+        onRoomAction = { dialogs.roomAction = it },
+        preferences = chats.preferences,
+        onManage = if (MobileFeature.ORGANIZER.key in api.serverFeatures.collectAsState().value) ({
+            features.add(FeatureRoute.Web(EmbeddedPage.ORGANIZER, "/organizer?embedded=true&tab=rooms"))
+        }) else null,
     )
 }
 
 @Composable
 private fun AppState.Chat(room: ChatRoom, owner: RemoteMember, appInForeground: Boolean) {
+    val supported = api.serverFeatures.collectAsState().value
+    val studio = MobileFeature.STUDIO.key in supported
     ChatRoomScreen(
         room = room,
+        onTeam = if (studio) ({
+            features.add(FeatureRoute.Studio(StudioTab.ROOMS, room = room.roomId))
+        }) else null,
+        onReact = if (studio) ({ id ->
+            features.add(FeatureRoute.Studio(StudioTab.REACTIONS, room = room.roomId, target = "chat/$id"))
+        }) else null,
+        onFilm = if (studio) ::openVideo else null,
+        onRooftop = ::openRooftop,
         api = api,
         email = owner.email,
         memberId = owner.id,
         isAdmin = owner.role == "ADMIN",
         appInForeground = appInForeground && dialogs.voiceCall == null,
         startMessageId = chats.sourceMessageId,
+        onManage = if (MobileFeature.ORGANIZER.key in supported) ({
+            openOrganizer(room.roomId)
+        }) else null,
         onBack = navigation::back,
         onLeave = { chats.leave(room) },
         onShare = rememberShareLink(),

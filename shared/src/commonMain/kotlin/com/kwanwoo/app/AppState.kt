@@ -23,6 +23,7 @@ import com.kwanwoo.app.data.unregisterPush
 import com.kwanwoo.app.feature.account.AccountListState
 import com.kwanwoo.app.feature.board.BoardState
 import com.kwanwoo.app.feature.chat.ChatListState
+import com.kwanwoo.app.feature.chat.RoomAction
 import com.kwanwoo.app.feature.chat.VoiceCall
 import com.kwanwoo.app.feature.member.FollowListType
 import com.kwanwoo.app.feature.member.ReportTarget
@@ -93,6 +94,7 @@ internal class AppState(
     }
 
     private fun clearMember() {
+        backgroundLock()
         // Cancel member actions before replacing their caches and pending dialogs.
         scope.coroutineContext.cancelChildren()
         openingNotifications.clear()
@@ -119,6 +121,7 @@ internal class AppState(
         if (previous != null && previous.id != member.id) clearMember()
         if (previous?.role == "ADMIN" && member.role != "ADMIN") chats.clearAdminRooms()
         currentMember = member
+        api.offline?.select(member.id)
         boards.selectProfile(member.email)
     }
 
@@ -220,6 +223,10 @@ internal class AppState(
         }
     }
 
+    fun openVideo(id: Long, seconds: Int) {
+        features.add(FeatureRoute.Web(EmbeddedPage.RECOMMENDATION, videoId = id.toInt(), seconds = seconds))
+    }
+
     fun openRooftop() {
         if (loggedIn) features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP))
         else {
@@ -231,6 +238,9 @@ internal class AppState(
     fun openTodoSource(source: String) {
         val url = secureStudyUrl(source) ?: return
         when (url.encodedPath) {
+            "/todo" -> url.parameters["task"]?.toLongOrNull()?.takeIf { it > 0 }?.let {
+                features.add(FeatureRoute.SelectedTodo(it))
+            }
             "/board/view" -> url.parameters["id"]?.toLongOrNull()?.let { id ->
                 navigation.closeFeature()
                 navigation.openPost(id)
@@ -294,6 +304,7 @@ internal class AppState(
                 val member = currentMember ?: return false
                 features.add(FeatureRoute.Follow(member, FollowListType.FOLLOWERS))
             }
+            is NotificationDestination.Todo -> features.add(FeatureRoute.SelectedTodo(destination.id))
             NotificationDestination.TodoReminder -> features.add(FeatureRoute.TodoReminder)
             is NotificationDestination.Post -> {
                 if (!boards.openLinkedPost(destination.id, stillHere)) return false
@@ -306,7 +317,7 @@ internal class AppState(
                     message("참여 중인 채팅방을 찾을 수 없습니다")
                     return false
                 }
-                chats.open(room)
+                chats.open(room, destination.messageId)
             }
             is NotificationDestination.Account -> {
                 val account = api.loadAccounts().list.firstOrNull { it.account == destination.number }
@@ -327,7 +338,7 @@ internal class AppState(
 }
 
 internal class AppDialogs {
-    var joinRoomMode by mutableStateOf<Boolean?>(null)
+    var roomAction by mutableStateOf<RoomAction?>(null)
     var reportTarget by mutableStateOf<ReportTarget?>(null)
     var voiceCall by mutableStateOf<VoiceCall?>(null)
     var photoEditorOpen by mutableStateOf(false)

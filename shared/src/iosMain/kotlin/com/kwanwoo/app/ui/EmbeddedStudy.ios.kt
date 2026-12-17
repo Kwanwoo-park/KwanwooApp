@@ -25,6 +25,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIColor
 import platform.UIKit.popoverPresentationController
 import platform.WebKit.WKAudiovisualMediaTypeNone
 import platform.WebKit.WKFrameInfo
@@ -50,6 +51,7 @@ internal actual fun EmbeddedStudyContent(
     page: EmbeddedPage, address: String, token: String?, callbacks: SiteCallbacks, modifier: Modifier,
 ) {
     val actions by rememberUpdatedState(callbacks)
+    var appliedDark by remember { mutableStateOf(callbacks.darkTheme) }
     val delegate = remember(page, address) { StudyNavigationDelegate(page) { actions } }
     var requestedToken by remember { mutableStateOf(token) }
     UIKitView(
@@ -70,6 +72,8 @@ internal actual fun EmbeddedStudyContent(
                 } else WKWebsiteDataStore.nonPersistentDataStore()
             }
             WKWebView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0), configuration = configuration).apply {
+                opaque = false
+                backgroundColor = UIColor.clearColor
                 navigationDelegate = delegate
                 UIDelegate = delegate
                 val url = NSURL.URLWithString(address)
@@ -85,6 +89,12 @@ internal actual fun EmbeddedStudyContent(
             }
         },
         update = { view ->
+            if (appliedDark != callbacks.darkTheme) {
+                appliedDark = callbacks.darkTheme
+                if (view.URL?.absoluteString?.let(page::permits) == true) {
+                    view.evaluateJavaScript(callbacks.themeScript(), completionHandler = null)
+                }
+            }
             if (token != null && token != requestedToken) {
                 requestedToken = token
                 val url = NSURL.URLWithString(address)
@@ -182,8 +192,9 @@ private class StudyNavigationDelegate(
 
     @ObjCSignatureOverride
     override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
-        if (page == EmbeddedPage.PORTFOLIO && webView.URL?.absoluteString?.let(page::permits) == true) {
-            webView.evaluateJavaScript(savePdfScript, completionHandler = null)
+        if (webView.URL?.absoluteString?.let(page::permits) == true) {
+            webView.evaluateJavaScript(actions().themeScript(), completionHandler = null)
+            if (page == EmbeddedPage.PORTFOLIO) webView.evaluateJavaScript(savePdfScript, completionHandler = null)
         }
         actions().onLoading(false)
     }

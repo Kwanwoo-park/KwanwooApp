@@ -48,7 +48,6 @@ import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.PreferenceSwitch
 import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.ui.SystemBackHandler
-import com.kwanwoo.app.ui.requestError
 import kotlin.time.TimeSource
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -78,9 +77,17 @@ internal fun MemoEditor(
         onDispose { editor.keepDraft() }
     }
 
-    var versions by remember { mutableStateOf(false) }
-    if (versions && editor.saved != null) {
-        MemoVersions(api, editor.saved!!.id, editor.fields, onUnauthorized) { versions = false }
+    var versions by remember(editor) { mutableStateOf(false) }
+    var copied by remember(editor) { mutableStateOf(false) }
+    val memo = editor.saved
+    LaunchedEffect(memo) {
+        if (memo != null) api.offline?.put(memberId, "memo:" + memo.id, "메모 · " + memo.title, memo.content)
+    }
+    if (versions && memo != null) {
+        MemoVersions(api, memo.id, editor.fields, onUnauthorized) { created ->
+            versions = false
+            copied = created
+        }
     }
 
     fun closeEditor() {
@@ -150,6 +157,7 @@ internal fun MemoEditor(
         ) {
             if (editor.saved != null && MobileFeature.MEMO_HISTORY.key in api.serverFeatures.collectAsState().value) {
                 TextButton(onClick = { versions = true }, enabled = !editor.writing) { Text("변경 기록 비교 · 복구") }
+                if (copied) Text("새 메모를 만들었습니다. 기존 메모는 유지됩니다.", color = MaterialTheme.colorScheme.primary)
             }
             if (editor.conflict) {
                 Text(editor.error ?: "서버에서 메모가 변경되었습니다. 내용을 확인한 뒤 다시 열어 주세요.", color = MaterialTheme.colorScheme.error)
@@ -256,51 +264,4 @@ private fun MemoConfirmation(dialog: MemoDialog, editor: MemoEditorState, onBack
             }) { Text(confirm) }
         },
     )
-}
-
-@OptIn(kotlin.uuid.ExperimentalUuidApi::class)
-@Composable
-private fun MemoVersions(api: KwanwooApi, id: Long, fields: MemoFields, expired: () -> Unit, close: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf<List<MemoSnapshot>>(emptyList()) }
-    var selected by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("기록을 불러오는 중…") }
-    val keys = remember { mutableMapOf<Int, String>() }
-    LaunchedEffect(id) {
-        try {
-            val data = api.memoHistory(id)
-            entries = listOf(MemoSnapshot(data.current.title, data.current.content)) + data.history
-            status = ""
-        } catch (e: Exception) { status = e.requestError("기록 조회 실패", expired) }
-    }
-    fun copy(index: Int, title: String, body: String) {
-        busy = true
-        val key = keys.getOrPut(index) { kotlin.uuid.Uuid.random().toString() }
-        scope.launch {
-            try {
-                api.createMemo(MemoRequest(title, body, fields.color, false, null, key, key), false)
-                status = "새 메모에 복원했어요. 기존 글은 유지됩니다."
-            } catch (e: Exception) { status = e.requestError("복구 실패", expired) }
-            finally { busy = false }
-        }
-    }
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("변경 기록") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (status.isNotEmpty()) Text(status)
-            entries.forEachIndexed { index, item ->
-                TextButton(onClick = { selected = index }) {
-                    Text(if (index == 0) "현재 저장본" else item.savedAt.orEmpty().take(16).replace('T', ' ') + " · " + item.title)
-                }
-            }
-            entries.getOrNull(selected)?.let { item ->
-                Text("선택한 기록 · " + item.title, style = MaterialTheme.typography.titleMedium)
-                Text(item.content)
-                TextButton(onClick = { copy(selected, item.title, item.content) }, enabled = !busy) { Text("이 기록으로 새 메모 만들기") }
-            }
-            Text("내 입력 · " + fields.title, style = MaterialTheme.typography.titleMedium)
-            Text(fields.content)
-            TextButton(onClick = { copy(-1, fields.normalizedTitle, fields.content) }, enabled = !busy) { Text("내 내용으로 새 메모 만들기") }
-        }
-    }, confirmButton = { TextButton(onClick = close, enabled = !busy) { Text("닫기") } })
 }

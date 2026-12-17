@@ -56,7 +56,7 @@ internal class MobileHost(
             clearWidget()
         }
     }
-    val api = KwanwooApi(tokens, transport)
+    val api = KwanwooApi(tokens, transport).apply { offline = (source as? VaultTokenStore)?.offline }
 
     fun selectMember(memberId: Long) {
         val file = snapshot ?: return

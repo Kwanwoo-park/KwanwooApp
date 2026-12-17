@@ -28,3 +28,6 @@ private val iosHost by lazy {
 internal actual fun rememberMobileHost() = iosHost
 
 suspend fun refreshIosWidget() = iosHost.refreshWidget()
+
+suspend fun respondIos(id: String, action: String, text: String?): Boolean =
+    iosHost.respondToPush(id, action, text)

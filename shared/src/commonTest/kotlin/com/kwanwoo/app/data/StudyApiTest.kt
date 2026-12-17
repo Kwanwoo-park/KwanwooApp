@@ -286,6 +286,42 @@ class StudyApiTest {
     }
 
     @Test
+    fun shortRateLimitRetriesOnlySafeReadsOnce() = runTest {
+        val requests = mutableListOf<Pair<HttpMethod, String?>>()
+        MockEngine { request ->
+            requests += request.method to request.url.parameters["before"]
+            val seconds = if (requests.size == 3) "5" else "1"
+            respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, seconds))
+        }.use { engine ->
+            val api = engine.testApi()
+            val key = "2026-12-17T17:00|4"
+            val error = assertFailsWith<ApiException> { api.loadPosts(1, 10, key) }
+            assertEquals(429, error.statusCode)
+            assertEquals(listOf<Pair<HttpMethod, String?>>(HttpMethod.Get to key, HttpMethod.Get to key), requests)
+            val limited = assertFailsWith<ApiException> { api.loadMemberPosts("me@example.test") }
+            assertEquals(5, limited.retryAfterSeconds)
+            assertFailsWith<ApiException> { api.likePost(4) }
+            assertEquals(listOf(HttpMethod.Get, HttpMethod.Get, HttpMethod.Get, HttpMethod.Post), requests.map { it.first })
+        }
+    }
+
+    @Test
+    fun logoutWhileRateLimitedPreventsSecondRequest() = runTest {
+        lateinit var api: KwanwooApi
+        var requests = 0
+        MockEngine {
+            requests++
+            api.logout()
+            respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "1"))
+        }.use { engine ->
+            api = engine.testApi(MemoryTokens(refresh = null))
+            val failure = assertFailsWith<ApiException> { api.loadPosts() }
+            assertEquals("로그인 세션이 변경되었습니다", failure.message)
+            assertEquals(1, requests)
+        }
+    }
+
+    @Test
     fun retryAfterKeepsSessionWithoutWriteReplay() = runTest {
         for (status in listOf(HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable)) {
             var requests = 0

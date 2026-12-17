@@ -62,19 +62,28 @@ private enum class TodoFilter(val label: String, val completed: Boolean? = null,
 private data class TodoEditor(val todo: RemoteTodo? = null)
 
 @Composable
-internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () -> Unit, onUnauthorized: () -> Unit, onOpenSource: (String) -> Unit, initialDue: TodoDueFilter? = null, initialId: Long? = null) {
-    var selectedId by remember(initialId) { mutableStateOf(initialId) }
+internal fun TodoScreen(
+    api: KwanwooApi,
+    onBack: () -> Unit,
+    onWeekReview: () -> Unit,
+    onUnauthorized: () -> Unit,
+    onOpenSource: (String) -> Unit,
+    initialDue: TodoDueFilter? = null,
+    selectedId: Long? = null,
+    showList: () -> Unit = {},
+    startAdding: Boolean = false,
+) {
     val scope = rememberCoroutineScope()
     var filter by remember(initialDue) { mutableStateOf(TodoFilter.entries.firstOrNull { initialDue != null && it.due == initialDue } ?: TodoFilter.ALL) }
     var page by remember(filter) { mutableIntStateOf(0) }
     var refresh by remember(filter) { mutableIntStateOf(0) }
-    var todos by remember(filter) { mutableStateOf(emptyList<RemoteTodo>()) }
-    var hasNext by remember(filter) { mutableStateOf(false) }
-    var loading by remember(filter) { mutableStateOf(true) }
-    var listError by remember(filter) { mutableStateOf<String?>(null) }
+    var todos by remember(filter, selectedId) { mutableStateOf(emptyList<RemoteTodo>()) }
+    var hasNext by remember(filter, selectedId) { mutableStateOf(false) }
+    var loading by remember(filter, selectedId) { mutableStateOf(true) }
+    var listError by remember(filter, selectedId) { mutableStateOf<String?>(null) }
     var changing by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    var editor by remember { mutableStateOf<TodoEditor?>(null) }
+    var editor by remember { mutableStateOf<TodoEditor?>(if (startAdding) TodoEditor() else null) }
     var changeDate by remember { mutableStateOf<RemoteTodo?>(null) }
     var stopSeries by remember { mutableStateOf<RemoteTodo?>(null) }
     var deleteItem by remember { mutableStateOf<RemoteTodo?>(null) }
@@ -88,6 +97,14 @@ internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () ->
                 ?: api.loadTodos(filter.completed, filter.due, page)
             todos = if (page == 0) response.list else (todos + response.list).distinctBy { it.id }
             hasNext = response.hasNext
+            if (selectedId == null) api.offline?.let { cache ->
+                cache.owner?.let { owner ->
+                    val lines = todos.take(100).joinToString("\n") { todo ->
+                        (if (todo.completed) "✓ " else "○ ") + todo.content + (todo.dueDate?.let { " · $it" } ?: "")
+                    }
+                    cache.put(owner, "todos:" + filter.name, "할 일 · " + filter.label, lines.ifBlank { "할 일이 없습니다." })
+                }
+            }
         } catch (exception: Exception) {
             listError = exception.requestError("할 일을 불러오지 못했습니다", onUnauthorized)
         } finally {
@@ -103,6 +120,7 @@ internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () ->
             try {
                 action()
                 onSuccess()
+                if (selectedId != null) showList()
                 page = 0
                 refresh++
             } catch (exception: Exception) {
@@ -118,15 +136,19 @@ internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () ->
             title = if (selectedId == null) "할 일" else "선택한 할 일",
             leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
             trailing = {
-                Row {
+                if (selectedId != null) {
+                    TextButton(enabled = !changing, onClick = { actionError = null; showList() }) { Text("목록으로") }
+                } else Row {
                     TextButton(enabled = !changing, onClick = onWeekReview) { Text("주간 회고") }
                     TextButton(enabled = !changing, onClick = { actionError = null; editor = TodoEditor() }) { Text("추가") }
                 }
             },
         )
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(TodoFilter.entries) { option ->
-                FilterChip(selected = selectedId == null && filter == option, enabled = !changing, onClick = { selectedId = null; filter = option }, label = { Text(option.label) })
+        if (selectedId == null) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(TodoFilter.entries) { option ->
+                    FilterChip(selected = filter == option, enabled = !changing, onClick = { filter = option }, label = { Text(option.label) })
+                }
             }
         }
         if (loading || changing) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -188,7 +210,7 @@ internal fun TodoScreen(api: KwanwooApi, onBack: () -> Unit, onWeekReview: () ->
             text = { Text(actionError ?: if (todo.repeatActive) "다음 회차는 예정대로 생성됩니다." else todo.content) },
             dismissButton = { TextButton(enabled = !changing, onClick = { deleteItem = null }) { Text("취소") } },
             confirmButton = {
-                TextButton(enabled = !changing, onClick = { change({ api.deleteTodo(todo.id) }, { deleteItem = null; selectedId = null }) }) { Text("삭제") }
+                TextButton(enabled = !changing, onClick = { change({ api.deleteTodo(todo.id) }, { deleteItem = null }) }) { Text("삭제") }
             },
         )
     }

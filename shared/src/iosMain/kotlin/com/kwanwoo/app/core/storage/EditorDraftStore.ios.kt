@@ -26,7 +26,10 @@ internal actual fun rememberDraftStore(): EditorDraftStore = remember {
         override fun read(key: String): String? = defaults.stringForKey(scoped(key))
 
         override fun write(key: String, value: String?) {
-            if (value == null) defaults.removeObjectForKey(scoped(key)) else defaults.setObject(value, scoped(key))
+            writeDraft(key, value) { name, text ->
+                if (text == null) defaults.removeObjectForKey(scoped(name))
+                else defaults.setObject(text, scoped(name))
+            }
         }
 
         override fun clearMember(memberId: Long) {

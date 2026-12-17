@@ -37,20 +37,17 @@ import com.kwanwoo.app.data.RemoteAccount
 import com.kwanwoo.app.data.TransferRecipient
 import com.kwanwoo.app.data.loadRecipients
 import com.kwanwoo.app.design.ConfirmAction
+import com.kwanwoo.app.design.FeatureChoice
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.design.FeatureForm
 import com.kwanwoo.app.design.FeaturePage
-import com.kwanwoo.app.feature.member.FeatureChoice
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
 
 private const val MINIMUM_AMOUNT = 10_000L
 private const val UNCONFIRMED_CHANGE = "서버 응답을 받지 못했습니다. 잔액과 거래 내역에서 처리 결과를 확인해 주세요."
 private val numberKeyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
-private enum class AccountAction(val label: String) {
-    TRANSFER("이체"), DEPOSIT("입금"), RENAME("이름 변경"), DELETE("계좌 삭제"), TERMINATE("해지"),
-}
 
 @Composable
 internal fun ManageAccountsScreen(
@@ -71,7 +68,7 @@ internal fun ManageAccountsScreen(
             error = exception.requestError("계좌를 불러오지 못했습니다", onUnauthorized)
         }
     }
-    val checking = accounts.orEmpty().filter { it.accountType == AccountKind.DEPOSIT_WITHDRAWAL.name && it.accountStatus == "ACTIVE" }
+    val checking = accounts.orEmpty().filter { it.isActiveChecking }
     fun updated(message: String) {
         creating = false
         selection = null
@@ -88,26 +85,19 @@ internal fun ManageAccountsScreen(
             if (accounts == null && error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (accounts?.isEmpty() == true) item { Text("등록된 계좌가 없습니다") }
             items(accounts.orEmpty(), key = { it.account }) { account ->
-                val active = account.accountStatus == "ACTIVE"
-                val checkingAccount = account.accountType == AccountKind.DEPOSIT_WITHDRAWAL.name
-                val actions = buildList {
-                    add(AccountAction.RENAME)
-                    if (active && checkingAccount) add(AccountAction.TRANSFER)
-                    if (active && account.accountType != AccountKind.TIME_DEPOSIT.name) add(AccountAction.DEPOSIT)
-                    if ((checkingAccount || account.accountStatus == "TERMINATED") && account.amount == 0L) add(AccountAction.DELETE)
-                    if (!checkingAccount && account.accountStatus in setOf("ACTIVE", "MATURED")) add(AccountAction.TERMINATE)
-                }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(account.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                             Text("${account.amount.groupedDigits()}원", style = MaterialTheme.typography.titleMedium)
                         }
-                        Text("${account.accountTypeName} · ${account.account}")
+                        Text("${account.typeLabel} · ${account.account}")
                         account.interestDetails().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { onHistory(account) }) { Text("거래 내역") }
-                            FeatureChoice("관리", actions, { it.label }, true) { selection = account to it }
+                            FeatureChoice("관리", account.managementActions(), { it.label }) {
+                                selection = account to it
+                            }
                         }
                     }
                 }
@@ -161,7 +151,7 @@ private fun AccountCreateDialog(
         title = { Text("계좌 개설") },
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FeatureChoice(kind.label, AccountKind.entries, { it.label }, true) { kind = it }
+                FeatureChoice(kind.label, AccountKind.entries, { it.label }) { kind = it }
                 if (kind != AccountKind.DEPOSIT_WITHDRAWAL) {
                     if (checking.isEmpty()) Text("예·적금을 개설할 입출금 계좌가 필요합니다.")
                     AccountChoice(sourceAccount, checking, "출금 계좌 선택", true) { source = it }
@@ -342,9 +332,7 @@ internal fun TransferScreen(
         error = null
         try {
             val destinations = api.loadRecipients(recipientEmail)
-            val checking = api.loadAccounts().list.filter {
-                it.accountType == AccountKind.DEPOSIT_WITHDRAWAL.name && it.accountStatus == "ACTIVE"
-            }
+            val checking = api.loadAccounts().list.filter { it.canTransfer }
             recipients = destinations
             sources = checking
             recipient = destinations.firstOrNull { it.account == recipient?.account } ?: destinations.singleOrNull()

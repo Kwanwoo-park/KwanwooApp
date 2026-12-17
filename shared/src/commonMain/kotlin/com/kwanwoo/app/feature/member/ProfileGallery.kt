@@ -32,10 +32,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureItems
 import com.kwanwoo.app.design.FeaturePagerState
+import com.kwanwoo.app.feature.board.BoardCursor
 import com.kwanwoo.app.feature.board.PostImage
 import com.kwanwoo.app.ui.model.Post
 import com.kwanwoo.app.ui.model.toUiPosts
@@ -46,6 +46,7 @@ private const val PAGE_SIZE = 30
 private const val COLUMNS = 3
 
 internal class ProfilePosts(val email: String) {
+    private var before: String? = null
     var pager by mutableStateOf(FeaturePagerState<Post>())
         private set
     var count by mutableStateOf<Long?>(null)
@@ -54,23 +55,31 @@ internal class ProfilePosts(val email: String) {
     suspend fun load(api: KwanwooApi, request: FeaturePagerState.Request, onUnauthorized: () -> Unit) {
         val current = pager
         var total: Long? = null
+        var next: BoardCursor? = null
         val loaded = current.load(request, Post::id, onUnauthorized) { page ->
-            val response = api.loadMemberPosts(email, page, PAGE_SIZE)
+            val cursor = BoardCursor(page, before)
+            val response = api.loadMemberPosts(email, page, PAGE_SIZE, cursor.before)
             total = response.totalCount
-            val next = nextPageIndex(page, response.nextCursor)?.takeIf { response.boards.isNotEmpty() }
-            FeatureItems(response.toUiPosts(), next)
+            next = cursor.next(response)
+            FeatureItems(response.toUiPosts(), next?.page)
         }
-        if (loaded && current === pager) count = total
+        if (loaded && current === pager) {
+            before = next?.before
+            // Keyset pages omit the total. Keep the count from the first page, including local deletions.
+            if (total != null) count = total
+        }
     }
 
     fun refresh() {
+        before = null
         pager = FeaturePagerState()
         count = null
     }
 
     fun remove(id: Long) {
         count = count?.let { (it - 1).coerceAtLeast(0) }
-        if (pager.request == null && pager.nextPage == null) {
+        // The sort key still works when its post was deleted. Only offset pages need to back up.
+        if (before != null || (pager.request == null && pager.nextPage == null)) {
             pager.removeAll { it.id == id }
             return
         }

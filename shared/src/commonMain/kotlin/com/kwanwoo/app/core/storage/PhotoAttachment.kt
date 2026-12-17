@@ -103,7 +103,7 @@ internal fun cachePhoto(input: Source, cacheDirectory: Path): PhotoAttachment {
     }
 }
 
-internal suspend fun KwanwooApi.writePost(content: String, visibility: BoardVisibility, photos: List<PhotoAttachment>, publishId: String? = null): Long {
+internal suspend fun KwanwooApi.writePost(content: String, visibility: BoardVisibility, photos: List<PhotoAttachment>, publishId: String? = null, draft: Boolean = false, at: String? = null): Long {
     if (photos.isEmpty()) throw ApiException("사진을 한 장 이상 첨부해 주세요")
     val text = content.trim()
     if (text.isEmpty()) throw ApiException("게시글 내용을 입력해 주세요")
@@ -111,6 +111,8 @@ internal suspend fun KwanwooApi.writePost(content: String, visibility: BoardVisi
         put("content", text)
         put("visibility", visibility.name)
         if (publishId != null) put("publishId", publishId)
+        if (draft) put("draft","true")
+        if (at != null) put("publishAt",at)
     }
     val result = uploadPhotos("/api/board/write", photos, fields = fields).body<ResultResponse>()
     if (result.result <= 0) throw ApiException(result.message ?: "게시글을 작성하지 못했습니다")

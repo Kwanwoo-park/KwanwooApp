@@ -11,6 +11,7 @@ import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteReply
 import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.feature.account.interestDetails
+import com.kwanwoo.app.feature.account.typeLabel
 
 internal data class PostDetail(val post: Post, val previous: Long, val next: Long)
 
@@ -33,6 +34,7 @@ private fun RemoteBoard.toUiPost(liked: Boolean, likeCount: Long, commentCount: 
     liked = liked,
     profileUrl = member.profile.absoluteServerUrl(),
     memberEmail = member.email,
+    authorId = member.id,
     bookmarked = bookmarked,
     visibility = visibility,
 )
@@ -59,7 +61,7 @@ internal fun RemoteReply.toUiPostReply(): PostReply = PostReply(
 
 internal fun RemoteAccount.toUiAccount(): Account = Account(
     name = name,
-    type = accountTypeName,
+    type = typeLabel,
     number = account,
     amount = "${amount.groupedDigits()}원",
     detail = interestDetails().joinToString("\n").ifBlank { "자유로운 입출금과 송금" },

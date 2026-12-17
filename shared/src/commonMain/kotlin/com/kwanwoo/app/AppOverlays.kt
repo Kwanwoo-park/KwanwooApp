@@ -47,13 +47,18 @@ import kotlinx.coroutines.launch
 internal fun AppState.MemberDialogs() {
     PostSheets()
     AccountDialogs()
-    dialogs.joinRoomMode?.let { joining ->
-        RoomMembershipDialog(api, joining, { dialogs.joinRoomMode = null }, onComplete = { room ->
-            dialogs.joinRoomMode = null
-            chats.revision++
-            if (room != null) chats.open(room.toUiChatRoom())
-            else message("채팅방을 만들었습니다. 목록에서 선택하세요.")
-        }, onUnauthorized = ::sessionExpired)
+    dialogs.roomAction?.let { action ->
+        RoomMembershipDialog(
+            action = action,
+            onDismiss = { dialogs.roomAction = null },
+            onSubmit = { value ->
+                val room = chats.createOrJoin(action, value)
+                dialogs.roomAction = null
+                if (room != null) chats.open(room)
+                else message("채팅방을 만들었습니다. 목록에서 선택하세요.")
+            },
+            onUnauthorized = ::sessionExpired,
+        )
     }
     dialogs.reportTarget?.let { target ->
         ReportDialog(api, target, onDismiss = { dialogs.reportTarget = null }, onSent = {
@@ -168,7 +173,7 @@ internal fun AppState.CallOverlay(appInForeground: Boolean, notifications: AppNo
             api, activeVoiceCall, onClose = { dialogs.voiceCall = null }, onUnauthorized = ::sessionExpired,
             keepGameSession = (feature as? FeatureRoute.Web)?.page == EmbeddedPage.GAMES,
         )
-    } else if (appInForeground && feature.allowsCallPrompt() && dialogs.reportTarget == null && dialogs.joinRoomMode == null &&
+    } else if (appInForeground && feature.allowsCallPrompt() && dialogs.reportTarget == null && dialogs.roomAction == null &&
         !dialogs.settingsOpen && navigation.postSheet == null && !dialogs.photoEditorOpen && !dialogs.withdrawDialogOpen
     ) {
         notifications.incomingCall?.let { call ->

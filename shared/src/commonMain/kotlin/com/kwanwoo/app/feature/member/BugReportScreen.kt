@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.kwanwoo.app.design.PreferenceSwitch
+import com.kwanwoo.app.deviceInfo
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureField
@@ -21,10 +23,13 @@ import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun BugReportScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun BugReportScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () -> Unit, origin: String = "") {
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
     var screen by remember { mutableStateOf("") }
+    var attach by remember { mutableStateOf(false) }
+    val diagnostic = remember { listOfNotNull(deviceInfo, origin, api.recentFailure).filter { it.isNotBlank() }.joinToString(" · ") }
+    val extra = if (attach) "\n\n[진단] $diagnostic" else ""
     var description by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var sent by remember { mutableStateOf(false) }
@@ -36,7 +41,7 @@ internal fun BugReportScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized
         error = null
         scope.launch {
             try {
-                api.sendBugReport(title, screen, description)
+                api.sendBugReport(title, screen.ifBlank { if (attach) origin else "" }, description + extra)
                 title = ""
                 screen = ""
                 description = ""
@@ -63,10 +68,13 @@ internal fun BugReportScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized
             Text("어떤 순서로 무엇을 했을 때 문제가 발생했나요?", style = MaterialTheme.typography.bodyMedium)
             FeatureField(description, { description = it }, "상세 내용 (${description.length} / 2,000)", 2000, !sending, multiline = true)
             Text("비밀번호, 인증번호 등 민감한 정보는 입력하지 마세요.", style = MaterialTheme.typography.bodySmall)
+            PreferenceSwitch("앱·기기 및 최근 오류 정보 첨부", attach, !sending) { attach = it }
+            if (attach) Text(diagnostic, style = MaterialTheme.typography.bodySmall)
+            if (description.length + extra.length > 2000) Text("진단 정보를 포함해 2,000자까지 보낼 수 있습니다.")
             FeatureError(error)
             Button(
                 onClick = ::submit,
-                enabled = !sending && title.isNotBlank() && description.isNotBlank(),
+                enabled = !sending && description.length + extra.length <= 2000 && title.isNotBlank() && description.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (sending) "보내는 중…" else "신고 보내기") }
         }

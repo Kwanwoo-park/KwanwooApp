@@ -21,6 +21,8 @@ internal class ChatListState(
 ) {
     var rooms by mutableStateOf(emptyList<ChatRoom>())
         private set
+    var preferences by mutableStateOf(emptyMap<String, RoomPreference>())
+        private set
     var adminRooms by mutableStateOf(emptyList<AdminChatRoom>())
         private set
     var current by mutableStateOf<ChatRoom?>(null)
@@ -34,6 +36,7 @@ internal class ChatListState(
     var openingDirect by mutableStateOf(false)
         private set
     var revision by mutableIntStateOf(0)
+        private set
 
     var adminQuery by mutableStateOf("")
         private set
@@ -42,10 +45,14 @@ internal class ChatListState(
     var hasMoreRooms by mutableStateOf(false)
         private set
 
+    fun refresh() {
+        revision++
+    }
+
     fun showAdminRooms(query: String, page: Int) {
         adminQuery = query.trim()
         adminPage = page.coerceAtLeast(0)
-        revision++
+        refresh()
     }
 
     fun clearAdminRooms() {
@@ -67,6 +74,7 @@ internal class ChatListState(
                 hasMoreRooms = result.hasNext
             } else {
                 rooms = api.loadChatRooms().map { it.toUiChatRoom() }
+                preferences = api.roomPreferences().associateBy { it.roomId }
             }
         } catch (exception: Exception) {
             error = exception.requestError("채팅 목록을 불러오지 못했습니다", onUnauthorized)
@@ -81,11 +89,25 @@ internal class ChatListState(
         navigation.openChatRoom()
     }
 
+    suspend fun createOrJoin(action: RoomAction, value: String): ChatRoom? {
+        val room = when (action) {
+            RoomAction.CREATE -> api.createGroupRoom(value, knownRoomIds())
+            RoomAction.JOIN -> api.joinRoom(value)
+        }
+        refresh()
+        return room?.toUiChatRoom()
+    }
+
+    private fun knownRoomIds(): Set<String> = buildSet {
+        rooms.mapTo(this) { it.roomId }
+        adminRooms.mapTo(this) { it.roomId }
+    }
+
     suspend fun openAdmin(roomId: String) {
         try {
             open(api.openAdminRoom(roomId).toUiChatRoom())
         } catch (exception: ApiException) {
-            if (exception.statusCode == 404) revision++
+            if (exception.statusCode == 404) refresh()
             throw exception
         }
     }
@@ -108,6 +130,7 @@ internal class ChatListState(
         api.loadChatRooms().firstOrNull { it.roomId == roomId }?.toUiChatRoom()
 
     fun leave(room: ChatRoom) {
+        api.offline?.remove("chat:" + room.roomId)
         rooms = rooms.filterNot { it.roomId == room.roomId }
         current = null
         sourceMessageId = null

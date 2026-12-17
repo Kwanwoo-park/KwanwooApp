@@ -2,6 +2,7 @@ package com.kwanwoo.app.feature.memo
 
 import com.kwanwoo.app.core.storage.EditorDraftStore
 import com.kwanwoo.app.core.storage.editorDraftKey
+import com.kwanwoo.app.core.storage.readDraft
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -16,6 +17,9 @@ internal data class MemoBackup(
     val unconfirmed: MemoSave?,
 )
 
+internal val MemoBackup.label: String
+    get() = title.ifBlank { content }.lineSequence().first().take(70).ifBlank { "제목 없는 메모" }
+
 // Only the current member and original memo may use this retry record.
 internal class MemoDraft(
     private val store: EditorDraftStore,
@@ -26,30 +30,28 @@ internal class MemoDraft(
     private var key = editorDraftKey(memberId, "memo:" + (id ?: shareId?.let { "share:$it" } ?: "new"))
 
     companion object {
+        fun fromKey(store: EditorDraftStore, owner: Long, key: String): MemoDraft? {
+            val prefix = editorDraftKey(owner, "memo:")
+            if (owner <= 0 || !key.startsWith(prefix)) return null
+            val part = key.removePrefix(prefix)
+            return when {
+                part == "new" -> MemoDraft(store, owner, null)
+                part.startsWith("share:") -> MemoDraft(store, owner, null, part.removePrefix("share:"))
+                else -> part.toLongOrNull()?.takeIf { it > 0 && it.toString() == part }?.let { MemoDraft(store, owner, it) }
+            }
+        }
+
         fun list(store: EditorDraftStore, owner: Long): List<MemoDraft> {
             if (owner <= 0) return emptyList()
-            val prefix = editorDraftKey(owner, "memo:")
-            return store.keys(prefix).sorted().mapNotNull { key ->
-                val part = key.removePrefix(prefix)
-                when {
-                    part == "new" -> MemoDraft(store, owner, null)
-                    part.startsWith("share:") -> MemoDraft(store, owner, null, part.removePrefix("share:"))
-                    else -> part.toLongOrNull()?.let { MemoDraft(store, owner, it) }
-                }
-            }.filter { it.read() != null }
+            return store.keys(editorDraftKey(owner, "memo:")).sorted()
+                .mapNotNull { fromKey(store, owner, it) }
+                .filter { it.read() != null }
         }
     }
 
-    val label: String get() {
-        val data = read() ?: return "메모"
-        return data.title.ifBlank { data.content }.lineSequence().first().take(70).ifBlank { "제목 없는 메모" }
-    }
+    val label: String get() = read()?.label ?: "메모"
 
-    fun read(): MemoBackup? {
-        if (memberId <= 0) return null
-        val raw = store.read(key) ?: return null
-        return runCatching { Json.decodeFromString<MemoBackup>(raw) }.getOrNull()
-    }
+    fun read(): MemoBackup? = if (memberId > 0) store.readDraft(key) else null
 
     fun write(data: MemoBackup?) {
         if (memberId <= 0) return

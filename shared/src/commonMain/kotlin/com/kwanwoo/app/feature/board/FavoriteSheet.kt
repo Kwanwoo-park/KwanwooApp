@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,10 +40,10 @@ import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.design.Avatar
 import com.kwanwoo.app.design.FeatureError
-import com.kwanwoo.app.design.StudyBlue
 import com.kwanwoo.app.feature.member.FollowListEntry
 import com.kwanwoo.app.feature.member.FollowToggle
 import com.kwanwoo.app.ui.requestError
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +57,7 @@ internal fun FavoriteBottomSheet(
     onFollowChanged: (String) -> Unit,
     onUnauthorized: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var members by remember(postId) { mutableStateOf<List<FollowListEntry>>(emptyList()) }
     var isLoading by remember(postId) { mutableStateOf(true) }
     var errorMessage by remember(postId) { mutableStateOf<String?>(null) }
@@ -110,11 +112,13 @@ internal fun FavoriteBottomSheet(
                                 ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Avatar(member.name, Modifier.size(46.dp), StudyBlue, member.profile)
+                                Avatar(member.name, Modifier.size(46.dp), imageUrl = member.profile)
                                 Text(member.name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
                             }
                             if (member.email.isNotBlank() && member.email != viewerEmail) {
-                                FollowToggle(api, member.email, favorite.following, onUnauthorized, onFollowChanged)
+                                FollowToggle(favorite) {
+                                    scope.launch { favorite.toggle(api, onUnauthorized, onFollowChanged) }
+                                }
                             }
                         }
                         HorizontalDivider(modifier = Modifier.padding(start = 76.dp))

@@ -158,7 +158,9 @@ internal class MemoryDrafts(override val photoDirectory: Path? = null) : EditorD
     override fun read(key: String) = values[key]
 
     override fun write(key: String, value: String?) {
-        if (value == null) values.remove(key) else values[key] = value
+        writeDraft(key, value) { name, text ->
+            if (text == null) values.remove(name) else values[name] = text
+        }
     }
 
     override fun clearMember(memberId: Long) {

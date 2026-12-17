@@ -35,6 +35,30 @@ class MemoEditorStateTest {
     private val initial = RemoteMemo(7, "제목", "내용", MemoColor.MINT, false, version = 4)
 
     @Test
+    fun historyAndUnsavedInputCreateIndependentCopiesWithoutEditingTheOriginal() = runTest {
+        MockEngine { error("Unexpected request") }.use { engine ->
+            val editor = MemoEditorState(engine.testApi(), initial, null) {}
+            editor.fields.body.edit { append(" 작성 중") }
+            val comparison = MemoComparison(editor.fields)
+            val previous = MemoSnapshot("이전", "예전 본문", "2026-12-17T10:05:00")
+            comparison.load(MemoHistory(initial.copy(color = MemoColor.ROSE), listOf(previous)))
+            assertEquals("현재 저장본", comparison.label(0))
+            assertEquals("2026-12-17 10:05 · 이전", comparison.label(1))
+            val request = comparison.copyRequest(comparison.entries[1])
+            assertEquals("예전 본문", request.content)
+            assertEquals(MemoColor.ROSE, request.color)
+            assertFalse(request.pinned)
+            assertNull(request.version)
+            assertEquals(request, comparison.copyRequest(previous))
+            val local = comparison.copyRequest(comparison.local)
+            assertEquals("내용 작성 중", local.content)
+            assertTrue(local.creationKey != request.creationKey)
+            assertEquals(initial, editor.saved)
+            assertTrue(editor.dirty)
+        }
+    }
+
+    @Test
     fun interruptedEditSurvivesRestartWithoutCrossingAccountsOrOverwritingNewerVersions() = runTest {
         val store = MemoryDrafts()
         MockEngine { error("Recovery must not write to the server") }.use { engine ->

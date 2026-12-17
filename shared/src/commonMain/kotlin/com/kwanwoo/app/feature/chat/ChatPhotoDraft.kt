@@ -10,6 +10,7 @@ import com.kwanwoo.app.core.storage.MAX_ATTACHMENTS
 import com.kwanwoo.app.core.storage.PhotoAttachment
 import com.kwanwoo.app.core.storage.chatDirectory
 import com.kwanwoo.app.core.storage.editorDraftKey
+import com.kwanwoo.app.core.storage.readDraft
 import com.kwanwoo.app.core.storage.restorePhotos
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -30,7 +31,7 @@ internal class ChatPhotoDraft(
         private set
 
     init {
-        val saved = store.read(key)?.let { runCatching { Json.decodeFromString<SavedPhotos>(it) }.getOrNull() }
+        val saved = store.readDraft<SavedPhotos>(key)
         if (saved != null) {
             items.addAll(saved.files.restorePhotos(directory))
             if (items.size == saved.files.size) uploadId = saved.uploadId

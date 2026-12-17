@@ -1,8 +1,10 @@
 package com.kwanwoo.app
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.navigation.guestAccessible
 import com.kwanwoo.app.core.network.MobileFeature
@@ -43,7 +46,7 @@ import com.kwanwoo.app.ui.rememberDailyQuote
 import kotlinx.coroutines.launch
 
 @Composable
-fun App() {
+fun App(onThemeChanged: (Boolean) -> Unit = {}) {
     val host = rememberMobileHost()
     val scope = rememberCoroutineScope()
     val opener = rememberUrlOpener()
@@ -60,13 +63,15 @@ fun App() {
     LaunchedEffect(app) {
         oauthCallbacks.collect { app.finishOAuth(it.code) }
     }
+    val dark = app.themeMode.isDark(isSystemInDarkTheme())
+    LaunchedEffect(dark) { onThemeChanged(dark) }
     key(app.views) {
-        app.Session(foreground)
+        app.Session(foreground, dark)
     }
 }
 
 @Composable
-private fun AppState.Session(foreground: Boolean) {
+private fun AppState.Session(foreground: Boolean, dark: Boolean) {
     val callAlerts = rememberCallAlerts()
     val requestPush = rememberPushPermission()
     val notifications = rememberNotifications(
@@ -76,14 +81,16 @@ private fun AppState.Session(foreground: Boolean) {
     ShareEffects(foreground)
     PushEffects(foreground, notifications)
 
-    KwanwooTheme(darkTheme = themeMode.isDark(isSystemInDarkTheme())) {
-        Box(Modifier.fillMaxSize()) {
-            Content(foreground, notifications)
-            if (loggedIn) {
-                MemberDialogs()
-                CallOverlay(foreground, notifications)
-                Banner(foreground, notifications, Modifier.align(Alignment.TopCenter))
-                if (dialogs.settingsOpen) Settings(callAlerts, requestPush)
+    KwanwooTheme(darkTheme = dark) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            PrivacyGate(foreground) {
+                Content(foreground, notifications)
+                if (loggedIn) {
+                    MemberDialogs()
+                    CallOverlay(foreground, notifications)
+                    Banner(foreground, notifications, Modifier.align(Alignment.TopCenter))
+                    if (dialogs.settingsOpen) Settings(callAlerts, requestPush)
+                }
             }
         }
     }
@@ -124,8 +131,12 @@ private fun AppState.NavigationBar(unread: Int) {
 
 internal fun AppState.boardActions() = BoardActions(
     viewerEmail = currentMember?.email,
-    onLike = boards::toggleLike,
+    onLikeChange = boards::setLiked,
     onBookmark = boards::toggleBookmark,
+    onReact = if (MobileFeature.STUDIO.key in api.serverFeatures.value && currentMember != null) ({ post ->
+        features.add(FeatureRoute.Studio(StudioTab.REACTIONS, target = "board/${post.id}",
+            author = if (post.memberEmail == currentMember?.email) 0 else post.authorId))
+    }) else null,
     onSaveTask = { dialogs.taskBoardId = it },
     onShare = { dialogs.shareBoardId = it },
     onComments = { boards.openComments(it) },

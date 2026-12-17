@@ -18,6 +18,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kwanwoo.app.core.network.expiredStudyCookie
@@ -47,6 +49,8 @@ internal actual fun EmbeddedStudyContent(
     page: EmbeddedPage, address: String, token: String?, callbacks: SiteCallbacks, modifier: Modifier,
 ) {
     val actions by rememberUpdatedState(callbacks)
+    val background = MaterialTheme.colorScheme.background.toArgb()
+    var appliedDark by remember { mutableStateOf<Boolean?>(null) }
     var released by remember { mutableStateOf(false) }
     var requestedToken by remember { mutableStateOf(token) }
     var fullScreen by remember { mutableStateOf<Dialog?>(null) }
@@ -87,8 +91,9 @@ internal actual fun EmbeddedStudyContent(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         if (released) return
-                        if (page == EmbeddedPage.PORTFOLIO && url?.let(page::permits) == true) {
-                            view.evaluateJavascript(savePdfScript, null)
+                        if (url?.let(page::permits) == true) {
+                            view.evaluateJavascript(actions.themeScript(), null)
+                            if (page == EmbeddedPage.PORTFOLIO) view.evaluateJavascript(savePdfScript, null)
                         }
                         actions.onLoading(false)
                     }
@@ -182,6 +187,11 @@ internal actual fun EmbeddedStudyContent(
             }
         },
         update = { view ->
+            if (appliedDark != callbacks.darkTheme) {
+                appliedDark = callbacks.darkTheme
+                view.setBackgroundColor(background)
+                if (view.url?.let(page::permits) == true) view.evaluateJavascript(callbacks.themeScript(), null)
+            }
             if (token != null && token != requestedToken) {
                 requestedToken = token
                 CookieManager.getInstance().setCookie(KwanwooApi.BASE_URL, studyAccessCookie(token)) { installed ->

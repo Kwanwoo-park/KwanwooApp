@@ -18,7 +18,7 @@
             android:paddingStart="0dp"
             android:paddingEnd="6dp"
             android:text="@string/widget_today"
-            android:textColor="#172554" />
+            android:textColor="@color/widget_today" />
 
         <TextView
             android:id="@+id/overdue"
@@ -26,7 +26,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="0dp"
             android:text="@string/widget_overdue"
-            android:textColor="#842F24" />
+            android:textColor="@color/widget_overdue" />
     </LinearLayout>
 
     <TextView
@@ -34,6 +34,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
-        android:textColor="#475569"
+        android:textColor="@color/widget_updated"
         android:textSize="11sp" />
 </RelativeLayout>

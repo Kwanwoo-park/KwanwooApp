@@ -169,7 +169,8 @@ internal sealed interface NotificationDestination {
     data object Followers : NotificationDestination
     data object TodoReminder : NotificationDestination
     data class Post(val id: Long, val showComments: Boolean, val commentId: Long? = null, val replyId: Long? = null) : NotificationDestination
-    data class Chat(val roomId: String) : NotificationDestination
+    data class Todo(val id: Long) : NotificationDestination
+    data class Chat(val roomId: String, val messageId: String? = null) : NotificationDestination
     data class Account(val number: String) : NotificationDestination
     data class Admin(val path: String) : NotificationDestination
 }
@@ -197,11 +198,12 @@ internal fun RemoteNotification.destination(): NotificationDestination? {
         "CHAT", "CALL" -> {
             val roomId = target.takeIf(roomIdPattern::matches)
                 ?: secureStudyUrl(target)?.takeIf { it.encodedPath == "/chat/chatRoom" }?.parameters?.get("roomId")
-            roomId?.takeIf(roomIdPattern::matches)?.let { NotificationDestination.Chat(it) }
+            roomId?.takeIf(roomIdPattern::matches)?.let { NotificationDestination.Chat(it, targetId?.takeIf(roomIdPattern::matches)) }
         }
         "TRAN" -> target.takeIf(String::isNotBlank)?.let { NotificationDestination.Account(it) }
         "ADMIN" -> {
-            if (isTodoReminder()) return NotificationDestination.TodoReminder
+            if (isTodoReminder()) return targetId?.toLongOrNull()?.takeIf { it > 0 }?.let { NotificationDestination.Todo(it) }
+                ?: NotificationDestination.TodoReminder
             val address = secureStudyUrl(target) ?: return null
             val path = address.encodedPath
             val adminCase = path in setOf("/admin/report", "/admin/appeal") ||

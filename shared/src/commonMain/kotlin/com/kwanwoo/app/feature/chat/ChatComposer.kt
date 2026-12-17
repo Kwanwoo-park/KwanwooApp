@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.core.storage.EditorDraftStore
 import com.kwanwoo.app.core.storage.editorDraftKey
+import com.kwanwoo.app.core.storage.readDraft
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -14,7 +15,7 @@ internal data class ChatInput(val text: String = "", val replyId: String? = null
 internal class ChatComposer(private val store: EditorDraftStore, memberId: Long, roomId: String) {
     val attachments = ChatPhotoDraft(store, memberId, roomId)
     private val key = editorDraftKey(memberId, "chat:$roomId")
-    var value by mutableStateOf(store.read(key)?.let { runCatching { Json.decodeFromString<ChatInput>(it) }.getOrNull() } ?: ChatInput())
+    var value by mutableStateOf(store.readDraft<ChatInput>(key) ?: ChatInput())
         private set
 
     fun update(input: ChatInput) {

@@ -50,10 +50,15 @@ internal suspend fun KwanwooApi.followsMember(viewer: String, target: String): B
     }
 }
 
-internal suspend fun KwanwooApi.setFollowing(email: String, following: Boolean) {
-    authorizedRequest("/api/follow", if (following) HttpMethod.Post else HttpMethod.Delete) {
+@Serializable
+private data class FollowResponse(val result: Long, val following: Boolean? = null, val message: String? = null)
+
+internal suspend fun KwanwooApi.setFollowing(email: String, following: Boolean): Boolean {
+    val confirmed = authorizedRequest("/api/follow", if (following) HttpMethod.Post else HttpMethod.Delete) {
         setBody(FollowRequest(email))
-    }
+    }.body<FollowResponse>()
+    if (confirmed.result <= 0) throw ApiException(confirmed.message ?: "팔로우 상태를 변경하지 못했습니다", result = confirmed.result)
+    return confirmed.following ?: following
 }
 
 @Serializable

@@ -57,6 +57,8 @@ class KwanwooApi(
         const val BASE_URL = SERVER_BASE_URL
     }
 
+    internal var offline: OfflineLibrary? = null
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -111,6 +113,7 @@ class KwanwooApi(
         }
     }
     private val session = ApiSession(tokenStore, client)
+    internal val recentFailure get() = session.recentFailure
     internal val chatSendWindow: ChatSendWindow get() = session.chatSendWindow
 
     suspend fun login(email: String, password: String): RemoteMember =
@@ -137,10 +140,25 @@ class KwanwooApi(
     internal suspend fun endSession(path: String, method: HttpMethod, configure: HttpRequestBuilder.() -> Unit = {}) =
         session.endSession(path, method, configure)
 
-    suspend fun loadPosts(cursor: Int = 0, limit: Int = 20): BoardLoadResponse = authorizedGet(
-        path = "/api/board/load",
-        parameters = mapOf("cursor" to cursor.toString(), "limit" to limit.toString()),
-    ).body()
+    suspend fun loadPosts(cursor: Int = 0, limit: Int = 20, before: String? = null): BoardLoadResponse =
+        boardPage("/api/board/load", cursor, limit, before)
+
+    suspend fun loadMemberPosts(
+        email: String, cursor: Int = 0, limit: Int = 100, before: String? = null,
+    ): BoardLoadResponse = boardPage("/api/board/member/detail", cursor, limit, before, email)
+
+    private suspend fun boardPage(
+        path: String, cursor: Int, limit: Int, before: String?, email: String? = null,
+    ): BoardLoadResponse {
+        val page = authorizedRequest(path, retryBurst = true) {
+            parameter("cursor", cursor)
+            parameter("limit", limit)
+            email?.let { parameter("email", it) }
+            if (cursor > 0 && !before.isNullOrBlank()) parameter("before", before)
+        }.body<BoardLoadResponse>()
+        if (page.result <= 0) throw ApiException(page.message ?: "게시글 목록을 불러오지 못했습니다", result = page.result)
+        return page
+    }
 
     internal suspend fun searchPosts(query: String, savedOnly: Boolean, cursor: Int): BoardLoadResponse =
         authorizedGet("/api/board/search", mapOf(
@@ -149,15 +167,6 @@ class KwanwooApi(
             "cursor" to cursor.toString(),
             "limit" to "10",
         )).body()
-
-    suspend fun loadMemberPosts(email: String, cursor: Int = 0, limit: Int = 100): BoardLoadResponse = authorizedGet(
-        path = "/api/board/member/detail",
-        parameters = mapOf(
-            "email" to email,
-            "cursor" to cursor.toString(),
-            "limit" to limit.toString(),
-        ),
-    ).body()
 
     suspend fun loadPost(id: Long): BoardDetailResponse =
         authorizedGet("/api/board/detail", mapOf("id" to id.toString())).body()
@@ -272,12 +281,14 @@ class KwanwooApi(
         authorizedRequest("/api/board/view/delete", HttpMethod.Delete) { parameter("id", id) }
     }
 
-    suspend fun likePost(id: Long) {
-        authorizedRequest("/api/favorite/like", HttpMethod.Post) { parameter("id", id) }
-    }
+    suspend fun likePost(id: Long): LikeResponse = changeLike(id, "/api/favorite/like", HttpMethod.Post)
 
-    suspend fun unlikePost(id: Long) {
-        authorizedRequest("/api/favorite/delete", HttpMethod.Delete) { parameter("id", id) }
+    suspend fun unlikePost(id: Long): LikeResponse = changeLike(id, "/api/favorite/delete", HttpMethod.Delete)
+
+    private suspend fun changeLike(id: Long, path: String, method: HttpMethod): LikeResponse {
+        val confirmed = authorizedRequest(path, method) { parameter("id", id) }.body<LikeResponse>()
+        if (confirmed.result <= 0) throw ApiException(confirmed.message ?: "좋아요를 변경하지 못했습니다", result = confirmed.result)
+        return confirmed
     }
 
     internal suspend fun withChatSocket(block: suspend DefaultClientWebSocketSession.() -> Unit) {
@@ -395,8 +406,9 @@ class KwanwooApi(
     internal suspend fun authorizedRequest(
         path: String,
         method: HttpMethod = HttpMethod.Get,
+        retryBurst: Boolean = false,
         configure: HttpRequestBuilder.() -> Unit = {},
-    ): HttpResponse = session.execute { token ->
+    ): HttpResponse = session.execute(retryBurst = retryBurst && method == HttpMethod.Get) { token ->
         client.request(path) {
             this.method = method
             bearerAuth(token)

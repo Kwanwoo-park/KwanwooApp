@@ -2,6 +2,7 @@ package com.kwanwoo.app.feature.board
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -83,7 +85,7 @@ import kotlinx.coroutines.launch
 
 internal class BoardActions(
     val viewerEmail: String?,
-    val onLike: (Long) -> Unit,
+    val onLikeChange: (Long, Boolean) -> Unit,
     val onBookmark: (Long) -> Unit,
     val onSaveTask: (Long) -> Unit,
     val onShare: (Long) -> Unit,
@@ -92,6 +94,7 @@ internal class BoardActions(
     val onOpen: (Long) -> Unit,
     val onAuthorClick: (Post) -> Unit,
     val onReport: (Post) -> Unit,
+    val onReact: ((Post) -> Unit)? = null,
 )
 
 @Composable
@@ -239,7 +242,10 @@ private fun PostCard(
                 ) {
                     HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                         PostImage(
-                            post.images[page], "게시글 이미지 ${page + 1}", Modifier.fillMaxSize(),
+                            post.images[page], "게시글 이미지 ${page + 1}",
+                            Modifier.fillMaxSize().pointerInput(post.id) {
+                                detectTapGestures(onDoubleTap = { actions.onLikeChange(post.id, true) })
+                            },
                             contentScale = ContentScale.Inside,
                         )
                     }
@@ -256,11 +262,11 @@ private fun PostCard(
             }
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 FlowRow(modifier = Modifier.fillMaxWidth()) {
-                    IconButton(onClick = { actions.onLike(post.id) }) {
+                    IconButton(onClick = { actions.onLikeChange(post.id, !post.liked) }) {
                         Icon(
                             if (post.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            "좋아요",
-                            tint = if (post.liked) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurface,
+                            if (post.liked) "좋아요 취소" else "좋아요",
+                            tint = if (post.liked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                         )
                     }
                     IconButton(onClick = { actions.onComments(post.id) }) { Icon(Icons.Outlined.ChatBubbleOutline, "댓글") }
@@ -276,6 +282,9 @@ private fun PostCard(
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { actions.onReport(post) }) { Text("신고", color = MaterialTheme.colorScheme.error) }
                     }
+                }
+                actions.onReact?.let { react ->
+                    TextButton(onClick = { react(post) }) { Text("☺ 반응 · 더 보기") }
                 }
                 Text(
                     "좋아요 ${post.likeCount}개",

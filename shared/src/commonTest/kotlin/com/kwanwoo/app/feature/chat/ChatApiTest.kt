@@ -1,11 +1,13 @@
 package com.kwanwoo.app.feature.chat
 
+import com.kwanwoo.app.core.navigation.AppNavigation
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.studyAccessCookie
 import com.kwanwoo.app.core.network.studyHost
 import com.kwanwoo.app.data.BoardPreview
 import com.kwanwoo.app.data.MemoryTokens
 import com.kwanwoo.app.data.PushToken
+import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.SendChatMessageRequest
 import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.data.registerPush
@@ -189,6 +191,87 @@ class ChatApiTest {
             HttpMethod.Get to "/api/chat/rooms",
             HttpMethod.Put to "/api/chat/rooms/removed/membership",
         ), calls)
+    }
+
+    @Test
+    fun roomInputsRespectTheAction() {
+        assertNull(RoomAction.CREATE.parse("   "))
+        assertEquals("스터디 모임", RoomAction.CREATE.parse("  스터디 모임  "))
+        assertNull(RoomAction.JOIN.parse("스터디 모임"))
+        assertNull(RoomAction.JOIN.parse("https://example.invalid/chat/chatRoom?roomId=room-1"))
+        assertEquals("room-1", RoomAction.JOIN.parse(chatRoomWebUrl("room-1")))
+    }
+
+    @Test
+    fun groupCreationUsesThePublicId() = runTest {
+        val id = "4acd2014-cd5c-4212-b691-c1cb083ae558"
+        MockEngine { request ->
+            assertEquals("/api/chat/createRoom", request.url.encodedPath)
+            assertEquals(HttpMethod.Post, request.method)
+            respond("""{"result":17,"roomId":"$id"}""", headers = jsonHeaders)
+        }.use { engine ->
+            val chats = ChatListState(engine.testApi(), AppNavigation()) { error("Unexpected sign-out") }
+            val room = chats.createOrJoin(RoomAction.CREATE, "모임")
+            assertEquals(id, room?.roomId)
+            assertEquals("모임", room?.name)
+            assertEquals(1, chats.revision)
+            assertEquals(1, engine.requestHistory.size)
+        }
+    }
+
+    @Test
+    fun legacyCreationExcludesKnownRooms() = runTest {
+        var creates = 0
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("""{"features":["adminRoomPages"]}""", headers = jsonHeaders)
+                "/api/admin/chat/rooms" -> respond(
+                    """{"rooms":[{"roomId":"older","name":"모임","participantCount":1}]}""",
+                    headers = jsonHeaders,
+                )
+                "/api/chat/createRoom" -> {
+                    creates++
+                    respond("""{"result":7}""", headers = jsonHeaders)
+                }
+                "/api/chat/rooms" -> respond("""{"result":1,"list":[
+                    {"roomId":"older","name":"모임"},{"roomId":"new","name":"모임"}
+                ]}""", headers = jsonHeaders)
+                else -> error("Unexpected URL " + request.url)
+            }
+        }.use { engine ->
+            val chats = ChatListState(engine.testApi(), AppNavigation()) { error("Unexpected sign-out") }
+            chats.load(RemoteMember(role = "ADMIN")) { error("Member already loaded") }
+            assertEquals("new", chats.createOrJoin(RoomAction.CREATE, "모임")?.roomId)
+            chats.clearAdminRooms()
+            assertNull(chats.createOrJoin(RoomAction.CREATE, "모임"))
+            assertEquals(2, chats.revision)
+            assertEquals(2, creates)
+        }
+    }
+
+    @Test
+    fun joiningRefreshesOnlyAfterSuccess() = runTest {
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/chat/rooms/missing/membership" -> respond("", HttpStatusCode.NotFound)
+                "/api/chat/rooms/room-1/membership" -> {
+                    assertEquals(HttpMethod.Put, request.method)
+                    respond("", HttpStatusCode.NoContent)
+                }
+                "/api/chat/rooms/room-1/details" -> respond(
+                    """{"roomId":"room-1","name":"참여한 방","participants":[]}""",
+                    headers = jsonHeaders,
+                )
+                else -> error("Unexpected URL " + request.url)
+            }
+        }.use { engine ->
+            val chats = ChatListState(engine.testApi(), AppNavigation()) { error("Unexpected sign-out") }
+            assertFailsWith<ApiException> { chats.createOrJoin(RoomAction.JOIN, "missing") }
+            assertEquals(0, chats.revision)
+            val room = chats.createOrJoin(RoomAction.JOIN, "room-1")
+            assertEquals("room-1", room?.roomId)
+            assertEquals(1, chats.revision)
+        }
     }
 
     @Test

@@ -18,10 +18,12 @@ import io.ktor.client.request.post
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlin.time.Clock
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -38,6 +40,7 @@ internal class ApiSession(
         private set
 
     suspend fun start(login: LoginResponse) = mutex.withLock {
+        recentFailure = null
         version++
         chatSendWindow = ChatSendWindow()
         tokenStore.save(AuthTokens(login.accessToken, login.refreshToken))
@@ -69,6 +72,9 @@ internal class ApiSession(
     }
 
     suspend fun revision(): Long = mutex.withLock { version }
+
+    var recentFailure: String? = null
+        private set
 
     suspend fun inSession(expected: Long, action: () -> Unit) = mutex.withLock {
         val active = version == expected && tokenStore.hasSession()
@@ -115,14 +121,31 @@ internal class ApiSession(
         }
     }
 
-    suspend fun execute(allowRedirect: Boolean = false, request: suspend (String) -> HttpResponse): HttpResponse {
+    suspend fun execute(
+        allowRedirect: Boolean = false,
+        retryBurst: Boolean = false,
+        request: suspend (String) -> HttpResponse,
+    ): HttpResponse {
         var auth = validToken()
-        var response = request(auth.token)
+        var canRetry = retryBurst
+        suspend fun send(): HttpResponse {
+            val response = request(auth.token)
+            if (!canRetry || response.status != HttpStatusCode.TooManyRequests ||
+                response.headers[HttpHeaders.RetryAfter] != "1") return response
+
+            // The web reader retries this short limit once, even if the access token needs refreshing.
+            canRetry = false
+            delay(1_000)
+            mutex.withLock { checkVersion(auth.version) }
+            return request(auth.token)
+        }
+
+        var response = send()
         if (response.status == HttpStatusCode.Unauthorized) {
             val refreshed = refresh(auth)
             if (refreshed != null) {
                 auth = refreshed
-                response = request(auth.token)
+                response = send()
             }
         }
         mutex.withLock {
@@ -132,7 +155,11 @@ internal class ApiSession(
             }
         }
         val redirect = allowRedirect && response.status.value in 300..399
-        if (!response.status.isSuccessful() && !redirect) throw response.toApiException()
+        if (!response.status.isSuccessful() && !redirect) {
+            val trace = response.headers["X-Study-Request"]?.takeIf { it.matches(Regex("[a-f0-9-]{36}")) }
+            recentFailure = listOfNotNull("HTTP " + response.status.value, trace).joinToString(" · ")
+            throw response.toApiException()
+        }
         return response
     }
 

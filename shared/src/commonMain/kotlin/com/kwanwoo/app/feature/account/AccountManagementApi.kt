@@ -2,7 +2,6 @@ package com.kwanwoo.app.feature.account
 
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.RemoteAccount
 import com.kwanwoo.app.data.ResultResponse
 import io.ktor.client.call.body
 import io.ktor.client.request.parameter
@@ -82,23 +81,4 @@ internal suspend fun KwanwooApi.cancelTransaction(id: Long): ResultResponse =
 private fun ResultResponse.requireSuccess(): ResultResponse {
     if (result <= 0) throw ApiException(message ?: "계좌 요청을 완료하지 못했습니다")
     return this
-}
-
-internal fun RemoteAccount.interestDetails(): List<String> = buildList {
-    if (accountType == "DEPOSIT_WITHDRAWAL") return@buildList
-    add("연 $annualRatePercent%")
-    maturityAt?.let { add("만기 ${it.take(10)}") }
-    estimatedInterest?.let {
-        val label = if (accountStatus == "TERMINATED") "지급 이자" else "예상 이자"
-        add("$label ${it.groupedDigits()}원")
-    }
-    if (accountType == "INSTALLMENT_SAVINGS") {
-        monthlySavingsDay?.let { day ->
-            val amountLabel = monthlySavingsAmount?.let { " ${it.groupedDigits()}원" }.orEmpty()
-            add("매월 ${day}일 자동이체$amountLabel")
-        }
-        savingsSource?.let { add("자동이체 출금 계좌 $it") }
-        nextPaymentDate?.let { add("다음 납입일 $it") }
-    }
-    maturityMonths?.takeIf { accountType == "TIME_DEPOSIT" }?.let { add("약정 기간 ${it}개월") }
 }

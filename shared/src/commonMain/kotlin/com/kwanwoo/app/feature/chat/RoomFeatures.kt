@@ -37,10 +37,10 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.core.network.absoluteServerUrl
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.RemoteChatRoom
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.design.Avatar
 import com.kwanwoo.app.design.ConfirmAction
+import com.kwanwoo.app.design.FeatureChoice
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.design.FeatureForm
@@ -49,63 +49,62 @@ import com.kwanwoo.app.design.FeaturePage
 import com.kwanwoo.app.design.FeaturePager
 import com.kwanwoo.app.design.FeaturePagerState
 import com.kwanwoo.app.design.PreferenceSwitch
-import com.kwanwoo.app.feature.member.FeatureChoice
 import com.kwanwoo.app.ui.PushOptionSwitch
 import com.kwanwoo.app.ui.requestError
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+internal enum class RoomAction(
+    val title: String,
+    val fieldLabel: String,
+    val limit: Int,
+    val confirmLabel: String,
+    val errorMessage: String,
+) {
+    CREATE("단체 채팅방 만들기", "채팅방 이름", 80, "만들기", "채팅방을 만들지 못했습니다"),
+    JOIN("채팅방 참여", "초대 링크 또는 방 코드", 2048, "참여", "채팅방에 참여하지 못했습니다");
+
+    fun parse(input: String): String? = when (this) {
+        CREATE -> input.trim().takeIf { it.isNotEmpty() }
+        JOIN -> roomIdFromInvite(input)
+    }
+}
 
 @Composable
 internal fun RoomMembershipDialog(
-    api: KwanwooApi, joining: Boolean, onDismiss: () -> Unit,
-    onComplete: (RemoteChatRoom?) -> Unit, onUnauthorized: () -> Unit,
+    action: RoomAction,
+    onDismiss: () -> Unit,
+    onSubmit: suspend (String) -> Unit,
+    onUnauthorized: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var input by remember(joining) { mutableStateOf("") }
-    var busy by remember(joining) { mutableStateOf(false) }
-    var error by remember(joining) { mutableStateOf<String?>(null) }
-    val roomId = if (joining) roomIdFromInvite(input) else null
-    val valid = if (joining) roomId != null else input.isNotBlank()
+    var input by remember(action) { mutableStateOf("") }
+    var busy by remember(action) { mutableStateOf(false) }
+    var error by remember(action) { mutableStateOf<String?>(null) }
+    val value = action.parse(input)
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (joining) "채팅방 참여" else "단체 채팅방 만들기") },
+        title = { Text(action.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FeatureField(input, { input = it }, if (joining) "초대 링크 또는 방 코드" else "채팅방 이름", if (joining) 2048 else 80, !busy)
+                FeatureField(input, { input = it }, action.fieldLabel, action.limit, !busy)
                 FeatureError(error)
             }
         },
         confirmButton = {
-            TextButton(enabled = valid && !busy, onClick = {
-                if (valid && !busy) scope.launch {
-                    busy = true
+            TextButton(enabled = value != null && !busy, onClick = {
+                if (value == null || busy) return@TextButton
+                busy = true
+                scope.launch {
                     error = null
                     try {
-                        val room = if (joining && roomId != null) {
-                            api.joinRoom(roomId)
-                        } else {
-                            val name = input.trim()
-                            val before = api.loadChatRooms().mapTo(mutableSetOf()) { it.roomId }
-                            val created = api.createGroupChat(name)
-                            // Older servers return a database ID. Identify the newly visible room without confusing it with an existing one.
-                            try {
-                                val rooms = api.loadChatRooms()
-                                if (created.roomId != null) rooms.firstOrNull { it.roomId == created.roomId }
-                                else rooms.singleOrNull { it.roomId !in before && it.name == name }
-                            } catch (exception: CancellationException) {
-                                throw exception
-                            } catch (_: Exception) {
-                                null
-                            }
-                        }
-                        onComplete(room)
+                        onSubmit(value)
                     } catch (exception: Exception) {
-                        error = exception.requestError(if (joining) "채팅방에 참여하지 못했습니다" else "채팅방을 만들지 못했습니다", onUnauthorized)
+                        error = exception.requestError(action.errorMessage, onUnauthorized)
                     } finally {
                         busy = false
                     }
                 }
-            }) { Text(if (busy) "처리 중…" else if (joining) "참여" else "만들기") }
+            }) { Text(if (busy) "처리 중…" else action.confirmLabel) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("취소") } },
     )

@@ -14,6 +14,7 @@ import com.kwanwoo.app.core.storage.cachePhoto
 import com.kwanwoo.app.core.storage.clearBoardDraftFiles
 import com.kwanwoo.app.core.storage.collectPhotos
 import com.kwanwoo.app.core.storage.editorDraftKey
+import com.kwanwoo.app.core.storage.readDraft
 import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.core.storage.restorePhotos
 import kotlin.uuid.Uuid
@@ -24,7 +25,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-private data class BoardSubmission(val id: String, val text: EditorText, val files: List<String>)
+private data class BoardSubmission(val id: String, val text: EditorText, val files: List<String>, val destination: String = "live")
 
 @Serializable
 private data class SavedBoardDraft(val photos: List<DraftPhoto>, val submission: BoardSubmission? = null, val lastShare: String? = null)
@@ -32,7 +33,7 @@ private data class SavedBoardDraft(val photos: List<DraftPhoto>, val submission:
 internal class BoardDraft(private val store: EditorDraftStore, private val memberId: Long) {
     val directory = store.boardDirectory(memberId)
     private val key = editorDraftKey(memberId, "board-photos")
-    private val saved = store.read(key)?.let { runCatching { Json.decodeFromString<SavedBoardDraft>(it) }.getOrNull() }
+    private val saved = store.readDraft<SavedBoardDraft>(key)
     private var lastShare = saved?.lastShare
     private var pending = saved?.submission
     private val attachments = mutableStateListOf<PhotoAttachment>().apply {
@@ -65,10 +66,10 @@ internal class BoardDraft(private val store: EditorDraftStore, private val membe
         }
     }
 
-    fun submissionId(text: EditorText): String {
+    fun submissionId(text: EditorText, destination: String = "live"): String {
         val filenames = photos.map(PhotoAttachment::filename)
-        val request = pending?.takeIf { it.text == text && it.files == filenames }
-            ?: BoardSubmission(Uuid.random().toString(), text, filenames)
+        val request = pending?.takeIf { it.text == text && it.files == filenames && it.destination == destination }
+            ?: BoardSubmission(Uuid.random().toString(), text, filenames, destination)
         pending = request
         persist()
         return request.id

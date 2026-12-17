@@ -66,6 +66,8 @@ data class BoardLoadResponse(
     val comment_count: Map<String, Long> = emptyMap(),
     val bookmarkedIds: Set<Long> = emptySet(),
     val totalCount: Long? = null,
+    val nextBefore: String? = null,
+    val message: String? = null,
 )
 
 @Serializable
@@ -80,6 +82,14 @@ data class BoardDetailResponse(
     val comment_count: Long = 0,
     val previous: Long = 0,
     val next: Long = 0,
+)
+
+@Serializable
+data class LikeResponse(
+    val result: Long,
+    val liked: Boolean? = null,
+    val count: Long? = null,
+    val message: String? = null,
 )
 
 @Serializable
@@ -137,7 +147,7 @@ data class RemoteAccount(
     val amount: Long = 0,
     val name: String = "",
     val accountType: String = "DEPOSIT_WITHDRAWAL",
-    val accountTypeName: String = "입출금",
+    val accountTypeName: String = "",
     val accountStatus: String = "ACTIVE",
     @SerialName("annualInterestRatePercent") val annualRatePercent: Double = 0.0,
     val maturityAt: String? = null,
@@ -147,6 +157,8 @@ data class RemoteAccount(
     @SerialName("nextSavingsPaymentDate") val nextPaymentDate: String? = null,
     val maturityMonths: Int? = null,
     val estimatedInterest: Long? = null,
+    val outgoingTransferAllowed: Boolean? = null,
+    val depositAllowed: Boolean? = null,
 )
 
 @Serializable
@@ -236,6 +248,7 @@ data class RemoteNotification(
     val url: String? = null,
     val registerTime: String = "",
     val updateTime: String? = null,
+    val targetId: String? = null,
     val commentId: Long? = null,
     val replyId: Long? = null,
 )

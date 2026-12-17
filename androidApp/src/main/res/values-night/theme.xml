@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#111827</item>
+    </style>
+    <color name="widget_background">#1F2937</color>
+    <color name="widget_today">#DBEAFE</color>
+    <color name="widget_overdue">#FCA5A5</color>
+    <color name="widget_updated">#CBD5E1</color>
+</resources>

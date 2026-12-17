@@ -35,3 +35,6 @@ internal fun androidHost(context: Context): MobileHost {
 internal actual fun rememberMobileHost() = androidHost(LocalContext.current)
 
 suspend fun refreshAndroidWidget(context: Context) = androidHost(context).refreshWidget()
+
+suspend fun respondAndroid(context: Context, id: String, action: String, text: String?): Boolean =
+    androidHost(context).respondToPush(id, action, text)

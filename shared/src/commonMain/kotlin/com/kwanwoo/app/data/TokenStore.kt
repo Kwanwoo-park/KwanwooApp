@@ -15,6 +15,7 @@ interface TokenStore {
 }
 
 internal class VaultTokenStore(private val vault: KVault) : TokenStore {
+    val offline by lazy { OfflineLibrary(vault) }
     override fun accessToken(): String? = vault.string(ACCESS_TOKEN)
     override fun refreshToken(): String? = vault.string(REFRESH_TOKEN)
 
@@ -24,6 +25,7 @@ internal class VaultTokenStore(private val vault: KVault) : TokenStore {
     }
 
     override fun clear() {
+        offline.clear()
         vault.deleteObject(ACCESS_TOKEN)
         vault.deleteObject(REFRESH_TOKEN)
     }

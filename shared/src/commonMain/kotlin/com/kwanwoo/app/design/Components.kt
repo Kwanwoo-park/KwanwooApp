@@ -82,20 +82,19 @@ fun AppHeader(
 fun Avatar(
     name: String,
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.primary,
     imageUrl: String? = null,
 ) {
     val photo = imageUrl.orEmpty().profileImageUrl()
     var loaded by remember(photo) { mutableStateOf(false) }
 
     Box(
-        modifier = modifier.clip(CircleShape).background(color, CircleShape),
+        modifier = modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         if (!loaded) {
             Text(
                 text = name.take(1),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
             )
@@ -153,7 +152,7 @@ fun BottomNavigation(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             shape = RoundedCornerShape(999.dp),
             shadowElevation = 12.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
@@ -183,7 +182,7 @@ fun BottomNavigation(
                                 modifier = Modifier.align(Alignment.TopEnd).size(17.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(if (unreadNotifications > 99) "99+" else unreadNotifications.toString(), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (unreadNotifications > 99) "99+" else unreadNotifications.toString(), color = MaterialTheme.colorScheme.onError, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

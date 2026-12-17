@@ -41,6 +41,7 @@ import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.loadMemberContact
 import com.kwanwoo.app.design.AttachmentPreviews
 import com.kwanwoo.app.design.Avatar
+import com.kwanwoo.app.design.FeatureChoice
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.design.FeatureForm

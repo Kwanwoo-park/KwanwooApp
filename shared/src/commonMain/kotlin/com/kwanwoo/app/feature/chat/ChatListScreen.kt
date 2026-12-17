@@ -40,7 +40,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -51,7 +50,6 @@ import androidx.compose.ui.unit.sp
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.Avatar
 import com.kwanwoo.app.design.FeatureError
-import com.kwanwoo.app.design.StudyBlue
 import com.kwanwoo.app.ui.model.ChatRoom
 import kotlinx.coroutines.launch
 
@@ -69,20 +67,38 @@ internal fun ChatListScreen(
     onRefresh: () -> Unit,
     onOpenRoom: (ChatRoom) -> Unit,
     onOpenAdminRoom: suspend (String) -> Unit,
-    onCreateRoom: () -> Unit,
-    onJoinRoom: () -> Unit,
+    onRoomAction: (RoomAction) -> Unit,
+    preferences: Map<String, RoomPreference>,
+    onManage: (() -> Unit)?,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var archived by remember { mutableStateOf(false) }
+    val visible = rooms.filter { (preferences[it.roomId]?.placement == "ARCHIVED") == archived }
+        .sortedByDescending { preferences[it.roomId]?.placement == "PINNED" }
     Column(Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface)) {
-        AppHeader(if (adminRooms == null) "채팅" else "채팅방 목록", trailing = {
+        AppHeader(if (adminRooms != null) "채팅방 목록" else if (archived) "보관된 채팅" else "채팅", trailing = {
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "채팅 메뉴") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     if (adminRooms != null) {
                         DropdownMenuItem(text = { Text("새로고침") }, onClick = { menuOpen = false; onRefresh() })
                     }
-                    DropdownMenuItem(text = { Text("단체 채팅방 만들기") }, onClick = { menuOpen = false; onCreateRoom() })
-                    DropdownMenuItem(text = { Text("채팅방 참여") }, onClick = { menuOpen = false; onJoinRoom() })
+                    if (onManage != null) {
+                        DropdownMenuItem(text = { Text("채팅 관리 · 예약") }, onClick = {
+                            menuOpen = false
+                            onManage()
+                        })
+                        if (adminRooms == null) DropdownMenuItem(text = { Text(if (archived) "전체 채팅" else "보관된 채팅") }, onClick = {
+                            menuOpen = false
+                            archived = !archived
+                        })
+                    }
+                    RoomAction.entries.forEach { action ->
+                        DropdownMenuItem(text = { Text(action.title) }, onClick = {
+                            menuOpen = false
+                            onRoomAction(action)
+                        })
+                    }
                 }
             }
         })
@@ -116,10 +132,13 @@ internal fun ChatListScreen(
                 AdminChatTable(adminRooms, onOpenAdminRoom)
             }
         } else LazyColumn(Modifier.weight(1f)) {
-            if (!isLoading && errorMessage == null && rooms.isEmpty()) item {
-                Text("참여 중인 채팅방이 없습니다", modifier = Modifier.padding(20.dp))
+            if (!isLoading && errorMessage == null && visible.isEmpty()) item {
+                Text(if (archived) "보관된 채팅방이 없습니다" else "참여 중인 채팅방이 없습니다", modifier = Modifier.padding(20.dp))
             }
-            items(rooms, key = { it.roomId }) { room ->
+            items(visible, key = { it.roomId }) { room ->
+                if (preferences[room.roomId]?.placement == "PINNED") {
+                    Text("고정", Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                }
                 ChatListRow(room) { onOpenRoom(room) }
                 HorizontalDivider()
             }
@@ -213,11 +232,11 @@ private fun ChatListRow(room: ChatRoom, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (room.participants.size < 2) {
-            Avatar(room.name, Modifier.size(54.dp), StudyBlue, room.participants.firstOrNull()?.profile)
+            Avatar(room.name, Modifier.size(54.dp), imageUrl = room.participants.firstOrNull()?.profile)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
                 room.participants.take(3).forEach { member ->
-                    Avatar(member.name, Modifier.size(34.dp), StudyBlue, member.profile)
+                    Avatar(member.name, Modifier.size(34.dp), imageUrl = member.profile)
                 }
             }
         }
@@ -231,7 +250,7 @@ private fun ChatListRow(room: ChatRoom, onOpen: () -> Unit) {
         if (room.unread > 0) {
             Surface(color = colors.error, shape = CircleShape) {
                 val unread = if (room.unread > 99) "99+" else room.unread.toString()
-                Text(unread, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                Text(unread, color = colors.onError, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             }
         }
     }

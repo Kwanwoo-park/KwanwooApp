@@ -13,6 +13,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 
 private val roomIdentifier = Regex("[a-zA-Z0-9_-]{1,128}")
@@ -65,6 +66,25 @@ internal data class ChatRoomImages(val images: List<ChatRoomImage>, val nextCurs
 
 internal suspend fun KwanwooApi.createGroupChat(name: String): CreatedRoom =
     authorizedRequest("/api/chat/createRoom", HttpMethod.Post) { parameter("name", name) }.body()
+
+internal suspend fun KwanwooApi.createGroupRoom(name: String, knownIds: Set<String>): RemoteChatRoom? {
+    val created = createGroupChat(name)
+    if (created.result <= 0) throw ApiException("채팅방을 만들지 못했습니다", result = created.result)
+    created.roomId?.let { id ->
+        if (!roomIdentifier.matches(id) || id in knownIds) return null
+        return RemoteChatRoom(roomId = id, name = name, groupName = name)
+    }
+
+    // Legacy servers expose only the numeric row ID. Never repeat the creation or guess between matches.
+    return try {
+        loadChatRooms().singleOrNull { it.roomId !in knownIds && it.shareName == name }
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (exception: Exception) {
+        if (exception is ApiException && exception.statusCode == 401) throw exception
+        null
+    }
+}
 
 internal suspend fun KwanwooApi.setRoomMembership(roomId: String, join: Boolean) {
     require(roomIdentifier.matches(roomId))
@@ -136,7 +156,7 @@ internal data class IncomingCall(
 internal data class AudioCallPreference(val enabled: Boolean)
 
 internal suspend fun KwanwooApi.loadIncomingCall(): IncomingCall? {
-    val response = authorizedGet("/api/chat/audio/incoming")
+    val response = authorizedRequest("/api/chat/audio/incoming", retryBurst = true)
     return if (response.status == HttpStatusCode.NoContent) null else response.body()
 }
 
@@ -146,7 +166,7 @@ internal suspend fun KwanwooApi.rejectIncomingCall(callId: String) {
 }
 
 internal suspend fun KwanwooApi.callAlertSetting(): AudioCallPreference =
-    authorizedGet("/api/chat/audio/preference").body()
+    authorizedRequest("/api/chat/audio/preference", retryBurst = true).body()
 
 internal suspend fun KwanwooApi.setCallAlerts(enabled: Boolean): AudioCallPreference =
     authorizedRequest("/api/chat/audio/preference", HttpMethod.Patch) { setBody(AudioCallPreference(enabled)) }.body()
