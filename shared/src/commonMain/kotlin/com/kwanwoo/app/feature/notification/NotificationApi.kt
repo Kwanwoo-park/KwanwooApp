@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
 
 internal enum class NotificationPeriod { DAY, WEEK, MONTH, ALL }
 
-internal enum class NotificationGroup { FAVORITE, CHAT, COMMENT, FOLLOW, REPLY, ADMIN, TRAN, CALL }
+internal enum class NotificationGroup { FAVORITE, CHAT, COMMENT, FOLLOW, REPLY, ADMIN, TRAN, CALL, MEETING, TASK }
 
 internal fun RemoteNotification.isTodoReminder(): Boolean =
     notiGroup == "ADMIN" && url?.let(::secureStudyUrl)?.encodedPath == "/todo"

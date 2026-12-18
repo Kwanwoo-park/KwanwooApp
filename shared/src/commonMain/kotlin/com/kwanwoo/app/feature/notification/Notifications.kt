@@ -227,6 +227,7 @@ internal fun NotificationScreen(
 private val notificationFilters = listOf(
     null, NotificationGroup.ADMIN, NotificationGroup.FOLLOW,
     NotificationGroup.FAVORITE, NotificationGroup.TRAN, NotificationGroup.CHAT,
+    NotificationGroup.MEETING, NotificationGroup.TASK,
     NotificationGroup.CALL, NotificationGroup.COMMENT, NotificationGroup.REPLY,
 ).chunked(3)
 
@@ -273,6 +274,8 @@ private fun NotificationGroup.label(): String = when (this) {
     NotificationGroup.ADMIN -> "시스템"
     NotificationGroup.TRAN -> "거래"
     NotificationGroup.CALL -> "통화"
+    NotificationGroup.MEETING -> "모임"
+    NotificationGroup.TASK -> "그룹 할 일"
 }
 
 private fun NotificationGroup.label(unread: Long?): String =

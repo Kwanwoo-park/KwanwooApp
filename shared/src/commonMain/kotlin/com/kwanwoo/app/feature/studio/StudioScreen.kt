@@ -104,7 +104,7 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, admin: Boolean) {
         StudioTab.FOCUS -> Focus()
         StudioTab.POSTS -> Posts()
         StudioTab.NOTES -> Notes()
-        StudioTab.ROOMS -> Rooms(route.room)
+        StudioTab.ROOMS -> Rooms(route.room, route.target)
         StudioTab.MUTED -> Muted()
         StudioTab.REACTIONS -> Reactions(route)
         StudioTab.VIDEOS -> Videos()

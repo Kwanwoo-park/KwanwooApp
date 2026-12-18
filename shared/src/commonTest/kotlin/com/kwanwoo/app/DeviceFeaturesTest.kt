@@ -103,6 +103,12 @@ class DeviceFeaturesTest {
         val chat = RemoteNotification(7, "대화", notiGroup = "CHAT", url = "room", targetId = "message-72")
         val todo = RemoteNotification(8, "할 일", notiGroup = "ADMIN", url = "/todo", targetId = "12")
         assertEquals(NotificationDestination.Chat("room", "message-72"), chat.destination())
+        for (group in listOf("TASK", "MEETING")) {
+            val notice = chat.copy(notiGroup = group, targetId = "19")
+            assertEquals(NotificationDestination.Collaboration("room", "$group/19"), notice.destination())
+            assertNull(notice.copy(url = "../other").destination())
+            assertNull(notice.copy(targetId = "bad").destination())
+        }
         assertEquals(NotificationDestination.Chat("room"), chat.copy(targetId = "../bad").destination())
         assertEquals(NotificationDestination.Todo(12), todo.destination())
         assertEquals(NotificationDestination.TodoReminder, todo.copy(targetId = "0").destination())

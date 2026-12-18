@@ -40,6 +40,19 @@ class MobileContractTest {
     }
 
     @Test
+    fun collaborationExamplesCanBeReadByTheClient() {
+        fun example(path: String) = paths.getValue(path).jsonObject.getValue("get").jsonObject
+            .getValue("responses").jsonObject.getValue("200").jsonObject.getValue("content").jsonObject
+            .getValue("application/json").jsonObject.getValue("example").jsonObject
+        val notice = Json { ignoreUnknownKeys = true }.decodeFromString<RemoteNotification>(
+            example("/api/mobile/push/notifications/{id}").toString())
+        val task = example("/api/studio/rooms/{code}").getValue("tasks").jsonArray.single().jsonObject
+        assertEquals("TASK", notice.notiGroup)
+        assertEquals(notice.targetId, task.getValue("id").jsonPrimitive.content)
+        assertEquals("3", example("/api/studio/notes/{id}").getValue("version").jsonPrimitive.content)
+    }
+
+    @Test
     fun actualRequestsConsumeTheServerExamples() = runTest {
         val engine = MockEngine { request ->
             val path = request.url.encodedPath

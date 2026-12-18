@@ -170,6 +170,7 @@ internal sealed interface NotificationDestination {
     data object TodoReminder : NotificationDestination
     data class Post(val id: Long, val showComments: Boolean, val commentId: Long? = null, val replyId: Long? = null) : NotificationDestination
     data class Todo(val id: Long) : NotificationDestination
+    data class Collaboration(val room: String, val target: String) : NotificationDestination
     data class Chat(val roomId: String, val messageId: String? = null) : NotificationDestination
     data class Account(val number: String) : NotificationDestination
     data class Admin(val path: String) : NotificationDestination
@@ -179,7 +180,7 @@ private val roomIdPattern = Regex("[a-zA-Z0-9_-]{1,128}")
 
 internal val RemoteNotification.requiresTarget: Boolean
     get() = when (notiGroup) {
-        "CHAT", "CALL", "FAVORITE", "COMMENT", "REPLY", "TRAN" -> true
+        "CHAT", "CALL", "MEETING", "TASK", "FAVORITE", "COMMENT", "REPLY", "TRAN" -> true
         else -> false
     }
 
@@ -194,6 +195,11 @@ internal fun RemoteNotification.destination(): NotificationDestination? {
             postId?.takeIf { it > 0 }?.let { NotificationDestination.Post(it, notiGroup != "FAVORITE",
                 commentId?.takeIf { id -> id > 0 && notiGroup != "FAVORITE" },
                 replyId?.takeIf { id -> id > 0 && notiGroup == "REPLY" && commentId != null }) }
+        }
+        "MEETING", "TASK" -> {
+            val id = targetId?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+            if (!roomIdPattern.matches(target)) return null
+            NotificationDestination.Collaboration(target, "$notiGroup/$id")
         }
         "CHAT", "CALL" -> {
             val roomId = target.takeIf(roomIdPattern::matches)

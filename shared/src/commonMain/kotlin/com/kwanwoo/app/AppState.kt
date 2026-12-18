@@ -27,6 +27,7 @@ import com.kwanwoo.app.feature.chat.RoomAction
 import com.kwanwoo.app.feature.chat.VoiceCall
 import com.kwanwoo.app.feature.member.FollowListType
 import com.kwanwoo.app.feature.member.ReportTarget
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.feature.notification.NotificationDestination
 import com.kwanwoo.app.feature.notification.destination
@@ -310,6 +311,9 @@ internal class AppState(
                 if (!boards.openLinkedPost(destination.id, stillHere)) return false
                 if (destination.showComments) boards.openComments(destination.id, destination.commentId, destination.replyId)
             }
+            is NotificationDestination.Collaboration -> features.add(
+                FeatureRoute.Studio(StudioTab.ROOMS, room = destination.room, target = destination.target)
+            )
             is NotificationDestination.Chat -> {
                 val room = chats.findJoinedRoom(destination.roomId)
                 if (!stillHere()) return false

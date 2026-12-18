@@ -195,6 +195,8 @@ private suspend fun AppState.openHubItem(owner: Long, item: HubItem) {
     fun stillHere() = currentMember?.id == owner && features.isEmpty() && navigation.screen == Screen.Feed
 
     when (item.type) {
+        "MEETING", "TASK" -> features.add(FeatureRoute.Studio(StudioTab.ROOMS,
+            room = item.id, target = item.type + "/" + item.messageId))
         "VIDEO" -> features.add(FeatureRoute.Web(EmbeddedPage.RECOMMENDATION, videoId = item.id.toInt()))
         "BOARD" -> boards.openLinkedPost(item.id.toLong(), ::stillHere)
         "MEMO" -> {
