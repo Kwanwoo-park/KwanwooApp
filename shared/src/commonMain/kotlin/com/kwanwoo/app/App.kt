@@ -3,6 +3,7 @@ package com.kwanwoo.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -14,16 +15,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kwanwoo.app.core.navigation.FeatureRoute
-import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.navigation.guestAccessible
 import com.kwanwoo.app.core.network.MobileFeature
-import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.oauthCallbacks
 import com.kwanwoo.app.data.rememberMobileHost
 import com.kwanwoo.app.data.rememberPushInstallId
@@ -37,8 +37,11 @@ import com.kwanwoo.app.feature.board.BoardActions
 import com.kwanwoo.app.feature.chat.rememberCallAlerts
 import com.kwanwoo.app.feature.member.ReportTarget
 import com.kwanwoo.app.feature.member.ReportTargetType
+import com.kwanwoo.app.feature.chat.CompactCall
 import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.feature.notification.rememberNotifications
+import com.kwanwoo.app.feature.studio.MaintenanceNotice
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.ui.SystemBackHandler
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.model.toAuthor
@@ -72,10 +75,18 @@ fun App(onThemeChanged: (Boolean) -> Unit = {}) {
 
 @Composable
 private fun AppState.Session(foreground: Boolean, dark: Boolean) {
+    LaunchedEffect(calls.expired) { if (calls.expired) sessionExpired() }
+    val activeCall = calls.session
+    // Observe the lock while the platform has paused drawing and recomposition.
+    LaunchedEffect(calls) {
+        snapshotFlow { calls.session to requiresUnlock() }.collect { (session, locked) ->
+            session?.privacyChanged(locked)
+        }
+    }
     val callAlerts = rememberCallAlerts()
     val requestPush = rememberPushPermission()
     val notifications = rememberNotifications(
-        api, loggedIn, foreground, dialogs.voiceCall != null, callAlerts, ::sessionExpired,
+        api, loggedIn, foreground, calls.request != null, callAlerts, ::sessionExpired,
     )
     SessionEffects(notifications)
     ShareEffects(foreground)
@@ -83,8 +94,13 @@ private fun AppState.Session(foreground: Boolean, dark: Boolean) {
 
     KwanwooTheme(darkTheme = dark) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            PrivacyGate(foreground) {
-                Content(foreground, notifications)
+            if (calls.pictureInPicture) {
+                CompactCall(activeCall, visible = loggedIn && !requiresUnlock())
+            } else PrivacyGate(foreground) {
+                Column(Modifier.fillMaxSize()) {
+                    if (loggedIn) MaintenanceNotice(api, foreground, currentMember?.id, ::sessionExpired)
+                    Box(Modifier.weight(1f)) { Content(foreground, notifications) }
+                }
                 if (loggedIn) {
                     MemberDialogs()
                     CallOverlay(foreground, notifications)
@@ -107,7 +123,7 @@ private fun AppState.Content(appInForeground: Boolean, notifications: AppNotific
     }
     when {
         feature != null && (loggedIn || feature.guestAccessible()) -> key(feature) {
-            FeatureContent(feature, bottomBar)
+            FeatureContent(feature, appInForeground, bottomBar)
         }
         !loggedIn -> Login()
         else -> MainScreen(appInForeground, notifications, quote, bottomBar)
@@ -122,7 +138,7 @@ private fun AppState.NavigationBar(unread: Int) {
         onNavigate = navigation::openScreen,
         onSettings = { dialogs.visibilityError = null; dialogs.settingsOpen = true },
         onRecommendation = if (MobileFeature.RECOMMENDED_VIDEO.key in api.serverFeatures.collectAsState().value) ({
-            features.add(FeatureRoute.Web(EmbeddedPage.RECOMMENDATION))
+            features.add(FeatureRoute.Videos())
         }) else null,
         profileName = currentMember?.name.orEmpty(),
         profileUrl = currentMember?.profile,
@@ -162,11 +178,11 @@ private fun AppState.Login() {
             loginError = null
             openExternalUrl(api.oauthStartUrl(provider))
         },
-        onRegister = { features.add(FeatureRoute.Web(EmbeddedPage.SIGN_UP)) },
+        onRegister = { features.add(FeatureRoute.Register) },
         onRecoverAccount = { features.add(FeatureRoute.Recover) },
         onAppeal = { features.add(FeatureRoute.Appeal) },
         onDemo = { features.add(FeatureRoute.Demo) },
-        onPortfolio = { features.add(FeatureRoute.Web(EmbeddedPage.PORTFOLIO)) },
-        onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
+        onPortfolio = { features.add(FeatureRoute.Portfolio) },
+        onGames = { features.add(FeatureRoute.Games) },
     )
 }

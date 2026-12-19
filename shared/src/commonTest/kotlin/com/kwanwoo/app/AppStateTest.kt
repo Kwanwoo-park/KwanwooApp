@@ -10,6 +10,7 @@ import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.data.ThemePreference
 import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.feature.notification.AppNotifications
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.ui.model.Screen
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -135,6 +136,54 @@ class AppStateTest {
             moved.restoreLocation()
             assertTrue(moved.features.single() is FeatureRoute.Week)
             assertEquals(3, requests)
+        }
+    }
+
+    @Test
+    fun operationsAlertOpensAndMarksReadOnlyForAdmins() = runTest {
+        var reads = 0
+        HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/notification/mark-as-read" -> { reads++; respond("") }
+                "/api/notification/count/unread" -> respond("""{"count":0}""", headers = jsonHeaders)
+                else -> error("Unexpected request")
+            }
+        }).use { client ->
+            val app = state(backgroundScope, client)
+            val alert = RemoteNotification(42, "경보", notiGroup = "ADMIN", url = "/studio#ops")
+            val notifications = AppNotifications(app.api)
+            app.setMember(RemoteMember(1))
+            assertNotNull(app.openNotification(alert, notifications)).join()
+            assertTrue(app.features.isEmpty())
+            assertEquals(0, reads)
+            app.setMember(RemoteMember(1, role = "ADMIN"))
+            assertNotNull(app.openNotification(alert, notifications)).join()
+            assertEquals(StudioTab.OPS, (app.features.single() as FeatureRoute.Studio).tab)
+            assertEquals(1, reads)
+        }
+    }
+
+    @Test
+    fun delayedSavedMessageLookupDoesNotOverrideAnotherScreen() = runTest {
+        val requested = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        HttpClient(MockEngine { request ->
+            assertEquals("/api/chat/rooms", request.url.encodedPath)
+            requested.complete(Unit)
+            release.await()
+            respond("""{"result":1,"list":[{"roomId":"team"}]}""", headers = jsonHeaders)
+        }).use { client ->
+            val app = state(backgroundScope, client)
+            app.setMember(RemoteMember(1))
+            val origin = FeatureRoute.Studio(StudioTab.SAVED)
+            app.features.add(origin)
+            app.openTodoSource("/chat/chatRoom?roomId=team&messageId=m1")
+            requested.await()
+            app.navigation.openScreen(Screen.Todos)
+            release.complete(Unit)
+            kotlinx.coroutines.yield()
+            assertEquals(Screen.Todos, app.navigation.screen)
+            assertNull(app.chats.current)
         }
     }
 

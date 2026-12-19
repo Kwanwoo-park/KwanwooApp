@@ -2,14 +2,12 @@ package com.kwanwoo.app.core.navigation
 
 import com.kwanwoo.app.PostDetail
 import com.kwanwoo.app.Profile
-import com.kwanwoo.app.data.EmbeddedPage
-import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.feature.admin.Section
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.feature.notification.NotificationDestination
 import com.kwanwoo.app.feature.notification.destination
 import com.kwanwoo.app.ui.model.Screen
-import io.ktor.http.Url
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -21,10 +19,10 @@ class AppNavigationTest {
     @Test
     fun rooftopOpensOnlyAfterRequestedLogin() {
         val navigation = AppNavigation()
-        navigation.features.add(FeatureRoute.Web(EmbeddedPage.GAMES))
+        navigation.features.add(FeatureRoute.Games)
         navigation.afterLogin(enterRooftop = true)
-        val rooftop = navigation.features.single() as FeatureRoute.Web
-        assertEquals(EmbeddedPage.ROOFTOP, rooftop.page)
+        val rooftop = navigation.features.single() as FeatureRoute.Roof
+        assertFalse(rooftop.watch)
         assertFalse(rooftop.guestAccessible())
 
         navigation.closeFeature()
@@ -37,64 +35,48 @@ class AppNavigationTest {
 
     @Test
     fun videoBackKeepsTheCatalogPage() {
-        val player = FeatureRoute.Web(EmbeddedPage.RECOMMENDATION)
-        val start = "/recommendation?embedded=true"
-        fun follow(query: String) = player.follow(Url(KwanwooApi.BASE_URL + start + query)) {
-            error("Already in the member player")
-        }
-        assertEquals(start, player.path)
+        val player = studyFeature("/recommendation?id=22&page=1&t=4&saved=true", false) as FeatureRoute.Videos
         assertFalse(player.guestAccessible())
-        assertTrue(follow("&page=1"))
-        assertTrue(follow("&id=21&page=1"))
-        assertTrue(follow("&id=22&page=1"))
-        assertEquals("$start&page=1&id=22", player.path)
-        assertFalse(follow("&id=0"))
-        assertFalse(follow("&page=-1"))
-        assertFalse(follow("&id=1&id=2"))
-        assertEquals("$start&page=1&id=22", player.path)
-
+        assertEquals(22, player.id)
+        assertEquals(4, player.seconds)
+        for (query in listOf("id=0", "id=1&page=-1", "id=1&id=2", "id=2&page=1&page=1")) {
+            assertNull(studyFeature("/recommendation?$query", false))
+        }
         assertTrue(player.backToList())
-        assertEquals("$start&page=1", player.path)
+        assertNull(player.id)
+        assertEquals(0, player.seconds)
+        assertEquals(1, player.page)
+        assertTrue(player.saved)
         assertTrue(player.backToList())
-        assertEquals(start, player.path)
+        assertEquals(0, player.page)
+        assertTrue(player.saved)
+        assertTrue(player.backToList())
+        assertFalse(player.saved)
         assertFalse(player.backToList())
-        assertTrue(follow("&id=7&page=0"))
-        assertTrue(follow("&page=0"))
-        assertFalse(player.backToList())
-        assertTrue(follow("&saved=true&id=9"))
-        assertTrue(player.backToList())
-        assertEquals("$start&saved=true", player.path)
-        assertTrue(player.backToList())
-        assertEquals(start, player.path)
     }
 
     @Test
     fun reconnectRestoresRedisPageAndOnlyItsSupportedLogFilter() {
-        val admin = FeatureRoute.Web(EmbeddedPage.ADMIN)
-        for (path in listOf("/admin/redis", "/admin/event-logs?broker=REDIS&extra=discard", "/admin/menu")) {
-            val url = KwanwooApi.BASE_URL + path
-            assertTrue(EmbeddedPage.ADMIN.permits(url))
-            assertFalse(EmbeddedPage.RECOMMENDATION.permits(url))
-            assertTrue(admin.follow(Url(url)) { error("Unexpected video") })
-            val expected = if (path == "/admin/menu") EmbeddedPage.ADMIN.path else path.substringBefore('&')
-            assertEquals(expected, admin.path)
-        }
+        val path = "/admin/event-logs?broker=REDIS&extra=discard"
+        assertNull(studyFeature(path, false))
+        val admin = studyFeature(path, true) as FeatureRoute.Admin
+        assertEquals(Section.LOGS, admin.query.section)
+        assertEquals(mapOf("broker" to "REDIS"), admin.query.filters)
+        assertEquals(Section.REDIS, FeatureRoute.Admin("/admin/redis").query.section)
+        assertEquals(Section.STATUS, FeatureRoute.Admin("/admin/menu").query.section)
     }
 
     @Test
     fun viewingRecommendationsFromAdminReturnsToSettings() {
         val navigation = AppNavigation()
-        val admin = FeatureRoute.Web(EmbeddedPage.ADMIN)
-        navigation.features.add(admin)
-        fun follow(path: String) = admin.follow(Url(KwanwooApi.BASE_URL + path)) { navigation.features.add(it) }
-        assertTrue(follow("/admin/recommendation?edit=4&page=2"))
-        assertFalse(follow("/recommendation"))
-        val player = navigation.features.last() as FeatureRoute.Web
-        assertEquals(EmbeddedPage.RECOMMENDATION, player.page)
-        assertEquals("/recommendation?embedded=true", player.path)
+        val admin = FeatureRoute.Admin()
+        val catalog = FeatureRoute.Videos(admin = true).apply { page = 2 }
+        navigation.features.addAll(listOf(admin, catalog, FeatureRoute.Videos(4)))
+        navigation.closeFeature()
+        assertSame(catalog, navigation.features.last())
+        assertEquals(2, catalog.page)
         navigation.closeFeature()
         assertSame(admin, navigation.features.single())
-        assertEquals("/admin/recommendation?page=2&edit=4", admin.path)
     }
 
     @Test
@@ -199,11 +181,11 @@ class AppNavigationTest {
     @Test
     fun incomingCallsKeepGameOnStack() {
         val navigation = AppNavigation()
-        val game = FeatureRoute.Web(EmbeddedPage.GAMES)
+        val game = FeatureRoute.Games
         navigation.features.add(game)
         assertTrue(navigation.features.lastOrNull().allowsCallPrompt())
         assertSame(game, navigation.features.single())
-        val rooftop = FeatureRoute.Web(EmbeddedPage.ROOFTOP)
+        val rooftop = FeatureRoute.Roof()
         assertFalse(rooftop.guestAccessible())
         navigation.features.add(rooftop)
         assertTrue(rooftop.allowsCallPrompt())
@@ -212,7 +194,7 @@ class AppNavigationTest {
         navigation.features.add(rooftop)
         navigation.openScreen(Screen.Feed)
         assertTrue(navigation.features.isEmpty())
-        assertFalse(FeatureRoute.Web(EmbeddedPage.ADMIN).allowsCallPrompt())
+        assertFalse(FeatureRoute.Admin().allowsCallPrompt())
     }
 
     @Test

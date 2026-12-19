@@ -2,6 +2,9 @@ package com.kwanwoo.app.feature.studio
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -40,6 +43,7 @@ internal fun Input(name: String, value: String, multiline: Boolean = false, set:
         label = { Text(name) },
         singleLine = !multiline,
         minLines = if (multiline) 4 else 1,
+        maxLines = if (multiline) 12 else 1,
     )
 }
 
@@ -55,30 +59,42 @@ internal fun StudioScreen(
     admin: Boolean,
     back: () -> Unit,
     unauthorized: () -> Unit,
-    post: (Long) -> Unit,
+    source: (String) -> Unit,
+    external: (String) -> Unit,
+    navigate: (FeatureRoute) -> Unit,
     film: (Long, Int) -> Unit,
     roof: () -> Unit,
     watch: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val studio = remember(route) { Studio(api, scope, unauthorized, post, film, roof, watch) }
+    val studio = remember(route) { Studio(api, scope, unauthorized, source, external, navigate, film, roof, watch) }
     val tabs = remember(admin) { StudioTab.menu(admin) }
+    val tabScroll = rememberLazyListState(initialFirstVisibleItemIndex = tabs.indexOf(route.tab).coerceAtLeast(0))
     FeaturePage(
         "내 작업실",
-        back,
+        { studio.leave(back) },
         trailing = { TextButton(onClick = studio::refresh) { Text("새로고침") } },
     ) {
-        Strip {
-            for (tab in tabs) {
+        LazyRow(state = tabScroll, contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(tabs, key = { it.name }) { tab ->
                 FilterChip(
                     selected = route.tab == tab,
                     onClick = {
-                        route.tab = tab
-                        studio.message = ""
+                        if (tab != route.tab) studio.leave {
+                            route.tab = tab
+                            studio.message = ""
+                        }
                     },
                     label = { Text(tab.label) },
                 )
             }
+        }
+        studio.pendingExit?.let { exit ->
+            AlertDialog(onDismissRequest = { studio.pendingExit = null },
+                title = { Text("저장하지 않은 메모 내용을 버릴까요?") },
+                confirmButton = { TextButton({ studio.pendingExit = null; exit() }) { Text("버리기") } },
+                dismissButton = { TextButton({ studio.pendingExit = null }) { Text("계속 편집") } })
         }
         if (studio.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (studio.message.isNotEmpty()) {
@@ -101,6 +117,10 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, admin: Boolean) {
     if (tab.adminOnly && !admin) return
     when (tab) {
         StudioTab.MONTH -> Month()
+        StudioTab.TODAY -> Schedule(todayOnly = true)
+        StudioTab.WEEK -> Schedule(todayOnly = false)
+        StudioTab.TASKS -> MyTasks()
+        StudioTab.SAVED -> Saved()
         StudioTab.FOCUS -> Focus()
         StudioTab.POSTS -> Posts()
         StudioTab.NOTES -> Notes()
@@ -110,7 +130,29 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, admin: Boolean) {
         StudioTab.VIDEOS -> Videos()
         StudioTab.PLAYLISTS -> Playlists()
         StudioTab.ROOF -> Roof()
-        StudioTab.OPS -> Ops()
+        StudioTab.OPS -> Ops(route.target)
         StudioTab.ANALYTICS -> Analytics()
+    }
+}
+
+@Composable
+internal fun ConfirmAction(label: String, question: String, enabled: Boolean, onConfirm: () -> Unit) {
+    var visible by remember(question) { mutableStateOf(false) }
+    Action(label, enabled) { visible = true }
+    if (visible) AlertDialog(
+        onDismissRequest = { visible = false },
+        title = { Text(question) },
+        confirmButton = { TextButton({ visible = false; onConfirm() }, enabled = enabled) { Text(label) } },
+        dismissButton = { TextButton({ visible = false }) { Text("취소") } },
+    )
+}
+
+@Composable
+internal fun PageControls(page: Int, hasMore: Boolean, select: (Int) -> Unit) {
+    if (page == 0 && !hasMore) return
+    Strip {
+        Action("이전", page > 0) { select(page - 1) }
+        Text("${page + 1}쪽", Modifier.padding(12.dp))
+        Action("다음", hasMore && page < 9999) { select(page + 1) }
     }
 }

@@ -14,39 +14,17 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 
-internal enum class EmbeddedPage(val title: String, val path: String, val authenticated: Boolean = false) {
-    SIGN_UP("회원가입", "/member/register"),
-    PORTFOLIO("개발 포트폴리오", "/portfolio/"),
-    GAMES("미니게임", "/games"),
-    ORGANIZER("일정과 보관함", "/organizer", authenticated = true),
-    ROOFTOP("옥상 놀이터", "/playground", authenticated = true),
-    RECOMMENDATION("관리자의 추천", "/recommendation", authenticated = true),
-    ADMIN("서비스 관리", "/admin/administrator", authenticated = true);
-
-    val isGame: Boolean get() = this == GAMES || this == ROOFTOP
-
-    fun permits(url: String): Boolean {
-        val path = studyUrl(url)?.encodedPath ?: return false
-        return when (this) {
-            SIGN_UP -> path == "/member/register" || path.startsWith("/member/register/")
-            PORTFOLIO -> path == "/portfolio" || path.startsWith("/portfolio/")
-            ORGANIZER, GAMES, ROOFTOP, RECOMMENDATION -> path == this.path
-            ADMIN -> path == "/admin" || path.startsWith("/admin/") ||
-                path in setOf("/board/all", "/board/main", "/board/search", "/board/view", "/comment", "/chat/chatList", "/chat/chatRoom",
-                    "/member/detail", "/member/search", "/member/search/detail", "/memos", "/portfolio", "/portfolio/", RECOMMENDATION.path)
-        }
-    }
-}
+internal enum class FileArea { PORTFOLIO, ADMIN }
 
 internal class StudyFile private constructor(val path: String, val fallbackName: String, val admin: Boolean) {
     companion object {
         val portfolioPdf = StudyFile("/api/portfolio/pdf", "study-portfolio.pdf", false)
 
-        fun fromUrl(url: String, page: EmbeddedPage): StudyFile? {
+        fun fromUrl(url: String, page: FileArea): StudyFile? {
             val path = studyUrl(url)?.encodedPath ?: return null
             return when {
-                path == portfolioPdf.path && page in setOf(EmbeddedPage.PORTFOLIO, EmbeddedPage.ADMIN) -> portfolioPdf
-                page == EmbeddedPage.ADMIN && path.matches(Regex("/api/admin/files/[a-zA-Z0-9_-]{1,128}/download")) ->
+                path == portfolioPdf.path -> portfolioPdf
+                page == FileArea.ADMIN && path.matches(Regex("/api/admin/files/[a-zA-Z0-9_-]{1,128}/download")) ->
                     StudyFile(path, "study-file", true)
                 else -> null
             }

@@ -123,6 +123,13 @@ internal fun AppState.ShareEffects(appInForeground: Boolean) {
 internal fun AppState.PushEffects(appInForeground: Boolean, notifications: AppNotifications) {
     val devicePushToken by pushToken.collectAsState()
     val openedPushId by openedPush.collectAsState()
+    val clientOwner = currentMember?.id
+    com.kwanwoo.app.feature.chat.ApplyChatBadge(if (loggedIn) api.chatClient.unread else 0)
+    LaunchedEffect(loggedIn, clientOwner, appInForeground) {
+        if (loggedIn && clientOwner != null && appInForeground) {
+            api.chatClient.listen(clientOwner, notifications::dismissCall, chats::refresh)
+        }
+    }
 
     LaunchedEffect(loggedIn, currentMember?.id, appInForeground, devicePushToken) {
         val token = devicePushToken ?: return@LaunchedEffect
@@ -137,17 +144,25 @@ internal fun AppState.PushEffects(appInForeground: Boolean, notifications: AppNo
         }
     }
 
-    LaunchedEffect(loggedIn, appInForeground, openedPushId) {
-        if (!loggedIn || !appInForeground) return@LaunchedEffect
+    val locked = requiresUnlock()
+    LaunchedEffect(loggedIn, appInForeground, openedPushId, locked) {
+        if (!loggedIn || !appInForeground || locked) return@LaunchedEffect
         val id = openedPushId ?: return@LaunchedEffect
-        val notification = try {
-            api.loadNotification(id)
+        try {
+            val notification = api.loadNotification(id)
+            if (notification.notiGroup == "CALL") {
+                when {
+                    calls.request != null -> message("이미 통화 중입니다.")
+                    !notifications.openCall(notification) -> message("이미 종료되었거나 다른 기기에서 받은 통화입니다.")
+                }
+            } else openNotification(notification, notifications)
+        } catch (exception: CancellationException) {
+            throw exception
         } catch (exception: Exception) {
             if (exception is ApiException && exception.statusCode == 404) openedPush.compareAndSet(id, null)
             showError(exception, "푸시 알림을 열지 못했습니다")
             return@LaunchedEffect
         }
-        openNotification(notification, notifications)
         openedPush.compareAndSet(id, null)
     }
 }

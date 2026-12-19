@@ -1,10 +1,10 @@
 package com.kwanwoo.app
 
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.navigation.guestAccessible
 import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.storage.MemoryDrafts
 import com.kwanwoo.app.core.storage.draftTimestampKey
-import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.feature.memo.MemoBackup
 import com.kwanwoo.app.feature.memo.MemoColor
@@ -16,7 +16,7 @@ import kotlin.test.*
 
 class DeviceFeaturesTest {
     @Test
-    fun privateAreasIncludeLocalCopiesAndAuthenticatedWebViews() {
+    fun privateAreasIncludeLocalCopiesAndNativeAdminScreens() {
         assertTrue(needsLock(LockMode.ALL, Screen.Feed, null))
         assertTrue(needsLock(LockMode.PRIVATE, Screen.Profile, FeatureRoute.Library))
         assertTrue(needsLock(LockMode.ACCOUNT, Screen.Feed, FeatureRoute.Transfer("friend@example.test", "친구")))
@@ -24,10 +24,9 @@ class DeviceFeaturesTest {
         assertFalse(needsLock(LockMode.MEMO, Screen.Account, null))
         assertFalse(needsLock(LockMode.OFF, Screen.Memos, null))
         assertTrue(needsLock(LockMode.MEMO, Screen.Profile, FeatureRoute.Studio(StudioTab.NOTES)))
-        for (page in listOf(EmbeddedPage.ORGANIZER, EmbeddedPage.ADMIN)) {
-            assertTrue(needsLock(LockMode.MEMO, Screen.Profile, FeatureRoute.Web(page)))
-            assertTrue(page.authenticated)
-            assertFalse(page.permits("https://example.invalid" + page.path))
+        for (feature in listOf(FeatureRoute.Organizer(), FeatureRoute.Admin(), FeatureRoute.Videos(admin = true))) {
+            assertTrue(needsLock(LockMode.MEMO, Screen.Profile, feature))
+            assertFalse(feature.guestAccessible())
         }
     }
 

@@ -3,6 +3,8 @@ package com.kwanwoo.app.feature.chat
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.studyUrl
 import com.kwanwoo.app.data.BoardPreview
+import com.kwanwoo.app.data.ChatMemberRequest
+import com.kwanwoo.app.data.ChatRoomCreateResponse
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteChatRoom
 import com.kwanwoo.app.data.RemoteMember
@@ -10,13 +12,15 @@ import io.ktor.client.call.body
 import io.ktor.client.request.parameter
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 
-private val roomIdentifier = Regex("[a-zA-Z0-9_-]{1,128}")
+internal val roomIdentifier = Regex("[a-zA-Z0-9_-]{1,128}")
+
+internal suspend fun KwanwooApi.createDirectChat(email: String): RemoteChatRoom =
+    authorizedPost("/api/chat/create", ChatMemberRequest(email)).body<ChatRoomCreateResponse>().room
 
 internal fun roomIdFromInvite(text: String): String? {
     val value = text.trim()
@@ -27,11 +31,10 @@ internal fun roomIdFromInvite(text: String): String? {
 internal fun chatRoomId(url: Url): String? =
     url.takeIf { it.encodedPath == "/chat/chatRoom" }?.parameters?.get("roomId")?.takeIf(roomIdentifier::matches)
 
-internal fun chatRoomWebUrl(roomId: String, acceptCallId: String? = null): String {
+internal fun chatRoomWebUrl(roomId: String): String {
     require(roomIdentifier.matches(roomId))
     return URLBuilder("${KwanwooApi.BASE_URL}/chat/chatRoom").apply {
         parameters.append("roomId", roomId)
-        acceptCallId?.let { parameters.append("acceptAudioCall", it) }
     }.buildString()
 }
 
@@ -142,31 +145,3 @@ internal suspend fun KwanwooApi.voteInRoomPoll(roomId: String, pollId: Long, ind
         setBody(PollChoice(index))
     }
 }
-
-@Serializable
-internal data class IncomingCall(
-    val callId: String,
-    val roomId: String,
-    val senderName: String? = null,
-    val senderEmail: String? = null,
-    val video: Boolean = false,
-)
-
-@Serializable
-internal data class AudioCallPreference(val enabled: Boolean)
-
-internal suspend fun KwanwooApi.loadIncomingCall(): IncomingCall? {
-    val response = authorizedRequest("/api/chat/audio/incoming", retryBurst = true)
-    return if (response.status == HttpStatusCode.NoContent) null else response.body()
-}
-
-internal suspend fun KwanwooApi.rejectIncomingCall(callId: String) {
-    require(roomIdentifier.matches(callId))
-    authorizedRequest("/api/chat/audio/$callId/reject", HttpMethod.Post)
-}
-
-internal suspend fun KwanwooApi.callAlertSetting(): AudioCallPreference =
-    authorizedRequest("/api/chat/audio/preference", retryBurst = true).body()
-
-internal suspend fun KwanwooApi.setCallAlerts(enabled: Boolean): AudioCallPreference =
-    authorizedRequest("/api/chat/audio/preference", HttpMethod.Patch) { setBody(AudioCallPreference(enabled)) }.body()

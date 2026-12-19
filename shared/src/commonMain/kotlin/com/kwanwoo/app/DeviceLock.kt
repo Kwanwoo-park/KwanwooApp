@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.core.navigation.FeatureRoute
-import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.ui.model.Screen
 
 internal enum class LockMode(val label: String) {
@@ -66,8 +65,9 @@ internal class DeviceLock(
 internal fun needsLock(mode: LockMode, screen: Screen, feature: FeatureRoute?): Boolean {
     val memo = screen == Screen.Memos || when (feature) {
         FeatureRoute.Library, is FeatureRoute.SharedMemo, is FeatureRoute.SavedMemo,
-        is FeatureRoute.LocalMemo, is FeatureRoute.Studio -> true
-        is FeatureRoute.Web -> feature.page == EmbeddedPage.ORGANIZER || feature.page == EmbeddedPage.ADMIN
+        is FeatureRoute.LocalMemo, is FeatureRoute.Studio, is FeatureRoute.Organizer -> true
+        is FeatureRoute.Admin -> true
+        is FeatureRoute.Videos -> feature.admin
         else -> false
     }
     val account = screen == Screen.Account || screen == Screen.AccountTransactions ||

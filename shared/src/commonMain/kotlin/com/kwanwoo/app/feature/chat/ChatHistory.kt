@@ -201,6 +201,44 @@ internal class ChatHistory(
         }
     }
 
+    suspend fun reset() {
+        lock.withLock {
+            records.clear()
+            pending.clear()
+            changedAt.clear()
+            before = null
+            loaded = false
+        }
+        loadLatest {}
+    }
+
+    suspend fun applyRemote(event: ClientEvent) {
+        if (event.action == "RESET") { reset(); return }
+        val id = event.id?.takeIf { roomIdentifier.matches(it) } ?: return
+        when (event.action) {
+            "HIDDEN" -> lock.withLock {
+                hidden[id] = Unit
+                activity.removeMessage(id)
+                pending.remove(id)
+                records.remove(id)
+            }
+            "DELETED_FOR_ALL" -> lock.withLock {
+                if (records[id]?.deleted != true) applyChange(ChatMessageChange(id, event.action, "삭제된 메시지입니다"))
+            }
+            "UPDATED" -> if (!isRemoved(id) && id in records) {
+                val result = api.loadChatReference(roomId, id).message
+                lock.withLock { applyChange(ChatMessageChange(id, "UPDATED", result.message, result.editedByAdmin)) }
+            }
+            "READ" -> if (event.mine) lock.withLock {
+                val time = records[id]?.registeredAt?.let(::serverLocalTime)
+                if (time != null) {
+                    readId = id
+                    lastReadAt = time
+                }
+            }
+        }
+    }
+
     suspend fun delete(id: String, forEveryone: Boolean, isAdmin: Boolean) {
         api.deleteChatMessage(id, forEveryone)
         lock.withLock {

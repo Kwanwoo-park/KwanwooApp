@@ -1,7 +1,6 @@
 package com.kwanwoo.app.feature.studio
 
 import com.kwanwoo.app.core.navigation.FeatureRoute
-import com.kwanwoo.app.data.EmbeddedPage
 import kotlin.test.*
 
 class StudioTest {
@@ -14,10 +13,12 @@ class StudioTest {
     }
 
     @Test fun openingACommentPreservesTheSeekPosition() {
-        val video = FeatureRoute.Web(EmbeddedPage.RECOMMENDATION, videoId = 31, seconds = 57)
-        assertEquals("/recommendation?embedded=true&id=31&t=57", video.path)
+        val video = FeatureRoute.Videos(id = 31, seconds = 57)
+        assertEquals(31, video.id)
+        assertEquals(57, video.seconds)
         assertTrue(video.backToList())
-        assertEquals("/recommendation?embedded=true", video.path)
+        assertNull(video.id)
+        assertEquals(0, video.seconds)
     }
 
     @Test fun studioTabRemembersItsRoomWhenReturningFromPlayback() {

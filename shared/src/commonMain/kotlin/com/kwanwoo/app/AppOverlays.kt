@@ -15,7 +15,6 @@ import com.kwanwoo.app.core.navigation.allowsCallPrompt
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.storage.clearMemberShares
 import com.kwanwoo.app.core.storage.rememberDraftStore
-import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.design.ConfirmAction
 import com.kwanwoo.app.design.SettingsDialog
@@ -150,7 +149,7 @@ private fun AppState.AccountDialogs() {
 @Composable
 internal fun AppState.Banner(appInForeground: Boolean, notifications: AppNotifications, modifier: Modifier) {
     val current = notifications.banner ?: return
-    if (!appInForeground || features.lastOrNull() is FeatureRoute.Web || dialogs.voiceCall != null ||
+    if (!appInForeground || features.lastOrNull() is FeatureRoute.Admin || features.lastOrNull() is FeatureRoute.Roof || calls.request != null ||
         dialogs.settingsOpen || navigation.postSheet != null || notifications.incomingCall != null
     ) return
 
@@ -166,22 +165,18 @@ internal fun AppState.Banner(appInForeground: Boolean, notifications: AppNotific
 
 @Composable
 internal fun AppState.CallOverlay(appInForeground: Boolean, notifications: AppNotifications) {
-    val feature = features.lastOrNull()
-    val activeVoiceCall = dialogs.voiceCall
-    if (activeVoiceCall != null) {
-        VoiceCallWindow(
-            api, activeVoiceCall, onClose = { dialogs.voiceCall = null }, onUnauthorized = ::sessionExpired,
-            keepGameSession = (feature as? FeatureRoute.Web)?.page == EmbeddedPage.GAMES,
-        )
-    } else if (appInForeground && feature.allowsCallPrompt() && dialogs.reportTarget == null && dialogs.roomAction == null &&
-        !dialogs.settingsOpen && navigation.postSheet == null && !dialogs.photoEditorOpen && !dialogs.withdrawDialogOpen
-    ) {
+    val canPrompt = features.lastOrNull().allowsCallPrompt() && dialogs.reportTarget == null &&
+        dialogs.roomAction == null && !dialogs.settingsOpen && navigation.postSheet == null &&
+        !dialogs.photoEditorOpen && !dialogs.withdrawDialogOpen
+    if (calls.request != null) {
+        VoiceCallWindow(calls)
+    } else if (appInForeground && (notifications.openedFromPush || canPrompt)) {
         notifications.incomingCall?.let { call ->
             IncomingCallDialog(
                 api, call,
                 onAccept = {
                     notifications.dismissCall(call.callId)
-                    dialogs.voiceCall = VoiceCall(call.roomId, call.callId, call.video)
+                    calls.open(VoiceCall(call.roomId, call.callId, call.video))
                 },
                 onDismiss = { notifications.dismissCall(call.callId) },
                 onUnauthorized = ::sessionExpired,
@@ -214,14 +209,14 @@ internal fun AppState.Settings(callAlerts: CallAlerts, requestPush: (() -> Unit)
             }
         },
         audioSettings = {
-            AudioCallSetting(api, ::sessionExpired, callAlerts::requestPermission)
+            AudioCallSetting(api, ::sessionExpired, requestPush ?: callAlerts::requestPermission)
         },
         deviceSettings = {
             if (MobileFeature.DEVICES.key in supported) {
                 TextButton(onClick = { dialogs.settingsOpen = false; dialogs.deviceListOpen = true }) { Text("내 로그인 기기") }
             }
             if (requestPush != null && MobileFeature.PUSH.key in supported) {
-                TextButton(onClick = requestPush) { Text("채팅·할 일 푸시 알림 허용") }
+                TextButton(onClick = requestPush) { Text("통화·채팅·할 일 푸시 알림 허용") }
             }
         },
         onMemos = { dialogs.settingsOpen = false; navigation.openScreen(Screen.Memos) },
@@ -230,7 +225,7 @@ internal fun AppState.Settings(callAlerts: CallAlerts, requestPush: (() -> Unit)
             features.add(FeatureRoute.BugReport)
         }) else null,
         onPassword = { dialogs.settingsOpen = false; features.add(FeatureRoute.Password) },
-        onAdmin = if (currentMember?.role == "ADMIN") ({ dialogs.settingsOpen = false; features.add(FeatureRoute.Web(EmbeddedPage.ADMIN)) }) else null,
+        onAdmin = if (currentMember?.role == "ADMIN") ({ dialogs.settingsOpen = false; features.add(FeatureRoute.Admin()) }) else null,
         onWithdrawal = { dialogs.settingsOpen = false; dialogs.withdrawDialogOpen = true },
         onDismiss = { dialogs.settingsOpen = false },
         onLogout = ::logout,

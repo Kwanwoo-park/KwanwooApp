@@ -9,36 +9,24 @@ import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.retryDelayMillis
 import com.kwanwoo.app.core.storage.PhotoAttachment
 import com.kwanwoo.app.core.storage.PhotoSelection
-import com.kwanwoo.app.core.storage.uploadChatPhotos
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.SendChatMessageRequest
-import com.kwanwoo.app.data.serverLocalTime
 import com.kwanwoo.app.ui.requestError
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal class ChatSession(
     private val api: KwanwooApi,
-    private val roomId: String,
     email: String?,
-    private val composer: ChatComposer,
+    val composer: ChatComposer,
 ) {
+    private val roomId = composer.roomId
     val history = ChatHistory(api, roomId, email, ::confirmOwn)
     private val attachments = composer.attachments
     val photos get() = attachments.photos
-    private var send by mutableStateOf<(suspend (SendChatMessageRequest) -> Unit)?>(null)
+    private var send by mutableStateOf<ChatSender?>(null)
     private var sendJob: Job? = null
     var sending by mutableStateOf(false)
         private set
@@ -52,7 +40,11 @@ internal class ChatSession(
         private set
     val connected get() = send != null
     val uploaded get() = attachments.uploadId != null
-    val canSend get() = connected && !sending && (photos.isNotEmpty() || composer.value.text.isNotBlank())
+    val waiting get() = api.offline?.outbox.orEmpty().filter { it.roomId == roomId }
+    val queuing get() = !connected || waiting.isNotEmpty()
+    val canSend get() = !sending && if (queuing)
+        api.chatClient.available && api.offline?.owner != null && photos.isEmpty() && composer.value.text.trim().length in 1..255
+        else photos.isNotEmpty() || composer.value.text.isNotBlank()
 
     fun reconnect() {
         connectionError = null
@@ -68,12 +60,7 @@ internal class ChatSession(
     fun clearPhotos() = attachments.clear()
 
     private fun confirmOwn(id: String) {
-        if (composer.confirm(id)) {
-            actionError = null
-        } else if (attachments.uploadId == id) {
-            clearPhotos()
-            actionError = null
-        }
+        if (composer.confirm(id)) actionError = null
     }
 
     suspend fun loadOlder(page: Int, onUnauthorized: () -> Unit) {
@@ -89,22 +76,7 @@ internal class ChatSession(
         }
     }
 
-    private suspend fun prepare(): SendChatMessageRequest {
-        if (photos.isNotEmpty()) {
-            val id = attachments.uploadId ?: api.uploadChatPhotos(roomId, photos.toList()).also(attachments::uploaded)
-            return SendChatMessageRequest(
-                id = id,
-                message = "사진을 보냈습니다",
-                type = "IMAGE",
-                roomId = roomId,
-            )
-        }
-        val draft = composer.value
-        val prepared = api.prepareChatText(roomId, draft.text, draft.replyId, draft.pending)
-        composer.update(composer.value.copy(pending = prepared))
-        return prepared.request
-    }
-
+    @OptIn(kotlin.uuid.ExperimentalUuidApi::class)
     fun sendDraft(
         scope: CoroutineScope,
         onUnauthorized: () -> Unit,
@@ -112,12 +84,23 @@ internal class ChatSession(
         onSent: () -> Unit,
     ) {
         if (!canSend) return
+        if (queuing) {
+            val value = composer.value
+            val text = value.text.trim()
+            val id = value.pending?.takeIf { it.original == text && it.request.replyToId == value.replyId }?.request?.id
+                ?: kotlin.uuid.Uuid.random().toString()
+            if (api.offline?.enqueue(com.kwanwoo.app.data.PendingText(id, roomId, text, value.replyId)) == true) {
+                composer.clear()
+                actionError = null
+            } else actionError = "전송 대기 중인 메시지를 확인하세요. 최대 50개까지 가능합니다."
+            return
+        }
         sending = true
         actionError = null
         sendJob = scope.launch {
             var sentId: String? = null
             try {
-                val request = prepare()
+                val request = composer.prepare(api)
                 // Uploads can finish after a reconnect, so use the current connection here.
                 val transmit = send ?: throw ApiException("채팅에 다시 연결한 뒤 전송해 주세요")
                 sentId = request.id
@@ -172,59 +155,4 @@ internal class ChatSession(
             backoff = (backoff * 2).coerceAtMost(15_000)
         }
     }
-}
-
-// The read boundary and server clock are sampled again when the app returns to this room.
-internal class ChatPresence {
-    val pageLoaded = CompletableDeferred<Unit>()
-    private val readSignals = Channel<Unit>(Channel.CONFLATED)
-    private var serverClock by mutableStateOf<ChatServerClock?>(null)
-
-    fun serverNow(): Instant? = serverClock?.now()
-
-    private var lastVisible: String? = null
-
-    fun markRead(id: String?) {
-        if (lastVisible == id) return
-        lastVisible = id
-        readSignals.trySend(Unit)
-    }
-
-    suspend fun track(api: KwanwooApi, roomId: String, onUnauthorized: () -> Unit) {
-        pageLoaded.await()
-        var activated = false
-        var sampledClock = false
-        try {
-            while (true) {
-                var wait = 60_000L
-                try {
-                    api.setChatPresence(roomId, active = true, through = lastVisible)
-                    activated = true
-                    if (!sampledClock) {
-                        val markedAt = TimeSource.Monotonic.markNow()
-                        val sample = api.loadChatPage(roomId, limit = 1).serverTime?.let(::serverLocalTime)
-                        if (sample != null && markedAt.elapsedNow() < 2.seconds) serverClock = ChatServerClock(sample, markedAt)
-                        sampledClock = true
-                    }
-                } catch (exception: Exception) {
-                    exception.requestError("채팅방 접속 상태를 갱신하지 못했습니다", onUnauthorized)
-                    if (exception is ApiException && exception.statusCode in setOf(401, 403, 404)) break
-                    wait = exception.retryDelayMillis(wait)
-                    delay(wait)
-                    continue
-                }
-                // Coalesce new messages and scrolls into one read update every two seconds at most.
-                delay(2_000)
-                withTimeoutOrNull(wait - 2_000) { readSignals.receive() }
-            }
-        } finally {
-            if (activated) withContext(NonCancellable) {
-                withTimeoutOrNull(3_000) { runCatching { api.setChatPresence(roomId, active = false) } }
-            }
-        }
-    }
-}
-
-private class ChatServerClock(private val baseline: Instant, private val receivedAt: TimeMark) {
-    fun now(): Instant = baseline + receivedAt.elapsedNow()
 }

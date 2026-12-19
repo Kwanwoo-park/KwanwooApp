@@ -85,10 +85,10 @@ internal data class ReportDraft(
 )
 
 @Serializable
-private data class BugReportRequest(val title: String, val screen: String?, val description: String)
+private data class BugReportRequest(val title: String, val screen: String?, val description: String, val traceId: String? = null)
 
-internal suspend fun KwanwooApi.sendBugReport(title: String, screen: String, description: String) {
-    val report = BugReportRequest(title.trim(), screen.trim().ifEmpty { null }, description.trim())
+internal suspend fun KwanwooApi.sendBugReport(title: String, screen: String, description: String, traceId: String? = null) {
+    val report = BugReportRequest(title.trim(), screen.trim().ifEmpty { null }, description.trim(), traceId)
     if (report.title.isEmpty() || report.description.isEmpty()) throw ApiException("제목과 상세 내용을 입력해 주세요.")
     if (!supports(MobileFeature.BUG_REPORTS)) throw ApiException("현재 서버에서 버그 신고를 지원하지 않습니다.")
     try {

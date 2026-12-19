@@ -15,7 +15,7 @@ private enum class RoofTab(val label: String) {
 @Composable
 internal fun Studio.Roof() {
     Strip {
-        Action("3D 놀이터 · 음성 채팅 · 상영회", run = roof)
+        Action("옥상 놀이터 · 음성 채팅 · 상영회", run = roof)
         Action("실시간 관전", run = watch)
     }
     var tab by remember { mutableStateOf(RoofTab.QUESTS) }
@@ -158,6 +158,16 @@ private fun Studio.Garden(profile: JsonObject) {
         }
     }
     GardenVisits(profile.list("visits"), items)
+    Load("/roof/guests", allowEmpty = true) { data ->
+        Tile("내 정원 방명록") {
+            for (entry in data.jsonArray) {
+                val guest = entry.jsonObject
+                Text(guest.str("name") + " · " + guest.str("at").shortDate())
+                Text(guest.str("body"))
+                Action("방명록 삭제") { change("/roof/guests/" + guest.num("id"), "DELETE") }
+            }
+        }
+    }
 }
 
 @Composable
@@ -176,6 +186,11 @@ private fun Studio.GardenVisits(visits: List<JsonObject>, items: List<JsonObject
     Load("/roof/visit/$visit") { data ->
         val garden = data.jsonObject
         Tile(garden.str("name")) {
+            var message by remember(visit) { mutableStateOf("") }
+            Input("방명록에 남길 말", message) { message = it }
+            Action("남기기", message.isNotBlank() && !busy) {
+                change("/roof/visit/$visit", "POST", buildJsonObject { put("body", message.trim()) }) { message = "" }
+            }
             garden.str("tiles").chunked(GARDEN_WIDTH).forEach { line ->
                 Text(line.map { gardenIcon(items, it) }.joinToString("   "))
             }

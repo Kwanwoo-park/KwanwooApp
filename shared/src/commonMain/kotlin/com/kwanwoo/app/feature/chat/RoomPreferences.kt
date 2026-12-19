@@ -11,6 +11,8 @@ internal data class RoomPreference(
     val placement: String = "NORMAL",
     val notice: String? = null,
     val noticeId: String? = null,
+    val name: String = "",
+    val bypassQuiet: Boolean = false,
 )
 
 internal suspend fun KwanwooApi.roomPreferences(): List<RoomPreference> =

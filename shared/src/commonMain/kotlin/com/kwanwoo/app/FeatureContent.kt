@@ -5,11 +5,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.storage.checkSharedItems
-import com.kwanwoo.app.feature.studio.StudioScreen
-import com.kwanwoo.app.data.EmbeddedPage
+import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.feature.account.ManageAccountsScreen
 import com.kwanwoo.app.feature.account.TransactionScreen
 import com.kwanwoo.app.feature.account.TransferScreen
+import com.kwanwoo.app.feature.board.BoardDraft
 import com.kwanwoo.app.feature.board.BoardSearchScreen
 import com.kwanwoo.app.feature.journal.BookReviewsScreen
 import com.kwanwoo.app.feature.journal.CollectionScreen
@@ -23,8 +23,12 @@ import com.kwanwoo.app.feature.member.GuestAppealScreen
 import com.kwanwoo.app.feature.member.PasswordScreen
 import com.kwanwoo.app.feature.member.ReportsScreen
 import com.kwanwoo.app.feature.memo.MemoEditor
+import com.kwanwoo.app.feature.studio.StudioScreen
+import com.kwanwoo.app.feature.organizer.OrganizerScreen
 import com.kwanwoo.app.feature.todo.TodoScreen
-import com.kwanwoo.app.ui.EmbeddedStudyScreen
+import com.kwanwoo.app.feature.studio.StudioTab
+import com.kwanwoo.app.feature.admin.AdminScreen
+import com.kwanwoo.app.feature.roof.RoofScreen
 import com.kwanwoo.app.ui.PublicDemoScreen
 import com.kwanwoo.app.ui.SavedBoardsScreen
 import com.kwanwoo.app.ui.WeekReviewScreen
@@ -32,7 +36,7 @@ import com.kwanwoo.app.ui.model.Screen
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AppState.FeatureContent(feature: FeatureRoute, bottomNavigation: @Composable () -> Unit) {
+internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boolean, bottomNavigation: @Composable () -> Unit) {
     when (feature) {
         is FeatureRoute.Diary -> DiaryScreen(api, currentMember?.id ?: 0, feature.id, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.Collection -> CollectionScreen(api, openExternalUrl, navigation::closeFeature, ::sessionExpired)
@@ -81,36 +85,52 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, bottomNavigation: @C
             admin = currentMember?.role == "ADMIN",
             back = navigation::closeFeature,
             unauthorized = ::sessionExpired,
-            post = navigation::openPost,
+            source = ::openTodoSource,
+            external = openExternalUrl,
+            navigate = { features.add(it) },
             film = ::openVideo,
             roof = ::openRooftop,
-            watch = { features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP, "/playground?club=watch")) },
+            watch = { features.add(FeatureRoute.Roof(watch = true)) },
         )
+        is FeatureRoute.Organizer -> OrganizerScreen(feature, api, navigation::closeFeature, ::sessionExpired,
+            ::openTodoSource, chats::refresh)
         FeatureRoute.Library -> LocalLibrary()
         FeatureRoute.Compatibility -> CompatibilityScreen(api, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.DeviceLock -> DeviceLockSettings(navigation::closeFeature)
         FeatureRoute.QuickTodo -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired,
-            ::openTodoSource, startAdding = true)
+            ::openTodoSource, startAdding = true, onFocus = ::openFocus)
         is FeatureRoute.LocalMemo -> MemoAccess(navigation::closeFeature) { owner ->
             MemoEditor(api, feature.original, owner, ::sessionExpired, local = feature.draft, onBack = navigation::closeFeature)
         }
+        is FeatureRoute.Videos -> if (!feature.admin || currentMember?.role == "ADMIN") {
+            com.kwanwoo.app.feature.video.RecommendationScreen(api, feature, navigation::closeFeature,
+                ::sessionExpired, openExternalUrl) { features.add(FeatureRoute.Videos(it)) }
+        }
+        FeatureRoute.Register -> com.kwanwoo.app.feature.auth.RegisterScreen(api, navigation::closeFeature)
+        FeatureRoute.Games -> com.kwanwoo.app.feature.games.GamesScreen(api, loggedIn, navigation::closeFeature, ::openRooftop, ::sessionExpired)
+        FeatureRoute.Portfolio -> com.kwanwoo.app.ui.PortfolioScreen(api, navigation::closeFeature, openExternalUrl)
         FeatureRoute.Demo -> PublicDemoScreen(navigation::closeFeature)
-        is FeatureRoute.Web -> {
-            // Release the rooftop microphone before joining a private call.
-            if (feature.page != EmbeddedPage.ROOFTOP || dialogs.voiceCall == null) EmbeddedStudyScreen(
-                api, feature, {
-                    navigation.closeFeature()
-                    if (feature.page == EmbeddedPage.ORGANIZER) chats.refresh()
-                }, openExternalUrl, ::sessionExpired,
-                onOrganizerLink = ::openTodoSource,
-                onVideo = { features.add(it) },
-                onRooftop = ::openRooftop,
-                onBoardHome = { navigation.openScreen(Screen.Feed) },
-                signedIn = loggedIn,
-            )
+        is FeatureRoute.Admin -> if (currentMember?.role == "ADMIN") {
+            AdminScreen(api, feature, navigation::closeFeature, ::sessionExpired,
+                videos = { features.add(FeatureRoute.Videos(admin = true)) },
+                operations = { features.add(FeatureRoute.Studio(StudioTab.OPS)) },
+                source = ::openTodoSource, external = openExternalUrl)
+        }
+        is FeatureRoute.Roof -> if (appInForeground && calls.request == null) {
+            val owner = currentMember?.id?.takeIf { it > 0 } ?: return
+            val drafts = rememberDraftStore()
+            RoofScreen(api, feature.watch, navigation::closeFeature, ::sessionExpired,
+                club = { features.add(FeatureRoute.Studio(StudioTab.ROOF)) }, external = openExternalUrl) { encoded ->
+                fun stillHere() = loggedIn && currentMember?.id == owner && features.lastOrNull() === feature
+                if (stillHere()) {
+                    val failure = BoardDraft(drafts, owner).importRoofPhoto(encoded)
+                    if (failure == null && stillHere()) navigation.openScreen(Screen.Write)
+                    failure
+                } else null
+            }
         }
         is FeatureRoute.WidgetTodos -> {
-            TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource, feature.due)
+            TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource, feature.due, onFocus = ::openFocus)
         }
         is FeatureRoute.SharedMemo -> MemoAccess(navigation::closeFeature) { owner ->
             MemoEditor(api, null, owner, ::sessionExpired, feature.share) {
@@ -121,9 +141,9 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, bottomNavigation: @C
         }
         is FeatureRoute.SelectedTodo -> TodoScreen(
             api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource,
-            selectedId = feature.selectedId, showList = feature::showList,
+            selectedId = feature.selectedId, showList = feature::showList, onFocus = ::openFocus,
         )
-        FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource)
+        FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource, onFocus = ::openFocus)
         is FeatureRoute.Transfer -> TransferScreen(
             api, currentMember?.id ?: return, feature.email, feature.name, navigation::closeFeature, { scope.launch { accounts.load() } }, ::sessionExpired,
         )

@@ -10,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
@@ -35,10 +36,15 @@ class EditorDraftTest {
             assertTrue(ChatComposer(store, 7, "other").attachments.photos.isEmpty())
             assertTrue(ChatComposer(store, 8, "room").attachments.photos.isEmpty())
             BoardDraft(store, 7).clear()
-            val restored = ChatComposer(store, 7, "room").attachments
+            val composer = ChatComposer(store, 7, "room")
+            val restored = composer.attachments
             assertEquals(listOf(photo), restored.photos)
             assertEquals("message-1", restored.uploadId)
-            restored.clear()
+            composer.update(ChatInput("사진 이후에 보낼 내용"))
+            assertFalse(composer.confirm("another-id"))
+            assertTrue(SystemFileSystem.exists(photo.path))
+            assertTrue(composer.confirm("message-1"))
+            assertEquals("사진 이후에 보낼 내용", composer.value.text)
             assertFalse(SystemFileSystem.exists(photo.path))
             assertNull(ChatComposer(store, 7, "room").attachments.uploadId)
         } finally {
@@ -119,6 +125,29 @@ class EditorDraftTest {
         assertEquals(empty, diary.text)
         assertEquals(empty, draft(7, "diary:new", false).text)
         assertEquals(updated, draft(7, "board", true).text)
+    }
+
+    @Test
+    fun roofPhotoAppendsToOnlyTheCurrentMembersDraft() = runTest {
+        val path = Path(SystemTemporaryDirectory, "roof-test-${Uuid.random()}")
+        val store = MemoryDrafts(path)
+        try {
+            val draft = BoardDraft(store, 5)
+            val before = cachePhoto(Buffer().apply { write("GIF89a-photo".encodeToByteArray()) }, requireNotNull(draft.directory))
+            draft.add(listOf(before))
+            assertNotNull(draft.importRoofPhoto("R0lGODlhAAAA"))
+            assertNotNull(draft.importRoofPhoto("/9j/!"))
+            assertEquals(listOf(before), draft.photos)
+            assertNull(draft.importRoofPhoto("/9j/4AAQSkZJRgAB/9k="))
+            val restored = BoardDraft(store, 5).photos
+            assertEquals(2, restored.size)
+            assertEquals(before, restored.first())
+            assertEquals("image/jpeg", restored.last().mediaType)
+            assertTrue(BoardDraft(store, 6).photos.isEmpty())
+        } finally {
+            store.clearMember(5)
+            SystemFileSystem.delete(path, mustExist = false)
+        }
     }
 
     @Test

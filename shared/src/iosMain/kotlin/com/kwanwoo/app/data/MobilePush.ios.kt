@@ -13,7 +13,7 @@ import platform.UserNotifications.UNUserNotificationCenter
 internal actual fun rememberPushPermission(): (() -> Unit)? = remember {
     {
         UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(
-            UNAuthorizationOptionAlert or UNAuthorizationOptionSound,
+            UNAuthorizationOptionAlert or UNAuthorizationOptionSound or platform.UserNotifications.UNAuthorizationOptionBadge,
         ) { granted, _ ->
             if (granted) requestApnsToken?.invoke()
         }

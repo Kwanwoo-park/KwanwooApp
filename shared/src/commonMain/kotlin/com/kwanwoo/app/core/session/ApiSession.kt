@@ -1,5 +1,6 @@
 package com.kwanwoo.app.core.session
 
+import com.kwanwoo.app.core.navigation.traceFormat
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.isSuccessful
 import com.kwanwoo.app.core.network.toApiException
@@ -27,6 +28,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+internal data class RequestFailure(val status: Int, val traceId: String?, val at: Long = Clock.System.now().epochSeconds) {
+    fun isRecent(now: Long = Clock.System.now().epochSeconds) = now - at in 0L until 86_400L
+    val description get() = listOfNotNull("HTTP $status", traceId).joinToString(" · ")
+}
 
 // Only this class rotates tokens. A request that started under one login must never
 // retry with credentials from another account.
@@ -58,6 +64,7 @@ internal class ApiSession(
     }
 
     private fun clear() {
+        recentFailure = null
         version++
         tokenStore.clear()
     }
@@ -73,7 +80,7 @@ internal class ApiSession(
 
     suspend fun revision(): Long = mutex.withLock { version }
 
-    var recentFailure: String? = null
+    var recentFailure: RequestFailure? = null
         private set
 
     suspend fun inSession(expected: Long, action: () -> Unit) = mutex.withLock {
@@ -92,11 +99,6 @@ internal class ApiSession(
         val expiresAt = tokenExpirySeconds(auth.token) ?: return auth
         if (expiresAt > Clock.System.now().epochSeconds + 15) return auth
         return refresh(auth) ?: throw ApiException("로그인이 필요합니다", 401)
-    }
-
-    suspend fun renewWebSession(previous: SessionToken): SessionToken {
-        if (current().version != previous.version) throw ApiException("로그인 세션이 변경되었습니다", 401)
-        return refresh(previous) ?: throw ApiException("세션이 만료되었습니다. 다시 로그인해 주세요", 401)
     }
 
     suspend fun endSession(path: String, method: HttpMethod, configure: HttpRequestBuilder.() -> Unit) {
@@ -156,8 +158,8 @@ internal class ApiSession(
         }
         val redirect = allowRedirect && response.status.value in 300..399
         if (!response.status.isSuccessful() && !redirect) {
-            val trace = response.headers["X-Study-Request"]?.takeIf { it.matches(Regex("[a-f0-9-]{36}")) }
-            recentFailure = listOfNotNull("HTTP " + response.status.value, trace).joinToString(" · ")
+            val trace = response.headers["X-Study-Request"]?.takeIf(traceFormat::matches)
+            inSession(auth.version) { recentFailure = RequestFailure(response.status.value, trace) }
             throw response.toApiException()
         }
         return response

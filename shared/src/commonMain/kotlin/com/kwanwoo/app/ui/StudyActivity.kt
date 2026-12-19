@@ -41,6 +41,7 @@ import com.kwanwoo.app.design.FeaturePage
 import com.kwanwoo.app.design.FeaturePager
 import com.kwanwoo.app.design.FeaturePagerState
 import com.kwanwoo.app.feature.journal.JournalRow
+import com.kwanwoo.app.feature.studio.FocusBreakdown
 
 @Composable
 internal fun SavedBoardsScreen(api: KwanwooApi, onBack: () -> Unit, onOpen: (Long) -> Unit, onRemoved: (Long) -> Unit, onUnauthorized: () -> Unit) {
@@ -98,6 +99,7 @@ internal fun WeekReviewScreen(api: KwanwooApi, offset: Int, onOffsetChange: (Int
             if (offset > 0) TextButton(onClick = { onOffsetChange(0) }) { Text("이번 주") }
         }
         FeatureForm {
+            FocusBreakdown(api, offset, onUnauthorized)
             FeatureError(error) { retry++ }
             val current = review
             if (current == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())

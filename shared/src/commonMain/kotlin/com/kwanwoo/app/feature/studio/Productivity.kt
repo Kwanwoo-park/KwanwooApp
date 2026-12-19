@@ -10,9 +10,9 @@ import kotlin.time.Clock
     var offset by remember { mutableIntStateOf(0) }
     var selected by remember(offset) { mutableStateOf("") }
     Strip {
-        Action("이전 달") { offset-- }
+        Action("이전 달", offset > -1199) { offset-- }
         Action("이번 달") { offset = 0; selected = "" }
-        Action("다음 달") { offset++ }
+        Action("다음 달", offset < 1199) { offset++ }
     }
     Load("/month?offset=$offset") { result ->
         val m = result.jsonObject
@@ -21,18 +21,13 @@ import kotlin.time.Clock
             Text("집중 ${m.num("minutes")}분")
         }
         val days = m.list("entries").groupBy { it.str("day") }
-        Strip {
-            Action("전체") { selected = "" }
-            days.keys.forEach { date -> Action(date.takeLast(2) + "일") { selected = date } }
-        }
-        days.filter { selected.isEmpty() || it.key == selected }.forEach { (day, entries) ->
-            Tile(day) {
-                entries.forEach {
-                    val text = it.str("kind") + " · " + it.str("title")
-                    val id = it.str("link").substringAfter("/board/view?id=", "").toLongOrNull()
-                    if (id == null) Text(text) else TextButton({ post(id) }) { Text(text) }
-                }
-            }
+        MonthGrid(m.str("month"), days.mapValues { it.value.size }, selected) { selected = it }
+        if (selected.isNotEmpty()) {
+            Action("한 달 전체 보기") { selected = "" }
+            Tile(selected) { Agenda(days[selected].orEmpty()) }
+        } else {
+            if (days.isEmpty()) Text("등록된 일정이 없어요.")
+            days.forEach { (day, entries) -> Tile(day) { Agenda(entries) } }
         }
     }
 }
@@ -60,7 +55,7 @@ import kotlin.time.Clock
                 Action("기록 없이 중단") { change("/focus", "DELETE") }
             } else {
                 Input("집중 시간 (5~90분)", minutes) { minutes = it.filter(Char::isDigit).take(2) }
-                Action("집중 시작", (minutes.toIntOrNull() ?: 0) in 5..90) { change("/focus?minutes=$minutes", "POST") }
+                FocusStart(minutes.toIntOrNull())
             }
             Text("오늘 ${f.num("today")}분 · 최근 7일 ${f.num("week")}분")
         }
@@ -70,19 +65,44 @@ import kotlin.time.Clock
 @Composable internal fun Studio.Notes() {
     var folder by remember { mutableStateOf("") }
     var open by remember { mutableStateOf("") }
+    var videoNotes by remember { mutableStateOf<Map<Long, JsonObject>>(emptyMap()) }
+    Load("/video-notes", allowEmpty = true) { links ->
+        LaunchedEffect(links) {
+            videoNotes = links.jsonArray.map { it.jsonObject }.associateBy { it.num("memo") }
+        }
+    }
     Load("/notes") { result ->
         val notes = result.jsonArray.map { it.jsonObject }
+        val folders = notes.map { it.str("folder") }.distinct().filter { it.isNotBlank() }
+        LaunchedEffect(folders) {
+            if (folder !in folders) folder = ""
+        }
+        val selected = notes.firstOrNull { it.str("id") == open }
+        if (selected != null) {
+            key(open) {
+                Action("메모 목록") { leave { open = "" } }
+                Tile(selected.str("title")) { Note(selected) }
+            }
+            return@Load
+        }
         Strip {
             Action("전체") { folder = "" }
-            notes.map { it.str("folder") }.distinct().filter { it.isNotBlank() }.forEach { f -> Action(f) { folder = f } }
+            folders.forEach { f -> Action(f) { folder = f } }
         }
         notes.filter { folder.isEmpty() || it.str("folder") == folder }.forEach { n ->
             val id = n.str("id")
             key(id) {
                 Tile(n.str("title")) {
                     Text(n.str("owner") + " · " + n.str("folder").ifBlank { "미분류" } + if (n.str("role") == "READ") " · 읽기 전용" else "")
-                    Action(if (open == id) "접기" else "열기") { open = if (open == id) "" else id }
-                    if (open == id) Note(n)
+                    Strip {
+                        Action("열기") { open = id }
+                        videoNotes[n.num("id")]?.let { link ->
+                            val seconds = link.num("at").toInt()
+                            if (link.flag("available")) Action("영상 ${seconds / 60}분 ${seconds % 60}초") {
+                                film(link.num("video"), seconds)
+                            } else Text("추천이 해제된 영상입니다.")
+                        }
+                    }
                 }
             }
         }
@@ -91,21 +111,14 @@ import kotlin.time.Clock
 
 @Composable private fun Studio.Note(n: JsonObject) {
     val path = "/notes/" + n.str("id")
-    var dir by remember { mutableStateOf(n.str("folder")) }
+    var dir by remember(n.str("folder")) { mutableStateOf(n.str("folder")) }
     Load(path) { data ->
-        val note = data.jsonObject
-        var title by remember(note) { mutableStateOf(note.str("title")) }
-        var text by remember(note) { mutableStateOf(note.str("content")) }
-        if (n.str("role") == "READ") Text(text)
-        else {
-            Input("제목", title) { title = it }
-            Input("내용", text, true) { text = it }
-            Action("내용 저장") {
-                change(path, data = buildJsonObject { put("title", title); put("content", text); put("version", note.num("version")) })
-            }
+        when (n.str("role")) {
+            "OWNER", "EDIT" -> SharedEditor(path, data.jsonObject, n.str("role") == "OWNER")
+            else -> Text(data.jsonObject.str("content"))
         }
     }
-    Input("폴더 이름", dir) { dir = it }
+    Input("폴더 이름", dir) { dir = it.take(50) }
     Action("폴더 이동") { change("$path/folder", data = buildJsonObject { put("name", dir) }) }
     if (n.str("role") == "OWNER") {
         var email by remember { mutableStateOf("") }

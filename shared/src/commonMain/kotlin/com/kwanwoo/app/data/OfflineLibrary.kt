@@ -12,7 +12,15 @@ import kotlin.time.Clock
 internal data class SavedReading(val key: String, val title: String, val body: String, val updated: Long)
 
 @Serializable
-private data class OfflineData(val owner: Long, val readings: List<SavedReading> = emptyList())
+internal data class PendingText(
+    val id: String, val roomId: String, val message: String, val replyToId: String? = null,
+)
+
+@Serializable
+private data class OfflineData(
+    val owner: Long, val readings: List<SavedReading> = emptyList(), val cursor: Long? = null,
+    val pending: List<PendingText> = emptyList(),
+)
 
 internal class OfflineLibrary(private val vault: KVault) {
     private val key = "offline_readings"
@@ -36,8 +44,34 @@ internal class OfflineLibrary(private val vault: KVault) {
         persist(data.copy(readings = items.take(20)))
     }
 
+    val outbox get() = state?.pending.orEmpty()
+
+    fun enqueue(row: PendingText): Boolean {
+        val data = state ?: return false
+        if (data.pending.size >= 50 || row.message.isBlank() || row.message.length > 255) return false
+        if (data.pending.none { it.id == row.id }) persist(data.copy(pending = data.pending + row))
+        return true
+    }
+
+    fun discard(id: String) {
+        state?.let { data -> persist(data.copy(pending = data.pending.filterNot { it.id == id })) }
+    }
+
+    fun cursor(owner: Long): Long? = state?.takeIf { it.owner == owner }?.cursor
+
+    fun advance(owner: Long, cursor: Long, invalidated: Set<String>, reset: Boolean) {
+        val data = state?.takeIf { it.owner == owner } ?: return
+        if (cursor == data.cursor && !reset && invalidated.isEmpty()) return
+        persist(data.copy(cursor = cursor, readings = data.readings.filterNot {
+            it.key in invalidated || (reset && it.key.startsWith("chat:"))
+        }))
+    }
+
     fun remove(key: String) {
-        state?.let { persist(it.copy(readings = it.readings.filterNot { item -> item.key == key })) }
+        state?.let { data ->
+            persist(data.copy(readings = data.readings.filterNot { it.key == key },
+                pending = data.pending.filterNot { "chat:" + it.roomId == key }))
+        }
     }
 
     fun clear() {

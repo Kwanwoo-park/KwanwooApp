@@ -2,7 +2,6 @@ package com.kwanwoo.app.feature.chat
 
 import com.kwanwoo.app.core.navigation.AppNavigation
 import com.kwanwoo.app.core.network.ApiException
-import com.kwanwoo.app.core.network.studyAccessCookie
 import com.kwanwoo.app.core.network.studyHost
 import com.kwanwoo.app.data.BoardPreview
 import com.kwanwoo.app.data.MemoryTokens
@@ -20,7 +19,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import io.ktor.websocket.Frame
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -29,10 +27,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TestTimeSource
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -357,17 +352,15 @@ class ChatApiTest {
     }
 
     @Test
-    fun voiceRequiresRoomHttpsAndHttpOnlyCookie() {
-        val invitedUrl = chatRoomWebUrl("room-1", "invite&value")
+    fun roomInvitesAreRestrictedToStudy() {
+        val invitedUrl = chatRoomWebUrl("room-1")
         assertEquals("room-1", roomIdFromInvite(invitedUrl))
         assertEquals("room-1", roomIdFromInvite(" room-1 "))
-        assertTrue("acceptAudioCall=invite%26value" in invitedUrl)
-        assertTrue(isVoicePage(chatRoomWebUrl("room-1"), invitedUrl))
-        assertFalse(isVoicePage(chatRoomWebUrl("room-2"), invitedUrl))
+        assertTrue(invitedUrl.startsWith("https://$studyHost/"))
         assertNull(roomIdFromInvite("https://example.invalid/chat/chatRoom?roomId=room-1"))
         assertNull(roomIdFromInvite("https://$studyHost:444/chat/chatRoom?roomId=room-1"))
         assertNull(roomIdFromInvite("https://$studyHost/chat/chatRoom?roomId=room%2F1"))
-        assertEquals("access_token=test; Path=/; Secure; HttpOnly; SameSite=Strict", studyAccessCookie("test"))
+        assertNull(roomIdFromInvite("https://fake@$studyHost/chat/chatRoom?roomId=room-1"))
     }
 
     @Test
@@ -387,79 +380,6 @@ class ChatApiTest {
             assertEquals("음성 통화", api.loadIncomingCall()?.mediaLabel)
             assertNull(api.loadIncomingCall())
         }
-    }
-
-    @Test
-    fun stompUsesUtf8LengthAndJoinsChunks() = runTest {
-        val body = """{"message":"안녕 👋"}"""
-        val encoded = stompFrame("SEND", mapOf("destination" to "/api/chat/message/send"), body)
-        assertTrue("content-length:${body.encodeToByteArray().size}\n" in encoded)
-        assertTrue(encoded.endsWith("\n\n$body\u0000"))
-
-        val websocket = Channel<Frame>(Channel.UNLIMITED)
-        websocket.send(Frame.Text("\nCONNEC"))
-        websocket.send(Frame.Text("TED\nversion:1.2\n\n\u0000\nMESSAGE\n\n$body\u0000"))
-        websocket.close()
-        val reader = StompReader(websocket)
-        assertEquals(StompFrame("CONNECTED", ""), reader.nextFrame())
-        assertEquals(StompFrame("MESSAGE", body), reader.nextFrame())
-        assertNull(reader.nextFrame())
-    }
-
-    @Test
-    fun roomFramesIgnorePrivateLimitNotices() = runTest {
-        val body = """{"destination":"/api/chat/message/send","message":"잠시 후 다시 전송해 주세요.","retryAfter":"12"}"""
-        val socket = Channel<Frame>(Channel.UNLIMITED)
-        socket.send(Frame.Text("MESSAGE\r\nsubscription:limits\r\n\r\n$body\u0000"))
-        socket.send(Frame.Text("MESSAGE\nsubscription:room\n\n$body\u0000"))
-        socket.close()
-        val reader = StompReader(socket)
-        assertEquals(12, reader.nextFrame()?.chatLimitNotice()?.retryAfter)
-        assertNull(reader.nextFrame()?.chatLimitNotice())
-    }
-
-    @Test
-    fun roomDecodesPostsEditsAndPolls() {
-        val body = """{"id":"m1","roomId":"r","type":"IMAGE","message":"사진을 보냈습니다","replyToId":null,"email":"me@example.invalid","registerTime":"2026-12-12T08:10:00","list":["/p.jpg"]}"""
-        val frame = StompFrame("MESSAGE", body, "room")
-        val posted = assertIs<ChatRoomEvent.Posted>(frame.roomEvent("r")).message
-        assertEquals(listOf("/p.jpg"), posted.list)
-        assertEquals("me@example.invalid", posted.senderEmail)
-        assertNull(frame.roomEvent("another-room"))
-        assertNull(frame.copy(subscription = "limits").roomEvent("r"))
-
-        val text = """{"id":"m2","roomId":"r","message":"답장","registerTime":"2026-12-12T08:10:01","member":{"email":"reader@example.invalid"},"list":null,"replyToId":"m1"}"""
-        val reply = assertIs<ChatRoomEvent.Posted>(frame.copy(body = text).roomEvent("r")).message
-        assertEquals("m1", reply.replyToId)
-        assertEquals("reader@example.invalid", reply.senderEmail)
-        assertTrue(reply.list.isEmpty())
-        for (action in listOf("UPDATED", "DELETED_FOR_ALL")) {
-            val change = frame.copy(body = """{"id":"m2","action":"$action","message":"변경됨","editedByAdmin":true}""")
-            assertEquals(ChatMessageChange("m2", action, "변경됨", true), assertIs<ChatRoomEvent.Changed>(change.roomEvent("r")).change)
-        }
-        assertEquals(ChatRoomEvent.PollUpdated, frame.copy(body = """{"action":"POLL_UPDATED"}""").roomEvent("r"))
-        assertNull(frame.copy(body = """{"action":"unknown","id":"m1"}""").roomEvent("r"))
-        assertNull(frame.copy(body = "invalid").roomEvent("r"))
-    }
-
-    @Test
-    fun chatHonorsBurstMinuteAndServerLimits() = runTest {
-        val clock = TestTimeSource()
-        val window = ChatSendWindow(clock)
-        repeat(24) { batch ->
-            repeat(5) { window.reserve() }
-            if (batch == 0) assertEquals(2, assertFailsWith<ApiException> { window.reserve() }.retryAfterSeconds)
-            clock += 1_010.milliseconds
-        }
-        assertEquals(36, assertFailsWith<ApiException> { window.reserve() }.retryAfterSeconds)
-        clock += 36_000.milliseconds
-        window.reserve()
-        window.pause(9)
-        window.pause(1)
-        clock += 8_500.milliseconds
-        assertEquals(1, assertFailsWith<ApiException> { window.reserve() }.retryAfterSeconds)
-        clock += 500.milliseconds
-        window.reserve()
     }
 
     @Test

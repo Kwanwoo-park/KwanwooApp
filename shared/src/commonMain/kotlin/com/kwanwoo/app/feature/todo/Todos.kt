@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.AppHeader
+import com.kwanwoo.app.feature.studio.focusPath
+import com.kwanwoo.app.feature.studio.studio
 import com.kwanwoo.app.ui.SystemBackHandler
 import com.kwanwoo.app.ui.requestError
 import kotlin.time.Instant
@@ -72,7 +75,9 @@ internal fun TodoScreen(
     selectedId: Long? = null,
     showList: () -> Unit = {},
     startAdding: Boolean = false,
+    onFocus: (() -> Unit)? = null,
 ) {
+    val supported by api.serverFeatures.collectAsState()
     val scope = rememberCoroutineScope()
     var filter by remember(initialDue) { mutableStateOf(TodoFilter.entries.firstOrNull { initialDue != null && it.due == initialDue } ?: TodoFilter.ALL) }
     var page by remember(filter) { mutableIntStateOf(0) }
@@ -171,6 +176,9 @@ internal fun TodoScreen(
                     onDelete = { actionError = null; deleteItem = todo },
                     onStop = { actionError = null; stopSeries = todo },
                     onOpenSource = onOpenSource,
+                    onFocus = if (!todo.completed && onFocus != null && MobileFeature.STUDIO.key in supported) ({
+                        change({ api.studio(focusPath(25, "TODO", todo.id), "POST") }, onFocus)
+                    }) else null,
                 )
             }
             if (hasNext && !loading && !changing && listError == null) item {
@@ -225,6 +233,7 @@ private fun TodoRow(
     onDate: () -> Unit,
     onDelete: () -> Unit,
     onStop: () -> Unit,
+    onFocus: (() -> Unit)?,
     onOpenSource: (String) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -243,6 +252,7 @@ private fun TodoRow(
         Column {
             IconButton(enabled = enabled, onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "할 일 메뉴") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (onFocus != null) DropdownMenuItem(text = { Text("25분 집중") }, onClick = { menu = false; onFocus() })
                 DropdownMenuItem(text = { Text("내용 수정") }, onClick = { menu = false; onEdit() })
                 DropdownMenuItem(text = { Text("마감일 변경") }, onClick = { menu = false; onDate() })
                 if (todo.repeatActive) DropdownMenuItem(text = { Text("반복 중단") }, onClick = { menu = false; onStop() })

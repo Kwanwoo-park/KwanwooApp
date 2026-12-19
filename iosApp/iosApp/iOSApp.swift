@@ -132,11 +132,12 @@ final class StudyAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         center.delegate = self
         let reply = UNTextInputNotificationAction(identifier: "REPLY", title: "답장", options: .authenticationRequired,
                                                   textInputButtonTitle: "전송", textInputPlaceholder: "255자까지 입력")
+        let read = UNNotificationAction(identifier: "READ", title: "읽음", options: .authenticationRequired)
         let tasks = [("DONE", "완료"), ("HOUR", "1시간 후"), ("TOMORROW", "내일로")].map {
             UNNotificationAction(identifier: $0.0, title: $0.1, options: .authenticationRequired)
         }
         center.setNotificationCategories([
-            UNNotificationCategory(identifier: "STUDY_CHAT", actions: [reply], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: "STUDY_CHAT", actions: [reply, read], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: "STUDY_TODO", actions: tasks, intentIdentifiers: [], options: [])
         ])
         MobilePushKt.configureIosPush {
@@ -172,13 +173,13 @@ final class StudyAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
     ) {
         if let id = response.notification.request.content.userInfo["studyNotificationId"] as? String {
             let action = response.actionIdentifier
-            if ["DONE", "HOUR", "TOMORROW", "REPLY"].contains(action) {
+            if ["DONE", "HOUR", "TOMORROW", "REPLY", "READ"].contains(action) {
                 let text = (response as? UNTextInputNotificationResponse)?.userText
                 Task { @MainActor in
                     defer { completion() }
                     let result = try? await IosExtensionsKt.respondIos(id: id, action: action, text: text)
                     if result?.boolValue == true {
-                        if action != "REPLY" { _ = try? await IosExtensionsKt.refreshIosWidget() }
+                        if !["REPLY", "READ"].contains(action) { _ = try? await IosExtensionsKt.refreshIosWidget() }
                     } else {
                         let note = UNMutableNotificationContent()
                         note.title = "알림 처리 확인"

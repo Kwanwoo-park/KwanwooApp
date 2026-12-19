@@ -8,7 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.Profile
 import com.kwanwoo.app.core.storage.IncomingShare
-import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.feature.board.BoardSearchState
 import com.kwanwoo.app.feature.board.CommentSheetState
@@ -19,7 +18,6 @@ import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.feature.todo.TodoDueFilter
 import com.kwanwoo.app.ui.model.PostDetail
 import com.kwanwoo.app.ui.model.Screen
-import io.ktor.http.Url
 
 internal class AppNavigation {
     var screen by mutableStateOf(Screen.Feed)
@@ -63,7 +61,7 @@ internal class AppNavigation {
 
     fun afterLogin(enterRooftop: Boolean) {
         openScreen(Screen.Feed)
-        if (enterRooftop) features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP))
+        if (enterRooftop) features.add(FeatureRoute.Roof())
     }
 
     fun openPost(id: Long) {
@@ -212,6 +210,7 @@ internal sealed interface FeatureRoute {
         var tab by mutableStateOf(initial)
     }
 
+    class Organizer(val rooms: Boolean = false, val roomId: String? = null) : FeatureRoute
     data object Library : FeatureRoute
     data object QuickTodo : FeatureRoute
     data object Compatibility : FeatureRoute
@@ -229,6 +228,29 @@ internal sealed interface FeatureRoute {
     data object Contact : FeatureRoute
     data object Password : FeatureRoute
     data object Recover : FeatureRoute
+    class Admin(val path: String = "/admin/administrator") : FeatureRoute {
+        var query by mutableStateOf(com.kwanwoo.app.feature.admin.AdminQuery.initial(path))
+    }
+    class Roof(val watch: Boolean = false) : FeatureRoute
+    class Videos(id: Int? = null, seconds: Int = 0, val admin: Boolean = false) : FeatureRoute {
+        var id by mutableStateOf(id)
+        var seconds by mutableIntStateOf(seconds)
+        var page by mutableIntStateOf(0)
+        var saved by mutableStateOf(false)
+
+        fun backToList(): Boolean {
+            when {
+                id != null -> { id = null; seconds = 0 }
+                page > 0 -> page--
+                saved -> saved = false
+                else -> return false
+            }
+            return true
+        }
+    }
+    data object Register : FeatureRoute
+    data object Portfolio : FeatureRoute
+    data object Games : FeatureRoute
     data object Demo : FeatureRoute
     class WidgetTodos(val due: TodoDueFilter) : FeatureRoute
     data class SharedMemo(val share: IncomingShare) : FeatureRoute
@@ -240,85 +262,14 @@ internal sealed interface FeatureRoute {
     }
     data object TodoReminder : FeatureRoute
     data class Transfer(val email: String, val name: String) : FeatureRoute
-
-    class Web(val page: EmbeddedPage, private val startPath: String = page.path,
-              videoId: Int? = null, seconds: Int = 0) : FeatureRoute {
-        private var video = if (page == EmbeddedPage.RECOMMENDATION) VideoPage(id = videoId, seconds = seconds) else null
-        private var adminPath: String? = null
-
-        // The WebView handles ordinary links. Only use this path when opening or reconnecting.
-        val path: String get() = video?.path ?: adminPath ?: startPath
-
-        fun follow(url: Url, openVideo: (Web) -> Unit): Boolean {
-            if (url.encodedPath != EmbeddedPage.RECOMMENDATION.path) {
-                if (page == EmbeddedPage.ADMIN) adminPath = adminResumePath(url)
-                return true
-            }
-            val destination = VideoPage.from(url) ?: return false
-            if (page == EmbeddedPage.ADMIN) {
-                val player = Web(EmbeddedPage.RECOMMENDATION)
-                player.video = destination
-                openVideo(player)
-                return false
-            }
-            video = destination
-            return true
-        }
-
-        fun backToList(): Boolean {
-            video = video?.back() ?: return false
-            return true
-        }
-    }
-}
-
-private fun adminResumePath(url: Url): String? {
-    if (url.encodedPath == "/admin/redis") return "/admin/redis"
-    if (url.encodedPath == "/admin/event-logs") {
-        return if (url.parameters["broker"] == "REDIS") "/admin/event-logs?broker=REDIS" else "/admin/event-logs"
-    }
-    if (url.encodedPath != "/admin/recommendation") return null
-    val number = url.parameters["page"]?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
-    val edit = url.parameters["edit"]?.toIntOrNull()?.takeIf { it > 0 }
-    return "/admin/recommendation?page=$number" + (edit?.let { "&edit=$it" } ?: "")
-}
-
-private data class VideoPage(val number: Int = 0, val id: Int? = null, val saved: Boolean = false, val seconds: Int = 0) {
-    val path: String get() = buildString {
-        append("/recommendation?embedded=true")
-        if (saved) append("&saved=true")
-        if (number > 0) append("&page=$number")
-        if (id != null) append("&id=$id")
-        if (id != null && seconds > 0) append("&t=$seconds")
-    }
-
-    fun back(): VideoPage? = when {
-        id != null -> VideoPage(number, saved = saved)
-        number > 0 -> VideoPage(number - 1, saved = saved)
-        saved -> VideoPage()
-        else -> null
-    }
-
-    companion object {
-        fun from(url: Url): VideoPage? {
-            val params = url.parameters
-            val pages = params.getAll("page").orEmpty()
-            val ids = params.getAll("id").orEmpty()
-            if (pages.size > 1 || ids.size > 1) return null
-            val number = (pages.firstOrNull() ?: "0").toIntOrNull() ?: return null
-            val id = ids.firstOrNull()?.toIntOrNull()
-            if (number < 0 || (ids.isNotEmpty() && (id == null || id <= 0))) return null
-            return VideoPage(number, id, params["saved"] == "true", params["t"]?.toIntOrNull()?.coerceIn(0,3599999) ?: 0)
-        }
-    }
 }
 
 internal fun FeatureRoute.guestAccessible(): Boolean =
-    this == FeatureRoute.Appeal || this == FeatureRoute.Recover || this == FeatureRoute.Demo ||
-        (this is FeatureRoute.Web && !page.authenticated)
+    this == FeatureRoute.Games || this == FeatureRoute.Register || this == FeatureRoute.Portfolio ||
+        this == FeatureRoute.Appeal || this == FeatureRoute.Recover || this == FeatureRoute.Demo
 
 internal fun FeatureRoute?.allowsCallPrompt(): Boolean =
-    this !is FeatureRoute.Web || page.isGame
+    this !is FeatureRoute.Admin && this !is FeatureRoute.Videos && this !is FeatureRoute.Organizer
 
 internal data class AccountHistory(val number: String, val name: String?, val backScreen: Screen)
 

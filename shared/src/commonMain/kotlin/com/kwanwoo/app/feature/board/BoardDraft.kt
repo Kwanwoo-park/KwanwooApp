@@ -17,7 +17,9 @@ import com.kwanwoo.app.core.storage.editorDraftKey
 import com.kwanwoo.app.core.storage.readDraft
 import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.core.storage.restorePhotos
+import kotlin.io.encoding.Base64
 import kotlin.uuid.Uuid
+import kotlinx.io.Buffer
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -29,6 +31,10 @@ private data class BoardSubmission(val id: String, val text: EditorText, val fil
 
 @Serializable
 private data class SavedBoardDraft(val photos: List<DraftPhoto>, val submission: BoardSubmission? = null, val lastShare: String? = null)
+
+internal const val MAX_ROOF_BASE64 = 8 * 1024 * 1024
+
+internal fun validRoofPhoto(encoded: String) = encoded.length <= MAX_ROOF_BASE64 && encoded.startsWith("/9j/")
 
 internal class BoardDraft(private val store: EditorDraftStore, private val memberId: Long) {
     val directory = store.boardDirectory(memberId)
@@ -57,6 +63,17 @@ internal class BoardDraft(private val store: EditorDraftStore, private val membe
         lastShare = share.id
         add(selection.photos)
         return selection.error ?: share.payload.error
+    }
+
+    suspend fun importRoofPhoto(encoded: String): String? {
+        val target = directory ?: return "사진을 보관할 수 없습니다."
+        val selection = collectPhotos(listOf(encoded), MAX_ATTACHMENTS - photos.size) {
+            require(validRoofPhoto(it))
+            val input = Buffer().apply { write(Base64.decode(it)) }
+            cachePhoto(input, target)
+        }
+        if (selection.photos.isNotEmpty()) add(selection.photos)
+        return selection.error
     }
 
     fun remove(photo: PhotoAttachment) {

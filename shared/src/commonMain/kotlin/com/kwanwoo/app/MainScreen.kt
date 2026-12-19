@@ -20,7 +20,6 @@ import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.storage.checkSharedItems
 import com.kwanwoo.app.data.DailyQuote
-import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.loadRooftopCount
 import com.kwanwoo.app.design.FeatureError
@@ -30,6 +29,7 @@ import com.kwanwoo.app.feature.account.TransactionScreen
 import com.kwanwoo.app.feature.board.FeedScreen
 import com.kwanwoo.app.feature.board.WriteScreen
 import com.kwanwoo.app.feature.chat.ChatListScreen
+import com.kwanwoo.app.feature.chat.ChatMessageLinks
 import com.kwanwoo.app.feature.chat.ChatRoomScreen
 import com.kwanwoo.app.feature.chat.VoiceCall
 import com.kwanwoo.app.feature.chat.rememberShareLink
@@ -121,7 +121,7 @@ internal fun AppState.MainScreen(
             Screen.AccountTransactions -> navigation.accountHistory?.let { history ->
                 TransactionScreen(history.number, history.name, api, onBack = navigation::back, onUnauthorized = ::sessionExpired)
             }
-            Screen.Todos -> TodoScreen(api, onBack = { navigation.screen = Screen.Profile }, onWeekReview = ::openWeekReview, onUnauthorized = ::sessionExpired, onOpenSource = ::openTodoSource)
+            Screen.Todos -> TodoScreen(api, onBack = { navigation.screen = Screen.Profile }, onWeekReview = ::openWeekReview, onUnauthorized = ::sessionExpired, onOpenSource = ::openTodoSource, onFocus = ::openFocus)
             Screen.Memos -> {
                 val back = { navigation.screen = Screen.Profile }
                 MemoAccess(back) { owner -> MemoScreen(api, owner, back, ::sessionExpired) }
@@ -180,7 +180,7 @@ private fun AppState.Feed(padding: PaddingValues, dailyQuote: DailyQuote?) {
         onBookReviews = { features.add(FeatureRoute.BookReviews) },
         onSavedBoards = { features.add(FeatureRoute.SavedBoards) },
         onSearch = { features.add(FeatureRoute.BoardSearch()) },
-        onGames = { features.add(FeatureRoute.Web(EmbeddedPage.GAMES)) },
+        onGames = { features.add(FeatureRoute.Games) },
         rooftopCount = boards.rooftopCount,
         dailyQuote = dailyQuote,
         hub = if (owner != null && MobileFeature.HUB.key in supported) ({
@@ -197,8 +197,14 @@ private suspend fun AppState.openHubItem(owner: Long, item: HubItem) {
     when (item.type) {
         "MEETING", "TASK" -> features.add(FeatureRoute.Studio(StudioTab.ROOMS,
             room = item.id, target = item.type + "/" + item.messageId))
-        "VIDEO" -> features.add(FeatureRoute.Web(EmbeddedPage.RECOMMENDATION, videoId = item.id.toInt()))
+        "VIDEO" -> features.add(FeatureRoute.Videos(item.id.toInt()))
         "BOARD" -> boards.openLinkedPost(item.id.toLong(), ::stillHere)
+        "DIARY" -> features.add(FeatureRoute.Diary(item.id.toLong()))
+        "MEMBER" -> {
+            val member = api.searchMembers(item.label).firstOrNull { it.id.toString() == item.id }
+                ?: throw ApiException("현재 볼 수 없는 프로필입니다")
+            if (stillHere()) navigation.openMember(member)
+        }
         "MEMO" -> {
             val memo = api.loadMemo(item.id.toLong())
             if (stillHere()) features.add(FeatureRoute.SavedMemo(memo))
@@ -215,6 +221,7 @@ private suspend fun AppState.openHubItem(owner: Long, item: HubItem) {
 @Composable
 private fun AppState.RoomList(padding: PaddingValues) {
     ChatListScreen(
+        api = api,
         contentPadding = padding,
         rooms = chats.rooms,
         adminRooms = chats.adminRooms.takeIf { currentMember?.role == "ADMIN" },
@@ -236,7 +243,7 @@ private fun AppState.RoomList(padding: PaddingValues) {
         onRoomAction = { dialogs.roomAction = it },
         preferences = chats.preferences,
         onManage = if (MobileFeature.ORGANIZER.key in api.serverFeatures.collectAsState().value) ({
-            features.add(FeatureRoute.Web(EmbeddedPage.ORGANIZER, "/organizer?embedded=true&tab=rooms"))
+            features.add(FeatureRoute.Organizer(rooms = true))
         }) else null,
     )
 }
@@ -250,16 +257,22 @@ private fun AppState.Chat(room: ChatRoom, owner: RemoteMember, appInForeground: 
         onTeam = if (studio) ({
             features.add(FeatureRoute.Studio(StudioTab.ROOMS, room = room.roomId))
         }) else null,
-        onReact = if (studio) ({ id ->
-            features.add(FeatureRoute.Studio(StudioTab.REACTIONS, room = room.roomId, target = "chat/$id"))
+        onResources = if (studio) ({
+            features.add(FeatureRoute.Studio(StudioTab.ROOMS, room = room.roomId, target = "RESOURCES"))
         }) else null,
-        onFilm = if (studio) ::openVideo else null,
-        onRooftop = ::openRooftop,
+        links = ChatMessageLinks(
+            onOpenBoard = navigation::openPost,
+            onRooftop = ::openRooftop,
+            onMember = { member -> navigation.openMember(member) },
+            onReport = { dialogs.reportTarget = it },
+            onFilm = if (studio) ::openVideo else null,
+            onReact = if (studio) ({ id ->
+                features.add(FeatureRoute.Studio(StudioTab.REACTIONS, room = room.roomId, target = "chat/$id"))
+            }) else null,
+        ),
         api = api,
-        email = owner.email,
-        memberId = owner.id,
-        isAdmin = owner.role == "ADMIN",
-        appInForeground = appInForeground && dialogs.voiceCall == null,
+        owner = owner,
+        appInForeground = appInForeground && calls.request == null,
         startMessageId = chats.sourceMessageId,
         onManage = if (MobileFeature.ORGANIZER.key in supported) ({
             openOrganizer(room.roomId)
@@ -267,10 +280,8 @@ private fun AppState.Chat(room: ChatRoom, owner: RemoteMember, appInForeground: 
         onBack = navigation::back,
         onLeave = { chats.leave(room) },
         onShare = rememberShareLink(),
-        onVoiceCall = { dialogs.voiceCall = VoiceCall(room.roomId) },
-        onOpenBoard = navigation::openPost,
-        onReport = { dialogs.reportTarget = it },
-        onMember = { member -> navigation.openMember(member) },
+        onVoiceCall = { calls.open(VoiceCall(room.roomId)) },
+        onJoin = { calls.open(it) },
         onUnauthorized = ::sessionExpired,
         onSuspended = { message ->
             loginError = message

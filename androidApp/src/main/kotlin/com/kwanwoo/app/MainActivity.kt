@@ -8,6 +8,8 @@ import android.os.CancellationSignal
 import android.view.WindowManager
 import android.Manifest
 import android.content.Intent
+import android.content.res.Configuration
+import com.kwanwoo.app.feature.chat.AndroidCallHost
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -64,7 +66,23 @@ class MainActivity : ComponentActivity() {
 
     private var cancellation: CancellationSignal? = null
 
+    override fun onStart() {
+        super.onStart()
+        AndroidCallHost.started(this)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        AndroidCallHost.leaving(this)
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        AndroidCallHost.pictureChanged(this, isInPictureInPictureMode)
+    }
+
     override fun onStop() {
+        AndroidCallHost.stopped(this)
         super.onStop()
         cancellation?.cancel()
         cancellation = null

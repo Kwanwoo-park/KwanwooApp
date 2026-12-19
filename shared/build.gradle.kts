@@ -77,6 +77,8 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.ktor.client.okhttp)
+            implementation(libs.webrtc.android)
+            implementation(libs.androidx.core.telecom)
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)

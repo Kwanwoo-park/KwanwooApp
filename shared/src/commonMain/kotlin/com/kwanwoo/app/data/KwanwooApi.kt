@@ -8,12 +8,10 @@ import com.kwanwoo.app.core.network.deviceLanguages
 import com.kwanwoo.app.core.network.isSuccessful
 import com.kwanwoo.app.core.network.toApiException
 import com.kwanwoo.app.core.session.ApiSession
-import com.kwanwoo.app.core.session.SessionToken
 import com.kwanwoo.app.feature.chat.CENSORED_CHAT_TEXT
 import com.kwanwoo.app.feature.chat.CHAT_LIMIT_QUEUE
 import com.kwanwoo.app.feature.chat.ChatAccountSuspended
 import com.kwanwoo.app.feature.chat.ChatSendWindow
-import com.kwanwoo.app.feature.chat.loadRoomDetails
 import com.kwanwoo.app.feature.notification.NotificationReadEvent
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -69,6 +67,7 @@ class KwanwooApi(
     private var chatLimitNotices: Boolean? = null
     private val featureMutex = Mutex()
     private val featureSnapshot = MutableStateFlow<Set<String>>(emptySet())
+    internal val chatClient = com.kwanwoo.app.feature.chat.ChatClient(this)
     internal val serverFeatures = featureSnapshot.asStateFlow()
     private var advertised: Set<String> = emptySet()
     private var featuresFetchedAt: TimeMark? = null
@@ -99,6 +98,7 @@ class KwanwooApi(
         install(SSE)
         defaultRequest {
             url(BASE_URL)
+            header("X-Chat-Platform", com.kwanwoo.app.feature.chat.chatPlatform)
             contentType(ContentType.Application.Json)
             acceptLanguageValue(deviceLanguages())?.let { header(HttpHeaders.AcceptLanguage, it) }
         }
@@ -113,7 +113,7 @@ class KwanwooApi(
         }
     }
     private val session = ApiSession(tokenStore, client)
-    internal val recentFailure get() = session.recentFailure
+    internal val recentFailure get() = session.recentFailure?.takeIf { it.isRecent() }
     internal val chatSendWindow: ChatSendWindow get() = session.chatSendWindow
 
     suspend fun login(email: String, password: String): RemoteMember =
@@ -291,6 +291,18 @@ class KwanwooApi(
         return confirmed
     }
 
+    internal suspend fun withRoofSocket(block: suspend DefaultClientWebSocketSession.() -> Unit) {
+        val authorization = session.validToken()
+        client.webSocket(
+            urlString = BASE_URL.replaceFirst("https://", "wss://") + "/ws/playground",
+            request = {
+                bearerAuth(authorization.token)
+                header(HttpHeaders.Origin, BASE_URL)
+            },
+            block = block,
+        )
+    }
+
     internal suspend fun withChatSocket(block: suspend DefaultClientWebSocketSession.() -> Unit) {
         val authorization = session.validToken()
         client.webSocket(
@@ -364,29 +376,25 @@ class KwanwooApi(
         return response
     }
 
-    internal suspend fun chatWebToken(roomId: String): String {
-        // Verify room membership and give the embedded room the current access token only.
-        loadRoomDetails(roomId)
-        return session.current().token
+    // Registration returns an HTTP redirect with the session cookie on the first response.
+    internal suspend fun registrationForm(path: String, configure: HttpRequestBuilder.() -> Unit): HttpResponse {
+        require(path in setOf("/member/register/verify", "/member/register/verify/send", "/member/register/verify/restart"))
+        return directClient.request(BASE_URL + path) {
+            method = HttpMethod.Post
+            configure()
+        }
     }
 
-    internal suspend fun adminWebToken(): String {
-        if (me().role != "ADMIN") throw ApiException("관리자만 열 수 있습니다", 403)
-        return session.current().token
-    }
-
-    internal suspend fun openWebSession(): SessionToken {
+    private suspend fun adminDownloadToken(): String {
         val initial = session.current()
-        me()
+        if (me().role != "ADMIN") throw ApiException("관리자만 열 수 있습니다", 403)
         val authorized = session.current()
         if (initial.version != authorized.version) throw ApiException("로그인 세션이 변경되었습니다", 401)
-        return authorized
+        return authorized.token
     }
 
-    internal suspend fun renewWebSession(previous: SessionToken): SessionToken = session.renewWebSession(previous)
-
     internal suspend fun downloadStudyFile(file: StudyFile): DownloadedStudyFile {
-        val token = if (file.admin) adminWebToken() else null
+        val token = if (file.admin) adminDownloadToken() else null
         return directClient.prepareGet(BASE_URL + file.path) {
             token?.let { bearerAuth(it) }
         }.execute { response ->

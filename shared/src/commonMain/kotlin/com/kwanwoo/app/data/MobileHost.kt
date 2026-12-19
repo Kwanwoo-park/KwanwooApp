@@ -3,6 +3,7 @@ package com.kwanwoo.app.data
 import androidx.compose.runtime.Composable
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.createHttpClient
+import com.kwanwoo.app.feature.chat.CallController
 import com.kwanwoo.app.feature.todo.TodoDueFilter
 import com.kwanwoo.app.feature.todo.loadTodos
 import io.ktor.client.HttpClient
@@ -57,6 +58,8 @@ internal class MobileHost(
         }
     }
     val api = KwanwooApi(tokens, transport).apply { offline = (source as? VaultTokenStore)?.offline }
+
+    val calls by lazy { CallController(api) }
 
     fun selectMember(memberId: Long) {
         val file = snapshot ?: return

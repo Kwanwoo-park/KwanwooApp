@@ -2,6 +2,7 @@ package com.kwanwoo.app.feature.studio
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.kwanwoo.app.core.navigation.traceFormat
 import kotlinx.serialization.json.*
 
 private const val VIDEO_PAGE_SIZE = 24
@@ -14,8 +15,30 @@ private val featureNames = mapOf(
     "sharing" to "메모 공유",
 )
 
+private enum class OpsSection(val label: String) {
+    OVERVIEW("현황"), MAINTENANCE("점검 예약"), REVIEW("대기 · 오류"), RESOURCES("자원"), JOBS("예약 작업"), TRACES("요청 추적")
+}
+
 @Composable
-internal fun Studio.Ops() {
+internal fun Studio.Ops(trace: String) {
+    var section by remember {
+        mutableStateOf(if (traceFormat.matches(trace)) OpsSection.TRACES else OpsSection.OVERVIEW)
+    }
+    Strip {
+        OpsSection.entries.forEach { FilterChip(it == section, { section = it }, { Text(it.label) }) }
+    }
+    when (section) {
+        OpsSection.MAINTENANCE -> Load("/admin/ops") { MaintenanceEditor(it.jsonObject["maintenance"] as? JsonObject) }
+        OpsSection.REVIEW -> WorkReview()
+        OpsSection.RESOURCES -> ResourceHistory()
+        OpsSection.JOBS -> Jobs()
+        OpsSection.TRACES -> Traces(trace)
+        OpsSection.OVERVIEW -> Overview()
+    }
+}
+
+@Composable
+private fun Studio.Overview() {
     Load("/admin/ops") { result ->
         val data = result.jsonObject
         Audience(data)
@@ -28,13 +51,22 @@ internal fun Studio.Ops() {
         Tile("배포별 비교") {
             data.list("builds").forEach { build ->
                 val release = "${build.str("label")} · ${build.str("at").shortDate()}"
-                Text("$release · ${build.num("latency")}ms · 오류 ${build.num("errors")}/${build.num("amount")}")
+                val percent = (10000L * build.num("errors") / build.num("amount").coerceAtLeast(1))
+                val heap = build.num("peakHeap").takeIf { it > 0 }?.let { "${it / BYTES_PER_MB} MB" } ?: "미측정"
+                Text("$release · ${build.num("latency")}ms · 5xx ${build.num("errors")}/${build.num("amount")}")
+                Text("실패율 ${percent / 100}.${(percent % 100).toString().padStart(2, '0')}% · 최대 힙 $heap")
+            }
+        }
+        Tile("검색 범위별 처리 시간") {
+            data.list("search").forEach { timing ->
+                Text("${timing.str("scope")} · ${timing.num("calls")}건 · 평균 ${timing.str("averageMs")}ms")
             }
         }
         Tile("API · 최근 15분") {
             data.list("routes").forEach { route ->
                 val usage = "${route.str("route")} · ${route.num("calls")}건"
                 Text("$usage · 평균 ${route.num("averageMs")}ms · p95 ${route.num("p95")} · p99 ${route.num("p99")}")
+                Text("5xx ${route.num("failed")}건 · 429 ${route.num("limited")}건")
             }
         }
         Tile("최근 관리 작업") {

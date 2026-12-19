@@ -7,5 +7,6 @@ internal enum class MobileFeature(val key: String) {
     BUG_REPORTS("bugReports"), DAILY_QUOTE("dailyQuote"), RECOMMENDED_VIDEO("recommendedVideo"),
     PROFILE("profileInfo"), ROOFTOP_COUNT("rooftopCount"), BOARD_MATCHES("boardMatches"),
     ADMIN_ROOM_PAGES("adminRoomPages"), DEVICES("deviceSessions"), PUSH_OPTIONS("pushPreferences"),
+    CHAT_CLIENTS("chatClients"), CHAT_SYNC("chatSync"), CHAT_FILES("chatFiles"), CALL_HISTORY("callHistory"),
     PUSH("mobilePush"), CHAT_RECEIPT("chatReceipt"), ORGANIZER("organizer"), STUDIO("memberStudio"),
 }

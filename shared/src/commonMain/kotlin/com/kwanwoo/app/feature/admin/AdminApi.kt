@@ -1,0 +1,153 @@
+package com.kwanwoo.app.feature.admin
+
+import com.kwanwoo.app.core.network.*
+import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.feature.studio.*
+import io.ktor.client.call.body
+import io.ktor.client.request.*
+import io.ktor.client.request.forms.*
+import io.ktor.http.*
+import kotlinx.io.Source
+import kotlinx.serialization.json.*
+
+internal enum class Section(val title: String, val path: String, val group: String = "운영") {
+    STATUS("시스템 현황", "/api/admin/system/status"),
+    AUDIT("서비스 점검", "/admin/service-review"),
+    INCIDENTS("미확인 장애", "/api/admin/system/incidents"),
+    HISTORY("장애 이력", "/admin/system/incidents"),
+    SESSIONS("로그인 세션", "/api/admin/token/sessions"),
+    FILES("파일 보관소", "/api/admin/files"),
+    LEDGER("계좌 거래", "/admin/account/transactions"),
+    PEOPLE("회원 관리", "/admin/memberCheck", "회원"),
+    ONLINE("접속 회원", "/api/admin/member/online", "회원"),
+    NEW("신규 회원", "/api/admin/member/new", "회원"),
+    POSTS("새 글", "/api/admin/board/new", "회원"),
+    ROOMS("채팅방", "/api/admin/chat/rooms", "회원"),
+    ACTIVE("최근 대화", "/api/admin/chat/active", "회원"),
+    BLOCK("IP · 이메일 차단", "/admin/ip-blocks", "회원"),
+    REPORT("신고 접수", "/api/admin/report/pending", "신고"),
+    REVIEWING("검토 중", "/api/admin/report/reviewing", "신고"),
+    RESOLVED("처리 내역", "/api/admin/report/history", "신고"),
+    APPEAL("상소 심사", "/api/admin/appeal", "신고"),
+    APPEAL_LOG("상소 이력", "/api/admin/appeal", "신고"),
+    BUGS("버그 신고", "/admin/report/bugs", "신고"),
+    WORDS("금지어", "/admin/forbidden/word/list", "신고"),
+    PROPOSALS("금지어 신청", "/admin/forbidden/word/apply", "신고"),
+    PROCESS("프로세스", "/api/admin/system/processes", "인프라"),
+    DISK("디스크", "/api/admin/system/disk", "인프라"),
+    REDIS("Redis", "/api/admin/redis/overview", "인프라"),
+    LOGS("연동 로그", "/api/admin/event-logs", "인프라"),
+    KAFKA("Kafka", "/api/admin/kafka/overview", "인프라"),
+    DEAD("수신 실패", "/api/admin/kafka/dead-letters", "인프라"),
+    OUTBOX("발행 실패", "/api/admin/kafka/outbox-failures", "인프라"),
+    COMMITS("커밋", "/api/admin/github/commits", "인프라"),
+    ACTIVITY("개발 활동", "/api/admin/github/activity", "인프라");
+
+    companion object {
+        fun initial(path: String) = when (val route = path.substringBefore('?').substringBefore('#')) {
+            "/admin/report" -> REPORT
+            "/admin/report/process" -> REVIEWING
+            "/admin/report/history" -> RESOLVED
+            "/admin/appeal" -> APPEAL
+            "/admin/login-sessions" -> SESSIONS
+            "/admin/redis" -> REDIS
+            "/admin/files" -> FILES
+            "/admin/event-logs" -> LOGS
+            "/admin/kafka" -> KAFKA
+            "/admin/github" -> COMMITS
+            else -> entries.firstOrNull { it.path == route } ?: STATUS
+        }
+    }
+}
+
+internal data class AdminQuery(
+    val section: Section, val filters: Map<String, String> = emptyMap(), val cursors: List<String> = emptyList(),
+) {
+    companion object {
+        fun initial(path: String): AdminQuery {
+            val section = Section.initial(path)
+            val params = io.ktor.http.parseQueryString(path.substringAfter('?', "").substringBefore('#'))
+            return AdminQuery(section, buildMap {
+                if (section == Section.HISTORY) params["id"]?.toLongOrNull()?.takeIf { it > 0 }?.let { put("id", "$it") }
+                if (section == Section.LOGS && params["broker"] in setOf("REDIS", "KAFKA")) put("broker", params["broker"]!!)
+            })
+        }
+    }
+    val index get() = cursors.size
+    fun params() = buildMap {
+        putAll(filters.filterValues(String::isNotEmpty))
+        if (section.path.startsWith("/admin/")) put("native", "1")
+        if (section == Section.APPEAL_LOG) put("history", "true")
+        when (section) {
+            Section.LOGS, Section.DEAD, Section.OUTBOX -> cursors.lastOrNull()?.let { put("beforeId", it) }
+            Section.ACTIVITY -> cursors.lastOrNull()?.let { put("cursor", it) }
+            Section.COMMITS -> put("page", (index + 1).toString())
+            else -> put("page", index.toString())
+        }
+    }
+}
+
+internal class AdminPage(val data: JsonObject, val auth: ActionToken?) {
+    val key = listOf("list", "entries", "content", "rooms").firstOrNull { data[it] is JsonArray }
+    val rows = key?.let { data.list(it) }.orEmpty()
+    val summary = JsonObject(data.filterKeys { it != key && it !in setOf("pageable", "sort", "paging", "result", "roots") })
+    fun next(index: Int): String? {
+        val cursor = data.str("nextBeforeId").ifBlank { data.str("nextCursor") }
+        if (cursor.isNotBlank()) return cursor
+        val more = data.flag("hasNext") || data.num("totalPages") > index + 1 ||
+            data.num("pageSize") > 0 && data.num("totalCount") > (index + 1) * data.num("pageSize")
+        return if (more) (index + 1).toString() else null
+    }
+}
+
+internal suspend fun KwanwooApi.adminPage(query: AdminQuery): AdminPage {
+    val response = authorizedGet(query.section.path, query.params())
+    val obj = response.body<JsonObject>()
+    val cookie = when (query.section) {
+        Section.BLOCK -> "ADMIN-IP-BLOCK-CSRF"
+        Section.BUGS -> "ADMIN-BUG-CSRF"
+        else -> null
+    }
+    val token = cookie?.let { response.actionToken(it, obj.str("token")) }
+    val data = if (query.section == Section.DISK) obj.getValue("disk").jsonObject else obj
+    return AdminPage(JsonObject(data - "token"), token)
+}
+
+internal suspend fun KwanwooApi.adminForm(path: String, fields: Map<String, String>, csrf: ActionToken) {
+    require(path == "/admin/ip-blocks" || path == "/admin/ip-blocks/email" || path.matches(Regex("/admin/report/bugs/[0-9]+")))
+    val body = FormDataContent(Parameters.build { fields.forEach { (key, value) -> append(key, value) } })
+    val response = readMemberPage(path) {
+        method = HttpMethod.Post
+        csrf.applyTo(this)
+        contentType(body.contentType)
+        setBody(body)
+    }
+    val expected = if (path.startsWith("/admin/ip-blocks")) "/admin/ip-blocks" else "/admin/report/bugs"
+    if (response.secureRedirect()?.encodedPath != expected) throw ApiException("변경 결과를 확인할 수 없습니다.")
+}
+
+internal suspend fun KwanwooApi.replay(section: Section, id: Long) {
+    require(id > 0 && (section == Section.DEAD || section == Section.OUTBOX))
+    val response = authorizedGet("/api/admin/kafka/csrf")
+    val token = response.actionToken("KAFKA-ADMIN-CSRF", response.body<JsonObject>().str("token"))
+    authorizedRequest("${section.path}/$id/replay", HttpMethod.Post) { token.applyTo(this) }
+}
+
+internal suspend fun KwanwooApi.uploadAdminFile(name: String, size: Long, input: Source) {
+    val response = authorizedGet("/api/admin/files/csrf")
+    val config = response.body<JsonObject>()
+    val token = response.actionToken("ADMIN-FILES-CSRF", config.str("token"))
+    require(size in 1..config.num("maxFileSize") && name.isNotBlank() &&
+        name.none { it.isISOControl() || it in "/\\\"" })
+    val multipart = MultiPartFormDataContent(formData {
+        append("file", InputProvider(size) { input }, Headers.build {
+            append(HttpHeaders.ContentType, "application/octet-stream")
+            append(HttpHeaders.ContentDisposition, "filename=\"$name\"")
+        })
+    })
+    authorizedRequest("/api/admin/files", HttpMethod.Post) {
+        token.applyTo(this)
+        contentType(multipart.contentType)
+        setBody(multipart)
+    }
+}

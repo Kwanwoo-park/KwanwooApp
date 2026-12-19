@@ -62,7 +62,7 @@ private data class PushAction(val action: String, val text: String?, val key: St
 
 internal suspend fun MobileHost.respondToPush(id: String, action: String, text: String?): Boolean {
     val number = id.toLongOrNull()?.takeIf { it > 0 } ?: return false
-    if (!tokens.hasSession() || action !in setOf("DONE", "HOUR", "TOMORROW", "REPLY")) return false
+    if (!tokens.hasSession() || action !in setOf("DONE", "HOUR", "TOMORROW", "REPLY", "READ")) return false
     if (action == "REPLY" && (text.isNullOrBlank() || text.length > 255)) return false
     return try {
         val request = PushAction(action, text, kotlin.uuid.Uuid.random().toString())
@@ -72,7 +72,7 @@ internal suspend fun MobileHost.respondToPush(id: String, action: String, text: 
                 header("X-Study-Action", "1")
                 setBody(request)
             }
-            if (action != "REPLY") todoChanged()
+            if (action !in setOf("REPLY", "READ")) todoChanged()
             true
         } ?: false
     } catch (e: kotlinx.coroutines.CancellationException) {

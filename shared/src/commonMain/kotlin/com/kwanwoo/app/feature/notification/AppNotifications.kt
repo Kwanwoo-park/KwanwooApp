@@ -11,9 +11,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.retryDelayMillis
+import com.kwanwoo.app.core.navigation.roomIdPattern
 import com.kwanwoo.app.core.network.secureStudyUrl
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteNotification
+import com.kwanwoo.app.data.openedPush
+import com.kwanwoo.app.data.pushToken
 import com.kwanwoo.app.feature.chat.CallAlerts
 import com.kwanwoo.app.feature.chat.IncomingCall
 import com.kwanwoo.app.feature.chat.RECONNECT_DELAY_MS
@@ -36,6 +39,22 @@ internal class AppNotifications(private val api: KwanwooApi) {
     var banner by mutableStateOf<RemoteNotification?>(null)
         private set
     private var dismissedCallId: String? = null
+    private var incomingRevision = 0
+    private var openedCallId: String? = null
+    val openedFromPush get() = incomingCall != null && incomingCall?.callId == openedCallId
+
+    suspend fun openCall(notification: RemoteNotification): Boolean {
+        val target = notification.callTarget() ?: return false
+        val live = api.loadIncomingCall(target.roomId)
+        incomingRevision++
+        if (live == null || live.roomId != target.roomId || live.callId != target.callId || live.callId == dismissedCallId) {
+            if (incomingCall?.callId == target.callId) incomingCall = null
+            return false
+        }
+        openedCallId = live.callId
+        incomingCall = live
+        return true
+    }
 
     fun dismissCall(callId: String) {
         dismissedCallId = callId
@@ -69,7 +88,10 @@ internal class AppNotifications(private val api: KwanwooApi) {
         do {
             var wait = 8_000L
             try {
-                incomingCall = api.loadIncomingCall()?.takeUnless { it.callId == dismissedCallId }
+                val revision = incomingRevision
+                val live = if (api.chatClient.current?.calls != false) api.loadIncomingCall() else null
+                // A push tap may have already fetched a newer, room-specific result.
+                if (revision == incomingRevision) incomingCall = live?.takeUnless { it.callId == dismissedCallId }
             } catch (exception: Exception) {
                 exception.requestError("수신 통화를 확인하지 못했습니다", onUnauthorized)
                 if (exception is ApiException && exception.statusCode in setOf(401, 403, 404)) return
@@ -151,8 +173,13 @@ internal fun rememberNotifications(
         if (loggedIn && !callInProgress) state.pollIncomingCalls(foreground) { unauthorized() }
     }
     val call = state.incomingCall
-    DisposableEffect(state, callAlerts, call?.callId) {
-        if (loggedIn && call != null) callAlerts.show(call)
+    DisposableEffect(state, callAlerts, call?.callId, state.openedFromPush) {
+        // Registered devices receive their own background alert from FCM or APNs.
+        if (loggedIn && call != null && !state.openedFromPush && openedPush.value == null &&
+            (foreground || pushToken.value == null)
+        ) {
+            callAlerts.show(call)
+        }
         onDispose { call?.let { callAlerts.dismiss(it.callId) } }
     }
     val banner = state.banner
@@ -165,6 +192,15 @@ internal fun rememberNotifications(
     return state
 }
 
+internal data class CallTarget(val roomId: String, val callId: String)
+
+internal fun RemoteNotification.callTarget(): CallTarget? {
+    if (notiGroup != "CALL") return null
+    val link = url?.let(::secureStudyUrl)?.takeIf { it.encodedPath == "/chat/chatRoom" } ?: return null
+    fun identifier(key: String) = link.parameters.getAll(key)?.singleOrNull()?.takeIf(roomIdPattern::matches)
+    return CallTarget(identifier("roomId") ?: return null, identifier("callId") ?: return null)
+}
+
 internal sealed interface NotificationDestination {
     data object Followers : NotificationDestination
     data object TodoReminder : NotificationDestination
@@ -173,10 +209,9 @@ internal sealed interface NotificationDestination {
     data class Collaboration(val room: String, val target: String) : NotificationDestination
     data class Chat(val roomId: String, val messageId: String? = null) : NotificationDestination
     data class Account(val number: String) : NotificationDestination
+    data object Operations : NotificationDestination
     data class Admin(val path: String) : NotificationDestination
 }
-
-private val roomIdPattern = Regex("[a-zA-Z0-9_-]{1,128}")
 
 internal val RemoteNotification.requiresTarget: Boolean
     get() = when (notiGroup) {
@@ -212,6 +247,7 @@ internal fun RemoteNotification.destination(): NotificationDestination? {
                 ?: NotificationDestination.TodoReminder
             val address = secureStudyUrl(target) ?: return null
             val path = address.encodedPath
+            if (path == "/studio" && address.fragment == "ops") return NotificationDestination.Operations
             val adminCase = path in setOf("/admin/report", "/admin/appeal") ||
                 path.startsWith("/admin/report/") || path.startsWith("/admin/appeal/")
             if (!adminCase) return null

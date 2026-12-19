@@ -141,7 +141,7 @@ internal class RoomActivity {
 internal fun RoomFeaturesScreen(
     api: KwanwooApi, roomId: String, roomName: String, initial: RoomFeature, activity: RoomActivity,
     onBack: () -> Unit, onShare: (String) -> Unit, onCall: () -> Unit, onLeave: () -> Unit,
-    onMember: (RemoteMember) -> Unit, onUnauthorized: () -> Unit,
+    onMember: (RemoteMember) -> Unit, onUnauthorized: () -> Unit, onResources: (() -> Unit)? = null,
 ) {
     var tab by remember(roomId, initial) { mutableStateOf(initial) }
     var leaving by remember(roomId) { mutableStateOf(false) }
@@ -152,6 +152,7 @@ internal fun RoomFeaturesScreen(
     }) else null) {
         FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoomFeature.entries.forEach { feature -> FilterChip(tab == feature, { tab = feature }, label = { Text(feature.label) }) }
+            if (onResources != null) TextButton(onClick = onResources) { Text("파일 · 웹 링크 자료함") }
         }
         when (tab) {
             RoomFeature.DETAILS -> RoomDetails(api, roomId, activity.members, onShare, onCall, { leaving = true }, onMember, onUnauthorized)

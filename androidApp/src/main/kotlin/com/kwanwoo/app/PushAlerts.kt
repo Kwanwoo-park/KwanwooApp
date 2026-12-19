@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 internal object PushAlerts {
     private const val CHANNEL = "study_activity"
 
-    fun show(context: Context, id: Long, category: String, title: String, body: String) {
+    fun show(context: Context, id: Long, category: String, title: String, body: String, badge: Int? = null) {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java)
         val builder = if (Build.VERSION.SDK_INT >= 26) {
@@ -36,6 +36,8 @@ internal object PushAlerts {
         }
         builder.setContentTitle(title).setContentText(body).setAutoCancel(true)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setNumber(badge?.coerceIn(0, 9999) ?: 0)
+            .setCategory(if (category == "STUDY_CHAT") Notification.CATEGORY_MESSAGE else Notification.CATEGORY_REMINDER)
             .setContentIntent(PendingIntent.getActivity(context, 0, view, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         fun action(name: String, label: String) {
             val reply = name == "REPLY"
@@ -55,7 +57,10 @@ internal object PushAlerts {
             builder.addAction(item.build())
         }
         when (category) {
-            "STUDY_CHAT" -> action("REPLY", "답장")
+            "STUDY_CHAT" -> {
+                action("REPLY", "답장")
+                action("READ", "읽음")
+            }
             "STUDY_TODO" -> {
                 action("DONE", "완료")
                 action("HOUR", "1시간 후")
@@ -76,7 +81,7 @@ class PushActionReceiver : BroadcastReceiver() {
             try {
                 if (respondAndroid(context, id, action, reply)) {
                     context.getSystemService(NotificationManager::class.java).cancel(id, 0)
-                    if (action != "REPLY") context.sendBroadcast(Intent("com.kwanwoo.app.TODO_CHANGED").setPackage(context.packageName))
+                    if (action !in setOf("REPLY", "READ")) context.sendBroadcast(Intent("com.kwanwoo.app.TODO_CHANGED").setPackage(context.packageName))
                 } else PushAlerts.show(context, id.toLong(), "", "처리 결과를 확인해 주세요", "앱에서 알림을 열어 확인하세요.")
             } finally {
                 pending.finish()

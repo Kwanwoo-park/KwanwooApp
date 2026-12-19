@@ -39,10 +39,10 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun MessageInput(
     session: ChatSession,
-    composer: ChatComposer,
     pickPhotos: () -> Unit,
     onSend: () -> Unit,
 ) {
+    val composer = session.composer
     val replyTargetId = composer.value.replyId
     val replyTarget = replyTargetId?.let(session.history.messages::get)?.takeUnless { it.deleted }
     val photos = session.photos
@@ -57,7 +57,7 @@ internal fun MessageInput(
                     Text(replyTarget?.let { "${it.sender}님에게 답장" } ?: "이전 메시지에 답장", style = MaterialTheme.typography.labelMedium)
                     Text(replyTarget?.body.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(enabled = !sending, onClick = { composer.update(composer.value.copy(replyId = null)) }) { Text("취소") }
+                TextButton(enabled = !sending, onClick = { composer.replyTo(null) }) { Text("취소") }
             }
         }
     }
@@ -86,12 +86,12 @@ internal fun MessageInput(
             shape = RoundedCornerShape(6.dp),
         )
         Button(enabled = session.canSend, onClick = onSend, shape = RoundedCornerShape(6.dp)) {
-            Text(if (sending) "전송 중" else "전송")
+            Text(if (sending) "전송 중" else if (session.queuing) "전송 대기" else "전송")
         }
     }
 }
 
-internal sealed interface MessageAction {
+internal sealed interface MessageAction : RoomDialog {
     val message: ChatMessage
     class Edit(override val message: ChatMessage) : MessageAction
     class Delete(override val message: ChatMessage, val forEveryone: Boolean) : MessageAction

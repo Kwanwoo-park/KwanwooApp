@@ -6,6 +6,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.CoroutineScope
@@ -18,13 +20,22 @@ internal class Studio(
     private val api: KwanwooApi,
     private val scope: CoroutineScope,
     private val unauthorized: () -> Unit,
-    val post: (Long) -> Unit,
+    val source: (String) -> Unit,
+    val external: (String) -> Unit,
+    val navigate: (FeatureRoute) -> Unit,
     val film: (Long, Int) -> Unit,
     val roof: () -> Unit,
     val watch: () -> Unit,
 ) {
     private var revision by mutableIntStateOf(0)
     var message by mutableStateOf("")
+    var dirtyNote by mutableStateOf(false)
+    var pendingExit by mutableStateOf<(() -> Unit)?>(null)
+
+    fun leave(action: () -> Unit) {
+        if (busy) return
+        if (dirtyNote) pendingExit = action else action()
+    }
     var busy by mutableStateOf(false)
         private set
 
@@ -33,16 +44,23 @@ internal class Studio(
     }
 
     fun change(path: String, verb: String = "PUT", data: JsonObject? = null, after: () -> Unit = {}) {
+        perform(after) {
+            val result = studio(path, verb, data) as? JsonObject
+            result?.str("message").orEmpty().ifBlank { "저장했어요." }
+        }
+    }
+
+    fun perform(after: () -> Unit = {}, request: suspend KwanwooApi.() -> String) {
         if (busy) return
         busy = true
         scope.launch {
             try {
-                val result = api.studio(path, verb, data) as? JsonObject
-                message = result?.str("message").orEmpty().ifBlank { "저장했어요." }
+                message = api.request()
                 after()
                 refresh()
             } catch (failure: Exception) {
                 message = failure.requestError("저장하지 못했어요.", unauthorized)
+                if ((failure as? ApiException)?.statusCode == 409) refresh()
             } finally {
                 busy = false
             }
@@ -50,23 +68,24 @@ internal class Studio(
     }
 
     @Composable
-    fun Load(path: String, content: @Composable (JsonElement) -> Unit) {
+    fun Load(path: String, allowEmpty: Boolean = false, content: @Composable (JsonElement) -> Unit) {
         var value by remember(path) { mutableStateOf<JsonElement?>(null) }
         var error by remember(path) { mutableStateOf<String?>(null) }
-        LaunchedEffect(path, revision) {
+        val reaction = api.chatClient.reaction?.takeIf { path == "/reactions/chat/" + it.first }
+        LaunchedEffect(path, revision, reaction) {
             error = null
             try {
                 value = api.studio(path)
             } catch (failure: Exception) {
-                value = null
+                if ((failure as? ApiException)?.statusCode in setOf(401, 403, 404)) value = null
                 error = failure.requestError("자료를 불러오지 못했어요.", unauthorized)
             }
         }
         val loaded = value
+        if (error != null) TextButton(onClick = ::refresh) { Text("$error · 다시 시도") }
         when {
-            error != null -> TextButton(onClick = ::refresh) { Text("$error · 다시 시도") }
-            loaded == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            loaded is JsonArray && loaded.isEmpty() -> Text("표시할 내용이 없어요.")
+            loaded == null -> if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            !allowEmpty && loaded is JsonArray && loaded.isEmpty() -> Text("표시할 내용이 없어요.")
             else -> content(loaded)
         }
     }

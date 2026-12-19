@@ -10,7 +10,6 @@ import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.navigation.MemberProfileState
 import com.kwanwoo.app.core.navigation.PostPageState
 import com.kwanwoo.app.core.network.absoluteServerUrl
-import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.feature.board.PostDetailScreen
 import com.kwanwoo.app.feature.member.FollowListType
 import com.kwanwoo.app.feature.member.FollowProfileActions
@@ -80,7 +79,7 @@ internal fun AppState.Profile(padding: PaddingValues) {
             add("컬렉션" to { features.add(FeatureRoute.Collection) })
             add("금지어 확인" to { features.add(FeatureRoute.Forbidden) })
             if (member?.role == "ADMIN") {
-                add("신고 접수 내역" to { features.add(FeatureRoute.Web(EmbeddedPage.ADMIN, "/admin/report")) })
+                add("신고 접수 내역" to { features.add(FeatureRoute.Admin("/admin/report")) })
             } else add("내 신고 내역" to { features.add(FeatureRoute.Reports) })
             add("제재·이의제기 내역" to { features.add(FeatureRoute.AppealHistory) })
             add("저장한 게시글" to { features.add(FeatureRoute.SavedBoards) })
@@ -90,7 +89,7 @@ internal fun AppState.Profile(padding: PaddingValues) {
                 add("프로필 사진 변경" to { dialogs.photoEditorOpen = true })
                 add("전화번호·생년월일" to { features.add(FeatureRoute.Contact) })
             }
-            add("개발 포트폴리오" to { features.add(FeatureRoute.Web(EmbeddedPage.PORTFOLIO)) })
+            add("개발 포트폴리오" to { features.add(FeatureRoute.Portfolio) })
         },
     )
 }
@@ -137,6 +136,5 @@ internal fun AppState.Member(profile: MemberProfileState) {
 }
 
 internal fun AppState.openOrganizer(roomId: String? = null) {
-    val route = if (roomId == null) "" else "&tab=rooms&room=$roomId"
-    features.add(FeatureRoute.Web(EmbeddedPage.ORGANIZER, "/organizer?embedded=true$route"))
+    features.add(FeatureRoute.Organizer(rooms = roomId != null, roomId = roomId))
 }

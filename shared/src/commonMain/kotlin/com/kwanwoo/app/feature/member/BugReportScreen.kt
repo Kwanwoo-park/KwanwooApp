@@ -28,7 +28,10 @@ internal fun BugReportScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized
     var title by remember { mutableStateOf("") }
     var screen by remember { mutableStateOf("") }
     var attach by remember { mutableStateOf(false) }
-    val diagnostic = remember { listOfNotNull(deviceInfo, origin, api.recentFailure).filter { it.isNotBlank() }.joinToString(" · ") }
+    val failure = remember { api.recentFailure }
+    fun makeDiagnostic(recent: Boolean) = listOfNotNull(deviceInfo, origin, failure?.takeIf { recent }?.description)
+        .filter { it.isNotBlank() }.joinToString(" · ")
+    val diagnostic = makeDiagnostic(failure?.isRecent() == true)
     val extra = if (attach) "\n\n[진단] $diagnostic" else ""
     var description by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
@@ -41,7 +44,9 @@ internal fun BugReportScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized
         error = null
         scope.launch {
             try {
-                api.sendBugReport(title, screen.ifBlank { if (attach) origin else "" }, description + extra)
+                val recent = failure?.takeIf { attach && it.isRecent() }
+                val details = if (attach) description + "\n\n[진단] " + makeDiagnostic(recent != null) else description
+                api.sendBugReport(title, screen.ifBlank { if (attach) origin else "" }, details, recent?.traceId)
                 title = ""
                 screen = ""
                 description = ""

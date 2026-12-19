@@ -55,6 +55,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun ChatListScreen(
+    api: com.kwanwoo.app.data.KwanwooApi,
     contentPadding: PaddingValues,
     rooms: List<ChatRoom>,
     adminRooms: List<AdminChatRoom>?,
@@ -77,6 +78,7 @@ internal fun ChatListScreen(
         .sortedByDescending { preferences[it.roomId]?.placement == "PINNED" }
     Column(Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface)) {
         AppHeader(if (adminRooms != null) "채팅방 목록" else if (archived) "보관된 채팅" else "채팅", trailing = {
+            ClientTools(api)
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "채팅 메뉴") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

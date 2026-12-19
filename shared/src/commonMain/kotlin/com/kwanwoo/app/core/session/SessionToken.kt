@@ -15,8 +15,3 @@ internal fun tokenExpirySeconds(token: String): Long? = runCatching {
     val json = Json.parseToJsonElement(Base64.UrlSafe.decode(padded).decodeToString()).jsonObject
     json["exp"]?.jsonPrimitive?.longOrNull
 }.getOrNull()
-
-internal fun webRenewalDelayMs(token: String, nowSeconds: Long): Long {
-    val expires = tokenExpirySeconds(token) ?: return 60_000L
-    return (expires - nowSeconds).coerceIn(0, 86_400).minus(30).coerceAtLeast(5) * 1_000
-}

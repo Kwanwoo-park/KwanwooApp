@@ -38,6 +38,9 @@ fun releaseDevice() {
     deviceLock = DeviceLock(deviceLock.mode.name)
 }
 
+internal fun AppState.requiresUnlock() = loggedIn && !deviceLock.unlocked &&
+    needsLock(deviceLock.mode, navigation.screen, features.lastOrNull())
+
 @Composable
 internal fun AppState.PrivacyGate(foreground: Boolean, content: @Composable () -> Unit) {
     val lock = deviceLock
@@ -45,7 +48,7 @@ internal fun AppState.PrivacyGate(foreground: Boolean, content: @Composable () -
     LaunchedEffect(lock, protect, foreground, loggedIn) {
         if (!foreground || !protect) lock.reset()
     }
-    if (protect && !lock.unlocked) {
+    if (requiresUnlock()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             Text("화면이 잠겼습니다", style = MaterialTheme.typography.headlineSmall)
             if (lock.failed) Text("인증을 완료하지 못했습니다. 기기의 생체 인증 설정을 확인해 주세요.")

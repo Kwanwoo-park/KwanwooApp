@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+build/
+*.p8
+*.p12
+*.provisionprofile
+.env
+.env.*

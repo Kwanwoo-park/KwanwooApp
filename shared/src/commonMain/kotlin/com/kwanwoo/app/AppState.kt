@@ -9,10 +9,10 @@ import com.kwanwoo.app.core.navigation.AppNavigation
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.navigation.SavedLocation
 import com.kwanwoo.app.core.navigation.saveLocation
+import com.kwanwoo.app.core.navigation.studyFeature
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.secureStudyUrl
 import com.kwanwoo.app.core.storage.IncomingShare
-import com.kwanwoo.app.data.EmbeddedPage
 import com.kwanwoo.app.data.MobileHost
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteNotification
@@ -24,14 +24,13 @@ import com.kwanwoo.app.feature.account.AccountListState
 import com.kwanwoo.app.feature.board.BoardState
 import com.kwanwoo.app.feature.chat.ChatListState
 import com.kwanwoo.app.feature.chat.RoomAction
-import com.kwanwoo.app.feature.chat.VoiceCall
 import com.kwanwoo.app.feature.member.FollowListType
 import com.kwanwoo.app.feature.member.ReportTarget
-import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.feature.notification.NotificationDestination
 import com.kwanwoo.app.feature.notification.destination
 import com.kwanwoo.app.feature.notification.requiresTarget
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.CancellationException
@@ -53,6 +52,7 @@ internal class AppState(
     private var pendingLocation: String? = null,
 ) {
     val api = host.api
+    val calls get() = host.calls
     val navigation = AppNavigation()
     val features get() = navigation.features
     val snackbar = SnackbarHostState()
@@ -95,6 +95,7 @@ internal class AppState(
     }
 
     private fun clearMember() {
+        calls.end()
         backgroundLock()
         // Cancel member actions before replacing their caches and pending dialogs.
         scope.coroutineContext.cancelChildren()
@@ -107,6 +108,7 @@ internal class AppState(
     }
 
     fun logout() {
+        calls.end()
         dialogs.settingsOpen = false
         scope.launch {
             if (pushToken.value != null) withTimeoutOrNull(2_000) {
@@ -188,6 +190,10 @@ internal class AppState(
         scope.launch { snackbar.showSnackbar(text) }
     }
 
+    fun openFocus() {
+        features.add(FeatureRoute.Studio(StudioTab.FOCUS))
+    }
+
     fun openWeekReview() {
         features.add(FeatureRoute.Week())
     }
@@ -225,11 +231,11 @@ internal class AppState(
     }
 
     fun openVideo(id: Long, seconds: Int) {
-        features.add(FeatureRoute.Web(EmbeddedPage.RECOMMENDATION, videoId = id.toInt(), seconds = seconds))
+        features.add(FeatureRoute.Videos(id.toInt(), seconds))
     }
 
     fun openRooftop() {
-        if (loggedIn) features.add(FeatureRoute.Web(EmbeddedPage.ROOFTOP))
+        if (loggedIn) features.add(FeatureRoute.Roof())
         else {
             navigation.closeFeature()
             rooftopLogin = true
@@ -237,26 +243,30 @@ internal class AppState(
     }
 
     fun openTodoSource(source: String) {
+        studyFeature(source, currentMember?.role == "ADMIN")?.let { features.add(it); return }
         val url = secureStudyUrl(source) ?: return
+        val origin = features.lastOrNull()
+        val owner = views
+        val screen = navigation.screen
+        fun stillHere() = loggedIn && views === owner && navigation.screen == screen && features.lastOrNull() === origin
         when (url.encodedPath) {
-            "/todo" -> url.parameters["task"]?.toLongOrNull()?.takeIf { it > 0 }?.let {
-                features.add(FeatureRoute.SelectedTodo(it))
-            }
-            "/board/view" -> url.parameters["id"]?.toLongOrNull()?.let { id ->
-                navigation.closeFeature()
+            "/board/view" -> url.parameters["id"]?.toLongOrNull()?.takeIf { it > 0 }?.let { id ->
+                if (origin !is FeatureRoute.Studio) navigation.closeFeature()
                 navigation.openPost(id)
             }
             "/chat/chatRoom" -> scope.launch {
                 val roomId = url.parameters["roomId"] ?: return@launch
                 try {
+                    if (!stillHere()) return@launch
                     val room = chats.findJoinedRoom(roomId)
+                    if (!stillHere()) return@launch
                     if (room == null) snackbar.showSnackbar("원문 채팅방을 열 수 없습니다")
                     else {
-                        navigation.closeFeature()
+                        if (origin !is FeatureRoute.Studio) navigation.closeFeature()
                         chats.open(room, url.parameters["messageId"])
                     }
                 } catch (exception: Exception) {
-                    showError(exception, "원문 채팅방을 열 수 없습니다")
+                    if (stillHere()) showError(exception, "원문 채팅방을 열 수 없습니다")
                 }
             }
         }
@@ -332,9 +342,13 @@ internal class AppState(
                 }
                 navigation.openAccountHistory(account.account, account.name)
             }
+            NotificationDestination.Operations -> {
+                if (currentMember?.role != "ADMIN") return false
+                features.add(FeatureRoute.Studio(StudioTab.OPS))
+            }
             is NotificationDestination.Admin -> {
                 if (currentMember?.role != "ADMIN") return false
-                features.add(FeatureRoute.Web(EmbeddedPage.ADMIN, destination.path))
+                features.add(FeatureRoute.Admin(destination.path))
             }
         }
         return true
@@ -344,7 +358,6 @@ internal class AppState(
 internal class AppDialogs {
     var roomAction by mutableStateOf<RoomAction?>(null)
     var reportTarget by mutableStateOf<ReportTarget?>(null)
-    var voiceCall by mutableStateOf<VoiceCall?>(null)
     var photoEditorOpen by mutableStateOf(false)
     var withdrawDialogOpen by mutableStateOf(false)
     var settingsOpen by mutableStateOf(false)
