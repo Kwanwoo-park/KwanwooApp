@@ -219,7 +219,6 @@ internal fun AppState.Settings(callAlerts: CallAlerts, requestPush: (() -> Unit)
                 TextButton(onClick = requestPush) { Text("통화·채팅·할 일 푸시 알림 허용") }
             }
         },
-        onMemos = { dialogs.settingsOpen = false; navigation.openScreen(Screen.Memos) },
         onBugReport = if (MobileFeature.BUG_REPORTS.key in supported) ({
             dialogs.settingsOpen = false
             features.add(FeatureRoute.BugReport)

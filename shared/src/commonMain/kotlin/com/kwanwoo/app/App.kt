@@ -31,6 +31,7 @@ import com.kwanwoo.app.data.rememberPushPermission
 import com.kwanwoo.app.data.rememberThemeStore
 import com.kwanwoo.app.data.rememberUrlOpener
 import com.kwanwoo.app.design.BottomNavigation
+import com.kwanwoo.app.design.MobileDestination
 import com.kwanwoo.app.design.KwanwooTheme
 import com.kwanwoo.app.feature.auth.LoginScreen
 import com.kwanwoo.app.feature.board.BoardActions
@@ -128,17 +129,21 @@ private fun AppState.Content(appInForeground: Boolean, notifications: AppNotific
 
 @Composable
 private fun AppState.NavigationBar(unread: Int) {
-    BottomNavigation(
-        current = navigation.screen,
-        unreadNotifications = unread,
-        onNavigate = navigation::openScreen,
-        onSettings = { dialogs.visibilityError = null; dialogs.settingsOpen = true },
-        onRecommendation = if (MobileFeature.RECOMMENDED_VIDEO.key in api.serverFeatures.collectAsState().value) ({
-            features.add(FeatureRoute.Videos())
-        }) else null,
-        profileName = currentMember?.name.orEmpty(),
-        profileUrl = currentMember?.profile,
+    val supported by api.serverFeatures.collectAsState()
+    val shortcuts = MobileDestination.shortcuts(
+        videos = MobileFeature.RECOMMENDED_VIDEO.key in supported,
+        studio = MobileFeature.STUDIO.key in supported || MobileFeature.ORGANIZER.key in supported,
+        diary = currentMember != null,
     )
+    BottomNavigation(navigation.screen, unread, shortcuts, currentMember?.name.orEmpty(), currentMember?.profile) { item ->
+        when (item) {
+            MobileDestination.SETTINGS -> { dialogs.visibilityError = null; dialogs.settingsOpen = true }
+            MobileDestination.VIDEOS -> features.add(FeatureRoute.Videos())
+            MobileDestination.STUDIO -> features.add(FeatureRoute.Studio())
+            MobileDestination.DIARY -> features.add(FeatureRoute.Diary())
+            else -> item.screen?.let(navigation::openScreen)
+        }
+    }
 }
 
 internal fun AppState.boardActions() = BoardActions(

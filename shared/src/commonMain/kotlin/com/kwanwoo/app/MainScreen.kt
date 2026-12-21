@@ -122,9 +122,9 @@ internal fun AppState.MainScreen(
             Screen.AccountTransactions -> navigation.accountHistory?.let { history ->
                 TransactionScreen(history.number, history.name, api, onBack = navigation::back, onUnauthorized = ::sessionExpired)
             }
-            Screen.Todos -> TodoScreen(api, onBack = { navigation.screen = Screen.Profile }, onWeekReview = ::openWeekReview, onUnauthorized = ::sessionExpired, onOpenSource = ::openTodoSource, onFocus = ::openFocus)
+            Screen.Todos -> TodoScreen(api, onBack = navigation::back, onWeekReview = ::openWeekReview, onUnauthorized = ::sessionExpired, onOpenSource = ::openTodoSource, onFocus = ::openFocus)
             Screen.Memos -> {
-                val back = { navigation.screen = Screen.Profile }
+                val back = navigation::back
                 MemoAccess(back) { owner -> MemoScreen(api, owner, back, ::sessionExpired) }
             }
         }

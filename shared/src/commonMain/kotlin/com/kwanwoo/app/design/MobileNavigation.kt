@@ -1,0 +1,131 @@
+package com.kwanwoo.app.design
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.ui.model.Screen
+
+internal enum class MobileDestination(val label: String, val icon: ImageVector, val screen: Screen? = null) {
+    HOME("홈", Icons.Outlined.Home, Screen.Feed),
+    CHAT("채팅", Icons.Outlined.ChatBubbleOutline, Screen.Chats),
+    WRITE("글쓰기", Icons.Outlined.Edit, Screen.Write),
+    ALERTS("알림", Icons.Outlined.Notifications, Screen.Notifications),
+    MORE("더보기", Icons.Outlined.MoreHoriz),
+    MEMOS("메모", Icons.AutoMirrored.Outlined.StickyNote2, Screen.Memos),
+    SEARCH("회원 검색", Icons.Outlined.Search, Screen.Search),
+    VIDEOS("추천 영상", Icons.Outlined.PlayCircleOutline),
+    STUDIO("내 작업실", Icons.Outlined.Dashboard),
+    TODOS("할 일", Icons.Outlined.CheckBox, Screen.Todos),
+    DIARY("내 일기", Icons.AutoMirrored.Outlined.MenuBook),
+    PROFILE("내 정보", Icons.Outlined.Person, Screen.Profile),
+    SETTINGS("설정", Icons.Outlined.Settings);
+
+    companion object {
+        val primary = listOf(HOME, CHAT, WRITE, ALERTS, MORE)
+
+        fun selected(screen: Screen) = when (screen) {
+            Screen.ChatRoom -> CHAT
+            else -> primary.firstOrNull { it.screen == screen } ?: MORE
+        }
+
+        fun shortcuts(videos: Boolean, studio: Boolean, diary: Boolean) = buildList {
+            add(MEMOS)
+            add(SEARCH)
+            if (videos) add(VIDEOS)
+            if (studio) add(STUDIO)
+            add(TODOS)
+            if (diary) add(DIARY)
+            add(PROFILE)
+            add(SETTINGS)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BottomNavigation(
+    current: Screen,
+    unreadNotifications: Int,
+    shortcuts: List<MobileDestination>,
+    profileName: String,
+    profileUrl: String?,
+    onSelect: (MobileDestination) -> Unit,
+) {
+    var expanded by remember(current) { mutableStateOf(false) }
+    val selected = if (expanded) MobileDestination.MORE else MobileDestination.selected(current)
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        MobileDestination.primary.forEach { item ->
+            val unread = item == MobileDestination.ALERTS && unreadNotifications > 0
+            NavigationBarItem(
+                selected = selected == item,
+                onClick = { if (item == MobileDestination.MORE) expanded = true else onSelect(item) },
+                icon = {
+                    BadgedBox(badge = {
+                        if (unread) Badge {
+                            Text(if (unreadNotifications > 99) "99+" else unreadNotifications.toString())
+                        }
+                    }) {
+                        Icon(item.icon, contentDescription = null, modifier = Modifier.size(26.dp))
+                    }
+                },
+                label = { Text(item.label) },
+                modifier = Modifier.semantics {
+                    if (unread) contentDescription = "미확인 알림 ${unreadNotifications}개"
+                },
+            )
+        }
+    }
+    if (expanded) {
+        ModalBottomSheet(onDismissRequest = { expanded = false }) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("더보기", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = { expanded = false }) { Icon(Icons.Outlined.Close, "닫기") }
+                }
+                val columns = (shortcuts.size + 1) / 2
+                shortcuts.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { item ->
+                            Surface(
+                                onClick = { expanded = false; onSelect(item) },
+                                modifier = Modifier.weight(1f).heightIn(min = 84.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(
+                                    Modifier.padding(horizontal = 3.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                                ) {
+                                    if (item == MobileDestination.PROFILE && profileName.isNotBlank()) {
+                                        Avatar(profileName, Modifier.size(28.dp), profileUrl)
+                                    } else {
+                                        Icon(item.icon, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    Text(item.label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -30,6 +30,7 @@ internal class AppNavigation {
         private set
     var accountHistory by mutableStateOf<AccountHistory?>(null)
         private set
+    private var personalBackScreen = Screen.Feed
     private var chatBackScreen by mutableStateOf(Screen.Chats)
     private var postBeforeChat: PostPageState? = null
     private var chatReturn = emptyList<FeatureRoute>()
@@ -55,6 +56,10 @@ internal class AppNavigation {
     }
 
     fun openScreen(destination: Screen) {
+        if ((destination == Screen.Memos || destination == Screen.Todos) &&
+            screen != Screen.Memos && screen != Screen.Todos) {
+            personalBackScreen = screen
+        }
         features.clear()
         screen = destination
     }
@@ -163,6 +168,7 @@ internal class AppNavigation {
             return
         }
         when (screen) {
+            Screen.Memos, Screen.Todos -> screen = personalBackScreen
             Screen.PostDetail -> backFromPost()
             Screen.MemberDetail -> backFromMember()
             Screen.ChatRoom -> {
@@ -182,6 +188,7 @@ internal class AppNavigation {
         postPage = null
         memberProfile = null
         chatReturn = emptyList()
+        personalBackScreen = Screen.Feed
         chatBackScreen = Screen.Chats
         postBeforeChat = null
         accountHistory = null

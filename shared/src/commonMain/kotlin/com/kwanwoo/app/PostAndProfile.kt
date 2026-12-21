@@ -71,8 +71,8 @@ internal fun AppState.Profile(padding: PaddingValues) {
         onEditPhoto = member?.let { { dialogs.photoEditorOpen = true } },
         menuActions = buildList {
             if (member != null) add("내 일기" to { features.add(FeatureRoute.Diary()) })
-            add("할 일" to { navigation.screen = Screen.Todos })
-            add("내 메모" to { navigation.screen = Screen.Memos })
+            add("할 일" to { navigation.openScreen(Screen.Todos) })
+            add("내 메모" to { navigation.openScreen(Screen.Memos) })
             if (MobileFeature.STUDIO.key in supported || MobileFeature.ORGANIZER.key in supported) {
                 add("내 작업실" to { features.add(FeatureRoute.Studio()) })
             }

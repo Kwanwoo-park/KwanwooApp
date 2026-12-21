@@ -5,6 +5,7 @@ import com.kwanwoo.app.Profile
 import com.kwanwoo.app.feature.admin.Section
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteNotification
+import com.kwanwoo.app.design.MobileDestination
 import com.kwanwoo.app.feature.notification.NotificationDestination
 import com.kwanwoo.app.feature.notification.destination
 import com.kwanwoo.app.ui.model.Screen
@@ -16,6 +17,39 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class AppNavigationTest {
+    @Test
+    fun mobileBarCentersWriteAndKeepsMemosInMore() {
+        assertEquals(listOf(Screen.Feed, Screen.Chats, Screen.Write, Screen.Notifications, null),
+            MobileDestination.primary.map { it.screen })
+        assertEquals(MobileDestination.MORE, MobileDestination.primary.last())
+        assertEquals(MobileDestination.CHAT, MobileDestination.selected(Screen.ChatRoom))
+        assertEquals(MobileDestination.MORE, MobileDestination.selected(Screen.Profile))
+        assertEquals(MobileDestination.WRITE, MobileDestination.selected(Screen.Write))
+        assertEquals(MobileDestination.MORE, MobileDestination.selected(Screen.Memos))
+        val all = MobileDestination.shortcuts(videos = true, studio = true, diary = true)
+        assertEquals(MobileDestination.MEMOS, all.first())
+        assertEquals(MobileDestination.entries.toSet(), (MobileDestination.primary + all).toSet())
+        assertTrue(all.none { it in MobileDestination.primary })
+        val limited = MobileDestination.shortcuts(videos = false, studio = false, diary = false)
+        assertEquals(listOf(MobileDestination.VIDEOS, MobileDestination.STUDIO, MobileDestination.DIARY), all - limited.toSet())
+    }
+
+    @Test
+    fun leavingMemosOrTodosReturnsToTheOriginOfTheShortcut() {
+        val navigation = AppNavigation()
+        for (source in listOf(Screen.Feed, Screen.Chats, Screen.Profile, Screen.Notifications)) {
+            for (destination in listOf(Screen.Memos, Screen.Todos)) {
+                navigation.openScreen(source)
+                navigation.openScreen(destination)
+                navigation.features.add(FeatureRoute.Week())
+                navigation.back()
+                assertEquals(destination, navigation.screen)
+                navigation.back()
+                assertEquals(source, navigation.screen)
+            }
+        }
+    }
+
     @Test
     fun rooftopOpensOnlyAfterRequestedLogin() {
         val navigation = AppNavigation()
