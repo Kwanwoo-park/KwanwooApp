@@ -15,20 +15,6 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Url
 import kotlinx.serialization.Serializable
 
-@Serializable
-internal data class DailyQuote(
-    val date: String,
-    val nextChangeAt: Long,
-    val text: String,
-    val author: String,
-    val source: String,
-    val url: String,
-    val paraphrased: Boolean,
-)
-
-internal suspend fun KwanwooApi.loadDailyQuote(): DailyQuote? =
-    mobileRead<DailyQuote>(MobileFeature.DAILY_QUOTE, "/api/mobile/daily-quote")
-
 internal data class SavedBoard(val id: Long, val author: String, val preview: String, val thumbnail: String?)
 internal data class SavedBoardPage(val entries: List<SavedBoard>, val hasNext: Boolean)
 internal data class WeekTodo(val content: String, val completedAt: String, val frequency: TodoFrequency? = null)

@@ -12,7 +12,9 @@ import kotlinx.serialization.json.*
 internal fun sharedVideo(body: String): Pair<Long, Int>? {
     if (!body.startsWith("▶ ")) return null
     val match = Regex("/recommendation[?]id=([0-9]{1,9})&t=([0-9]{1,7})").matchEntire(body.substringAfterLast('\n')) ?: return null
-    return match.groupValues[1].toLong() to match.groupValues[2].toInt()
+    val id = match.groupValues[1].toLong().takeIf { it > 0 } ?: return null
+    val seconds = videoSecond(match.groupValues[2], null) ?: return null
+    return id to seconds
 }
 
 @Composable internal fun VideoPreview(api: KwanwooApi, id: Long, seconds: Int, open: (Long, Int) -> Unit) {
@@ -38,7 +40,7 @@ internal fun sharedVideo(body: String): Pair<Long, Int>? {
             FilterChip(mode == key, { mode = key }, { Text(value) })
         }
     }
-    Input("영상 검색", input) { input = it }
+    Input("영상 검색", input) { input = it.take(120) }
     Action("검색") { query = input }
     Load("/videos/categories") { result ->
         Strip {
@@ -71,10 +73,13 @@ internal fun sharedVideo(body: String): Pair<Long, Int>? {
                     Strip {
                         Action("▶ 재생") { film(id, if (v.flag("finished")) 0 else v.num("elapsed").toInt()) }
                         Action((if (v.flag("liked")) "♥ " else "♡ ") + v.num("likes")) { change("/videos/$id/like?liked=" + !v.flag("liked")) }
-                        Action("댓글·공유·목록") { selected = if (selected == id) 0 else id }
+                        Action(if (selected == id) "닫기" else "장면 기록 · 댓글 · 공유") { selected = if (selected == id) 0 else id }
                         if (mode=="history") Action("기록 삭제") { change("/videos/history?id=$id", "DELETE") }
                     }
-                    if (selected == id) VideoOptions(id,v.num("elapsed"))
+                    if (selected == id) {
+                        val tools = actionPanel()
+                        tools.VideoTools(id, v.num("total").toInt().takeIf { it > 0 }, { v.num("elapsed").toInt() }) { film(id, it) }
+                    }
                 }
             }
         }
@@ -82,48 +87,7 @@ internal fun sharedVideo(body: String): Pair<Long, Int>? {
     }
 }
 
-@Composable private fun Studio.VideoOptions(id: Long, elapsed: Long) {
-    val path = "/videos/$id"
-    var seconds by remember { mutableStateOf(elapsed.toString()) }
-    var body by remember { mutableStateOf("") }
-    var page by remember { mutableIntStateOf(0) }
-    Input("영상 시점 (초)",seconds) { seconds = it.filter(Char::isDigit).take(6) }
-    val at = seconds.toIntOrNull() ?: 0
-    Action("이 시점 재생") { film(id,at) }
-    Load("/rooms") { rooms ->
-        Strip {
-            rooms.jsonArray.forEach { r ->
-                Action(r.jsonObject.str("name")+"에 공유") {
-                    change("$path/share","POST", buildJsonObject { put("at",at); put("room",r.jsonObject.str("id")) })
-                }
-            }
-        }
-    }
-    Load("/playlists") { lists ->
-        Strip {
-            lists.jsonArray.forEach { p ->
-                val playlist = p.jsonObject
-                val tracks = playlist.tracks()
-                Action(playlist.str("title")+"에 추가", id !in tracks) { saveList(playlist, tracks+id) }
-            }
-        }
-    }
-    Input("시점 댓글",body) { body = it }
-    Action("댓글 등록",body.isNotBlank()) {
-        change("$path/comments","POST",buildJsonObject { put("body",body);put("at",at) }) { body=""; page=0 }
-    }
-    if (page > 0) Action("이전 댓글") { page-- }
-    Load("$path/comments?page=$page") { comments ->
-        comments.jsonArray.forEach { item ->
-            val c = item.jsonObject
-            TextButton(onClick = { film(id,c.num("at").toInt()) }) { Text("${c.str("name")} · ${c.num("at")}초  ${c.str("body")}") }
-            if(c.flag("removable")) Action("댓글 삭제") { change("/comments/"+c.num("id"),"DELETE") }
-        }
-        if(comments.jsonArray.size==30) Action("다음 댓글") { page++ }
-    }
-}
-
-private fun JsonObject.tracks() = getValue("tracks").jsonArray.map { it.jsonPrimitive.long }
+internal fun JsonObject.tracks() = getValue("tracks").jsonArray.map { it.jsonPrimitive.long }
 
 private fun Studio.saveList(item: JsonObject, tracks: List<Long>) {
     change("/playlists","POST",buildJsonObject {
@@ -135,7 +99,7 @@ private fun Studio.saveList(item: JsonObject, tracks: List<Long>) {
 @Composable internal fun Studio.Playlists() {
     var input by remember { mutableStateOf("") }
     var open by remember { mutableLongStateOf(0) }
-    Input("새 재생목록", input) { input=it }
+    Input("새 재생목록", input) { input=it.take(60) }
     Action("목록 만들기",input.isNotBlank()) {
         change("/playlists","POST",buildJsonObject {put("title",input);putJsonArray("tracks"){} }) { input="" }
     }
@@ -147,7 +111,7 @@ private fun Studio.saveList(item: JsonObject, tracks: List<Long>) {
             Tile(item.str("title")) {
                 Strip {
                     Action("${tracks.size}개 · 보기") { open=id }
-                    Action("목록 삭제") { change("/playlists/$id","DELETE") }
+                    ConfirmAction("목록 삭제", "이 재생목록을 삭제할까요?", !busy) { change("/playlists/$id","DELETE") }
                 }
                 if(open==id && tracks.isNotEmpty()) Load("/videos?ids="+tracks.joinToString(",")) { result ->
                     val names=result.jsonArray.associate { it.jsonObject.num("id") to it.jsonObject.str("title") }

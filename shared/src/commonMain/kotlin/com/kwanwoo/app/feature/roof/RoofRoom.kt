@@ -33,6 +33,11 @@ internal class RoofRoom(watch: Boolean) {
     var character by mutableStateOf("")
     var lines by mutableStateOf(emptyList<JsonObject>())
     var before by mutableStateOf("")
+        private set
+    var loadingHistory by mutableStateOf(false)
+        private set
+    var historyError by mutableStateOf("")
+        private set
     var text by mutableStateOf("")
     private var sending: String? = null
     var battle by mutableStateOf<JsonObject?>(null)
@@ -58,6 +63,21 @@ internal class RoofRoom(watch: Boolean) {
     fun chat() {
         val draft = text
         if (draft.isNotBlank() && sending == null && send("chat") { put("text", draft.trim()) }) sending = draft
+    }
+
+    fun loadHistory() {
+        if (loadingHistory || (before.isEmpty() && historyError.isEmpty())) return
+        if (send("history") { if (before.isNotEmpty()) put("before", before) }) {
+            historyError = ""
+            loadingHistory = true
+        }
+    }
+
+    fun canChallenge(id: String) = battle == null && id.isNotBlank() && id != self &&
+        players.any { it.str("id") == id && !it.flag("battling") }
+
+    fun challenge(id: String) {
+        if (canChallenge(id)) send("battle") { put("action", "challenge"); put("to", id) }
     }
 
     private fun append(batch: List<JsonObject>) {
@@ -91,12 +111,23 @@ internal class RoofRoom(watch: Boolean) {
                 progress = JsonObject(emptyMap())
                 lights = JsonObject(emptyMap())
                 before = ""
+                loadingHistory = true
+                historyError = ""
                 battle = null
                 offline = ""
                 frame(data.obj("state"))
             }
             "frame" -> frame(data)
-            "history" -> { append(data.list("lines")); before = data.str("nextBefore") }
+            "history" -> {
+                append(data.list("lines"))
+                before = data.str("nextBefore")
+                loadingHistory = false
+                historyError = ""
+            }
+            "historyError" -> {
+                loadingHistory = false
+                historyError = packet.str("data").ifBlank { "이전 대화를 불러오지 못했습니다." }
+            }
             "sent" -> { if (text == sending) text = ""; sending = null }
             "reported" -> message = "신고가 접수됐습니다."
             "avatarSaved", "saved" -> {
@@ -109,7 +140,7 @@ internal class RoofRoom(watch: Boolean) {
             }
             "battle" -> { battle = data; tab = RoofTab.DUEL }
             "voiceSignal", "voiceRetry", "voiceError" -> voice?.signal(type, data)
-            "error", "battleError", "progressError", "historyError" -> {
+            "error", "battleError", "progressError" -> {
                 if (type == "error") sending = null
                 message = packet.str("data")
             }

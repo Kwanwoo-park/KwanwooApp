@@ -3,6 +3,7 @@ package com.kwanwoo.app.core.storage
 import androidx.compose.runtime.Composable
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.data.BoardVisibility
+import com.kwanwoo.app.feature.board.BoardSale
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.ResultResponse
 import io.ktor.client.call.body
@@ -103,13 +104,17 @@ internal fun cachePhoto(input: Source, cacheDirectory: Path): PhotoAttachment {
     }
 }
 
-internal suspend fun KwanwooApi.writePost(content: String, visibility: BoardVisibility, photos: List<PhotoAttachment>, publishId: String? = null, draft: Boolean = false, at: String? = null): Long {
+internal suspend fun KwanwooApi.writePost(
+    content: String, visibility: BoardVisibility, photos: List<PhotoAttachment>, publishId: String? = null,
+    draft: Boolean = false, at: String? = null, sale: BoardSale? = null,
+): Long {
     if (photos.isEmpty()) throw ApiException("사진을 한 장 이상 첨부해 주세요")
     val text = content.trim()
     if (text.isEmpty()) throw ApiException("게시글 내용을 입력해 주세요")
     val fields = buildMap {
         put("content", text)
         put("visibility", visibility.name)
+        if (sale != null) putAll(sale.fields())
         if (publishId != null) put("publishId", publishId)
         if (draft) put("draft","true")
         if (at != null) put("publishAt",at)

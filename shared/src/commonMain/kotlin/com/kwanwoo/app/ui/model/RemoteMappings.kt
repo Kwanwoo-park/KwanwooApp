@@ -26,8 +26,8 @@ internal fun BoardDetailResponse.toUiDetail(): PostDetail =
 private fun RemoteBoard.toUiPost(liked: Boolean, likeCount: Long, commentCount: Long, bookmarked: Boolean): Post = Post(
     id = id,
     author = member.name,
-    content = content,
-    images = img.mapNotNull { it.imgSrc.takeIf(String::isNotBlank)?.absoluteServerUrl() },
+    content = if (locked) "" else content,
+    images = if (locked) emptyList() else img.mapNotNull { it.imgSrc.takeIf(String::isNotBlank)?.absoluteServerUrl() },
     likeCount = likeCount.toInt(),
     commentCount = commentCount.toInt(),
     date = registerTime.replace('T', ' ').take(16),
@@ -37,6 +37,10 @@ private fun RemoteBoard.toUiPost(liked: Boolean, likeCount: Long, commentCount: 
     authorId = member.id,
     bookmarked = bookmarked,
     visibility = visibility,
+    price = price,
+    preview = preview.orEmpty(),
+    locked = locked,
+    photoCount = photoCount.coerceAtLeast(img.size),
 )
 
 internal fun Post.toAuthor() = RemoteMember(email = memberEmail, name = author, profile = profileUrl)

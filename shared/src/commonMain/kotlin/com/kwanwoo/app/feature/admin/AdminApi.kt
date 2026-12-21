@@ -21,6 +21,7 @@ internal enum class Section(val title: String, val path: String, val group: Stri
     PEOPLE("회원 관리", "/admin/memberCheck", "회원"),
     ONLINE("접속 회원", "/api/admin/member/online", "회원"),
     NEW("신규 회원", "/api/admin/member/new", "회원"),
+    ALL_POSTS("전체 게시글", "/board/all", "회원"),
     POSTS("새 글", "/api/admin/board/new", "회원"),
     ROOMS("채팅방", "/api/admin/chat/rooms", "회원"),
     ACTIVE("최근 대화", "/api/admin/chat/active", "회원"),
@@ -31,20 +32,18 @@ internal enum class Section(val title: String, val path: String, val group: Stri
     APPEAL("상소 심사", "/api/admin/appeal", "신고"),
     APPEAL_LOG("상소 이력", "/api/admin/appeal", "신고"),
     BUGS("버그 신고", "/admin/report/bugs", "신고"),
-    WORDS("금지어", "/admin/forbidden/word/list", "신고"),
-    PROPOSALS("금지어 신청", "/admin/forbidden/word/apply", "신고"),
+    WORDS("금칙어", "/admin/forbidden/word/list", "신고"),
     PROCESS("프로세스", "/api/admin/system/processes", "인프라"),
     DISK("디스크", "/api/admin/system/disk", "인프라"),
     REDIS("Redis", "/api/admin/redis/overview", "인프라"),
     LOGS("연동 로그", "/api/admin/event-logs", "인프라"),
     KAFKA("Kafka", "/api/admin/kafka/overview", "인프라"),
     DEAD("수신 실패", "/api/admin/kafka/dead-letters", "인프라"),
-    OUTBOX("발행 실패", "/api/admin/kafka/outbox-failures", "인프라"),
-    COMMITS("커밋", "/api/admin/github/commits", "인프라"),
-    ACTIVITY("개발 활동", "/api/admin/github/activity", "인프라");
+    OUTBOX("발행 실패", "/api/admin/kafka/outbox-failures", "인프라");
 
     companion object {
         fun initial(path: String) = when (val route = path.substringBefore('?').substringBefore('#')) {
+            "/admin/forbidden/word/apply" -> WORDS
             "/admin/report" -> REPORT
             "/admin/report/process" -> REVIEWING
             "/admin/report/history" -> RESOLVED
@@ -54,7 +53,6 @@ internal enum class Section(val title: String, val path: String, val group: Stri
             "/admin/files" -> FILES
             "/admin/event-logs" -> LOGS
             "/admin/kafka" -> KAFKA
-            "/admin/github" -> COMMITS
             else -> entries.firstOrNull { it.path == route } ?: STATUS
         }
     }
@@ -68,6 +66,9 @@ internal data class AdminQuery(
             val section = Section.initial(path)
             val params = io.ktor.http.parseQueryString(path.substringAfter('?', "").substringBefore('#'))
             return AdminQuery(section, buildMap {
+                if (section == Section.REPORT || section == Section.REVIEWING) {
+                    params.getAll("reportId")?.singleOrNull()?.toLongOrNull()?.takeIf { it > 0 }?.let { put("reportId", "$it") }
+                }
                 if (section == Section.HISTORY) params["id"]?.toLongOrNull()?.takeIf { it > 0 }?.let { put("id", "$it") }
                 if (section == Section.LOGS && params["broker"] in setOf("REDIS", "KAFKA")) put("broker", params["broker"]!!)
             })
@@ -80,8 +81,6 @@ internal data class AdminQuery(
         if (section == Section.APPEAL_LOG) put("history", "true")
         when (section) {
             Section.LOGS, Section.DEAD, Section.OUTBOX -> cursors.lastOrNull()?.let { put("beforeId", it) }
-            Section.ACTIVITY -> cursors.lastOrNull()?.let { put("cursor", it) }
-            Section.COMMITS -> put("page", (index + 1).toString())
             else -> put("page", index.toString())
         }
     }
@@ -101,6 +100,14 @@ internal class AdminPage(val data: JsonObject, val auth: ActionToken?) {
 }
 
 internal suspend fun KwanwooApi.adminPage(query: AdminQuery): AdminPage {
+    if (query.section == Section.ALL_POSTS) return adminBoards(query.index)
+    if (query.section == Section.REPORT || query.section == Section.REVIEWING) {
+        query.filters["reportId"]?.toLongOrNull()?.takeIf { it > 0 }?.let { id ->
+            val report = authorizedGet("/api/admin/report/$id").body<JsonObject>()["report"] as? JsonObject
+            if (report == null || report.num("id") != id) throw ApiException("신고 내용을 확인할 수 없습니다.")
+            return AdminPage(buildJsonObject { put("list", JsonArray(listOf(report))) }, null)
+        }
+    }
     val response = authorizedGet(query.section.path, query.params())
     val obj = response.body<JsonObject>()
     val cookie = when (query.section) {

@@ -4,7 +4,6 @@ import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.feature.admin.*
 import com.kwanwoo.app.feature.auth.*
 import com.kwanwoo.app.feature.chat.ChatPoll
-import com.kwanwoo.app.feature.games.*
 import com.kwanwoo.app.feature.organizer.*
 import com.kwanwoo.app.feature.video.*
 import com.kwanwoo.app.ui.portfolioSlides
@@ -131,38 +130,8 @@ class NativeFeaturesTest {
         assertEquals("https://example.test/file.mp4", VideoLink("https://example.test/file.mp4", "동영상 파일", "").playback(0))
     }
 
-    @Test fun gameRecordsAreSubmittedAsMemberWithSessionSpecificCsrfOnly() = runTest {
-        var step = 0
-        MockEngine { req ->
-            when (step++) {
-                0 -> {
-                    assertNull(req.headers[HttpHeaders.Authorization])
-                    assertEquals("/api/games/pairs/leaderboard", req.url.encodedPath)
-                    respond("""{"leaders":[]}""", headers = jsonHeaders)
-                }
-                1 -> {
-                    assertEquals("/api/games/csrf", req.url.encodedPath)
-                    respond("""{"token":"game","headerName":"X-XSRF-TOKEN"}""", headers = tokenHeaders("GAMES-CSRF"))
-                }
-                else -> {
-                    assertEquals("/api/games/pairs/record", req.url.encodedPath)
-                    assertEquals(HttpMethod.Put, req.method)
-                    assertEquals("game", req.headers["X-XSRF-TOKEN"])
-                    assertEquals("GAMES-CSRF=proof", req.headers[HttpHeaders.Cookie])
-                    assertEquals("Bearer test-access", req.headers[HttpHeaders.Authorization])
-                    respond("""{"leaders":[],"weekly":{"start":"2026-12-14","leaders":[],"personal":{"rank":4,"score":12345}}}""", headers = jsonHeaders)
-                }
-            }
-        }.use { engine ->
-            val api = engine.testApi()
-            api.standings(Game.PAIRS, false, 12345)
-            assertEquals(4L, api.standings(Game.PAIRS, true, 12345).weekly?.personal?.rank)
-        }
-        assertEquals(3, step)
-    }
-
     @Test fun adminQueriesKeepCursorAndCredentialsOutOfVisibleFields() = runTest {
-        assertEquals("3", AdminQuery(Section.COMMITS, cursors = listOf("2", "3")).params()["page"])
+        assertEquals("2", AdminQuery(Section.SESSIONS, cursors = listOf("1", "2")).params()["page"])
         assertEquals("30", AdminQuery(Section.LOGS, cursors = listOf("30")).params()["beforeId"])
         assertEquals("true", AdminQuery(Section.APPEAL_LOG).params()["history"])
         MockEngine { req ->

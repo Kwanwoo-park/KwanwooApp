@@ -54,6 +54,10 @@ data class RemoteBoard(
     val img: List<RemoteBoardImage> = emptyList(),
     val registerTime: String = "",
     val visibility: BoardVisibility = BoardVisibility.PUBLIC,
+    val price: Long = 0,
+    val preview: String? = null,
+    val locked: Boolean = false,
+    val photoCount: Int = 0,
 )
 
 @Serializable

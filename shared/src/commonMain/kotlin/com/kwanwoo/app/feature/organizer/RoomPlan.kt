@@ -5,14 +5,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.*
 import com.kwanwoo.app.feature.studio.Action
 import com.kwanwoo.app.feature.studio.Strip
 import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
-import com.kwanwoo.app.core.navigation.FeatureRoute
-import com.kwanwoo.app.feature.studio.MonthGrid
+import com.kwanwoo.app.feature.studio.serviceDay
 import com.kwanwoo.app.feature.studio.shortDate
 import com.kwanwoo.app.feature.chat.RoomPreference
 import com.kwanwoo.app.feature.todo.TodoDatePicker
@@ -24,6 +22,7 @@ private val labels = mapOf("NORMAL" to "일반", "PINNED" to "상단 고정", "A
 @Composable
 internal fun RemotePanel.Rooms(
     summary: OrganizerSummary, room: String?, select: (String?) -> Unit, open: (String) -> Unit, changed: () -> Unit,
+    showPolls: Boolean,
 ) {
     Load("rooms", { authorizedGet("$ORGANIZER/rooms").body<List<RoomPreference>>() }) { rooms ->
         if (room == null) {
@@ -38,10 +37,10 @@ internal fun RemotePanel.Rooms(
                 }
             }
         } else {
-            Action("모든 채팅방") { select(null) }
+            Action("모든 채팅방", !busy) { select(null) }
             val current = rooms.firstOrNull { it.roomId == room }
             if (current == null) Text("참여 중인 채팅방을 찾을 수 없습니다.")
-            else Plan(current, summary.today, changed)
+            else key(room) { Plan(current, summary.today, changed, showPolls) }
         }
         val pending = summary.pending.filter { room == null || it.roomId == room }
         if (pending.isNotEmpty()) Text("예약 내역", style = MaterialTheme.typography.titleMedium)
@@ -61,7 +60,7 @@ internal fun RemotePanel.Rooms(
 }
 
 @Composable
-private fun RemotePanel.Plan(room: RoomPreference, today: String, changed: () -> Unit) {
+private fun RemotePanel.Plan(room: RoomPreference, today: String, changed: () -> Unit, showPolls: Boolean) {
     val path = roomPath(room.roomId)
     Tile(room.name.ifBlank { "채팅방" }) {
         Strip {
@@ -108,14 +107,34 @@ private fun RemotePanel.Plan(room: RoomPreference, today: String, changed: () ->
                 }, enabled = !busy) { Text(msg.text) }
             }
         }
-        for (poll in plan.polls) {
-            val winners = poll.winners()
-            if (poll.id !in plan.canConfirm || winners.isEmpty()) continue
+        if (showPolls) ConfirmPolls(path, today, plan) {}
+    }
+}
+
+@Composable
+internal fun RemotePanel.MeetingPolls(room: String, onConfirmed: () -> Unit) {
+    val path = roomPath(room)
+    Status()
+    Load(path, { authorizedGet(ORGANIZER + path).body<RoomPlan>() }) { plan ->
+        ConfirmPolls(path, serviceDay(), plan, onConfirmed)
+    }
+}
+
+@Composable
+private fun RemotePanel.ConfirmPolls(path: String, today: String, plan: RoomPlan, onConfirmed: () -> Unit) {
+    val polls = plan.polls.filter { it.id in plan.canConfirm && it.winners().isNotEmpty() }
+    if (polls.isEmpty()) return
+    var expanded by remember(path) { mutableStateOf(false) }
+    TextButton({ expanded = !expanded }, enabled = !busy) {
+        Text("약속을 확정할 투표 ${polls.size}건 " + if (expanded) "▴" else "▾")
+    }
+    if (expanded) {
+        for (poll in polls) {
             key(poll.id) {
                 Tile("약속 확정 · ${poll.title}") {
                     Text("최다 득표 항목을 확정하면 참여자 모두에게 알림을 보냅니다.")
                     PlanTime(today) { at ->
-                        for (index in winners) {
+                        for (index in poll.winners()) {
                             var confirm by remember { mutableStateOf(false) }
                             val label = "${poll.options[index]} · ${poll.counts[index]}표"
                             Action("$label 확정", at != null && !busy) { confirm = true }
@@ -125,7 +144,7 @@ private fun RemotePanel.Plan(room: RoomPreference, today: String, changed: () ->
                                 text = { Text("$label · ${at.shortDate()}") },
                                 confirmButton = { TextButton({
                                     confirm = false
-                                    submit("약속을 확정했습니다.") {
+                                    submit("약속을 확정했습니다.", onConfirmed) {
                                         organize("$path/meeting") { put("at", at); put("option", index); put("pollId", poll.id) }
                                     }
                                 }) { Text("확정") } },

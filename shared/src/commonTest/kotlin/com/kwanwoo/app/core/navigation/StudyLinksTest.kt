@@ -44,10 +44,30 @@ class StudyLinksTest {
         val expected = listOf("$base/studio#week", "$base/diary/write?id=41", "$base/studio?room=r&meeting=33#rooms")
         for (link in expected) assertNotNull(studyFeature(link, false))
         assertIs<FeatureRoute.Studio>(studyFeature("$base/studio?trace=$uuid#ops", true))
-        assertIs<FeatureRoute.Organizer>(studyFeature("$base/organizer", false))
+        assertEquals(StudioTab.MONTH, assertIs<FeatureRoute.Studio>(studyFeature("$base/organizer", false)).tab)
         assertTrue(assertIs<FeatureRoute.Roof>(studyFeature("$base/playground?club=watch", false)).watch)
         assertNull(studyFeature("https://other.invalid/playground", true))
         assertNull(studyFeature("$base/admin/administrator", false))
+    }
+
+    @Test fun oldAndNewWorkspaceLinksShareTheSameDestination() {
+        fun route(link: String) = assertIs<FeatureRoute.Studio>(studyFeature(link, false))
+        for (tab in listOf("folders", "trash", "quiet", "reports")) {
+            assertEquals(route("/studio#$tab").tab, route("/organizer?tab=$tab").tab)
+        }
+        for (link in listOf("/organizer?tab=rooms&room=group-1", "/studio?room=group-1#chat")) {
+            assertEquals(StudioTab.CHAT, route(link).tab)
+            assertEquals("group-1", route(link).selectedRoom)
+        }
+        assertEquals("2028-02-29", route("/studio?date=2028-02-29#week").calendarDay)
+        assertNull(route("/studio?date=2027-02-29#month").calendarDay)
+        assertNull(studyFeature("/studio?room=a%2Fb#chat", false))
+        assertNull(studyFeature("/studio?task=4#rooms", false))
+        assertEquals(StudioTab.TODAY, route("/studio").tab)
+        assertEquals(StudioTab.ROOMS, route("/studio?room=team#rooms").tab)
+        assertEquals(StudioTab.ROOM_TASKS, route("/studio?room=team&task=7#rooms").tab)
+        assertEquals(StudioTab.ROOM_TASKS, route("/studio?room=team&section=tasks#rooms").tab)
+        assertEquals(StudioTab.ROOM_MANAGE, route("/studio?room=team&section=manage#rooms").tab)
     }
 
     @Test fun photoBytesOnlyComeFromTheNativeCapture() {

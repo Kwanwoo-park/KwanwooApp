@@ -210,16 +210,12 @@ private fun ClientDialog(api: KwanwooApi, session: ChatSession?, close: () -> Un
                             2 -> {
                                 if (history.isEmpty()) item { Text("통화 기록이 없습니다.") }
                                 items(history) { call ->
-                                    val label = when (call.outcome) {
-                                        "MISSED" -> "부재중"; "CANCELED" -> "발신 취소"; "REJECTED" -> "거절"
-                                        "DIALING" -> "발신 중"; "ACTIVE" -> "통화 중"; "DISCONNECTED" -> "연결 끊김"
-                                        "UNANSWERED" -> "응답 없음"; "INVITED" -> "수신 중"; else -> "종료"
-                                    }
+                                    val label = callOutcomeLabel(call.outcome)
                                     Text(titles[call.roomId] ?: "이전 대화방", style = MaterialTheme.typography.titleSmall)
                                     Text(callMediaLabel(call.video) + (if (call.outgoing) " 발신 · " else " 수신 · ") + label)
                                     Text(date(call.startedAt) + if (call.answeredAt != null && call.endedAt != null)
                                         " · " + (call.endedAt - call.answeredAt) / 1000 + "초" else "")
-                                    if (call.rttMs != null) Text("왕복 " + call.rttMs + "ms · 손실 " + ((call.lossPercent ?: 0.0) * 10).toInt()/10.0 + "%")
+                                    callQualityLabel(call.rttMs?.toDouble(), call.lossPercent)?.let { Text(it) }
                                     Text("복구 " + call.recoveries + "회 · 이어받기 " + call.transfers + "회")
                                     HorizontalDivider()
                                 }
@@ -236,7 +232,7 @@ private fun ClientDialog(api: KwanwooApi, session: ChatSession?, close: () -> Un
                                     }
                                     Text("오류 유형과 앱 버전만 전송합니다.")
                                 }
-                                items(listOf("SYNC" to "동기화","CALL" to "통화","UPLOAD" to "파일","NOTIFICATION" to "알림","LOGIN" to "로그인")) { pair ->
+                                items(chatIssueLabels.toList()) { pair ->
                                     TextButton(enabled = !busy, onClick = {
                                         runTask {
                                             api.authorizedPost("/api/chat/client/issue", mapOf("category" to pair.first, "version" to CHAT_VERSION))

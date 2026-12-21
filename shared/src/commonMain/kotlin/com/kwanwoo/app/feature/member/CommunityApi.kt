@@ -63,7 +63,7 @@ internal suspend fun KwanwooApi.setFollowing(email: String, following: Boolean):
 
 @Serializable
 internal enum class ReportTargetType(val label: String) {
-    MEMBER("회원"), BOARD("게시글"), COMMENT("댓글"), CHAT_MESSAGE("채팅 메시지"),
+    MEMBER("회원"), BOARD("게시글"), COMMENT("댓글"), CHAT_MESSAGE("채팅 메시지"), FORBIDDEN_WORD("금칙어 신청"),
 }
 
 @Serializable
@@ -118,7 +118,15 @@ internal data class RemoteReport(
 @Serializable
 internal data class ReportPage(val list: List<RemoteReport>, val page: Int, val totalPages: Int)
 
+internal fun validRequestedWord(word: String): Boolean =
+    word.isNotBlank() && word.length <= 100 && word.none { it.isISOControl() }
+
 internal suspend fun KwanwooApi.createReport(draft: ReportDraft) {
+    if (draft.targetType == ReportTargetType.FORBIDDEN_WORD) {
+        require(validRequestedWord(draft.targetId))
+        require(draft.description.isNotBlank() && draft.description.length <= 1000)
+        require(draft.reason != ReportReason.ETC || !draft.reasonDetail.isNullOrBlank())
+    }
     authorizedPost("/api/report", draft)
 }
 

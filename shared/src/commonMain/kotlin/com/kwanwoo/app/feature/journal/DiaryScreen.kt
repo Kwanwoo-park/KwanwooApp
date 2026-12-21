@@ -105,7 +105,7 @@ internal fun DiaryScreen(api: KwanwooApi, memberId: Long, initialId: Long?, onBa
                 FeatureItems(result.diaries, result.nextPage.takeIf { result.hasNext })
             },
         ) { entry ->
-            JournalRow(entry.title, "${entry.registerTime.take(10)} · ${if (entry.visibility == BoardVisibility.PRIVATE) "비공개" else "공개"}") {
+            JournalRow(entry.title, entry.registerTime.take(10)) {
                 selected = entry.id
             }
         }
@@ -145,9 +145,9 @@ private fun DiaryEditor(
 
     val initial = diary
     val scope = rememberCoroutineScope()
-    val original = EditorText(initial?.title.orEmpty(), initial?.content.orEmpty(), initial?.visibility ?: BoardVisibility.PRIVATE)
-    val draft = rememberEditorDraft(memberId, "diary:${id ?: "new"}", original, autoSave = false, restoreVisibility = id == null)
-    val (title, body, visibility) = draft.text
+    val original = EditorText(initial?.title.orEmpty(), initial?.content.orEmpty(), BoardVisibility.PRIVATE)
+    val draft = rememberEditorDraft(memberId, "diary:${id ?: "new"}", original, autoSave = false, restoreVisibility = false)
+    val (title, body) = draft.text
     val images = remember(initial) { mutableStateListOf<DiaryImage>().apply { addAll(initial?.images.orEmpty()) } }
     val attachments = remember(initial) { mutableStateListOf<PhotoAttachment>() }
     var busy by remember { mutableStateOf(false) }
@@ -166,9 +166,8 @@ private fun DiaryEditor(
     fun leave() {
         if (busy) return
         val unsavedText = !draft.enabled && draft.text != original
-        val unsavedVisibility = id != null && visibility != original.visibility
         if (unsavedText || attachments.isNotEmpty() ||
-            images.toList() != initial?.images.orEmpty() || unsavedVisibility
+            images.toList() != initial?.images.orEmpty()
         ) confirmLeave = true else onBack()
     }
 
@@ -176,10 +175,7 @@ private fun DiaryEditor(
         FeatureForm {
             FeatureField(title, { draft.update(draft.text.copy(title = it)) }, "제목", 200, !busy)
             FeatureField(body, { draft.update(draft.text.copy(content = it)) }, "본문", Int.MAX_VALUE, !busy, multiline = true)
-            PreferenceSwitch("일기 공개", visibility == BoardVisibility.PUBLIC, !busy, "공개", "비공개") { isPublic ->
-                val selected = if (isPublic) BoardVisibility.PUBLIC else BoardVisibility.PRIVATE
-                draft.update(draft.text.copy(visibility = selected))
-            }
+            Text("일기는 나만 볼 수 있습니다.", style = MaterialTheme.typography.bodySmall)
             if (images.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(images) { image ->
                     Box {
@@ -216,7 +212,7 @@ private fun DiaryEditor(
                             attachments.forEach(PhotoAttachment::discard)
                             attachments.clear()
                         }
-                        api.saveDiary(DiaryDraft(id, title.trim(), body, visibility, images.toList()))
+                        api.saveDiary(DiaryDraft(id, title.trim(), body, images.toList()))
                         draft.clear()
                         onChanged()
                     } catch (exception: Exception) {

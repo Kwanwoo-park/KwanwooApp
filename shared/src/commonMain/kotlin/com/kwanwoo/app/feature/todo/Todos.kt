@@ -62,7 +62,7 @@ private enum class TodoFilter(val label: String, val completed: Boolean? = null,
     TODAY("오늘 마감", false, TodoDueFilter.TODAY), UPCOMING("마감 예정", false, TodoDueFilter.UPCOMING),
 }
 
-private data class TodoEditor(val todo: RemoteTodo? = null)
+private data class TodoEditor(val todo: RemoteTodo? = null, val date: String? = null)
 
 @Composable
 internal fun TodoScreen(
@@ -75,6 +75,7 @@ internal fun TodoScreen(
     selectedId: Long? = null,
     showList: () -> Unit = {},
     startAdding: Boolean = false,
+    initialDate: String? = null,
     onFocus: (() -> Unit)? = null,
 ) {
     val supported by api.serverFeatures.collectAsState()
@@ -88,7 +89,7 @@ internal fun TodoScreen(
     var listError by remember(filter, selectedId) { mutableStateOf<String?>(null) }
     var changing by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    var editor by remember { mutableStateOf<TodoEditor?>(if (startAdding) TodoEditor() else null) }
+    var editor by remember { mutableStateOf<TodoEditor?>(if (startAdding) TodoEditor(date = initialDate) else null) }
     var changeDate by remember { mutableStateOf<RemoteTodo?>(null) }
     var stopSeries by remember { mutableStateOf<RemoteTodo?>(null) }
     var deleteItem by remember { mutableStateOf<RemoteTodo?>(null) }
@@ -188,7 +189,7 @@ internal fun TodoScreen(
     }
 
     editor?.let { item ->
-        TodoEditorDialog(api, item.todo, changing, actionError, onUnauthorized, onDismiss = { if (!changing) editor = null }) { text, due, frequency ->
+        TodoEditorDialog(api, item.todo, changing, actionError, onUnauthorized, initialDate = item.date, onDismiss = { if (!changing) editor = null }) { text, due, frequency ->
             change({
                 val todo = item.todo
                 if (todo == null) api.createTodo(text, due, frequency = frequency) else api.updateTodo(todo.id, text)
@@ -271,11 +272,12 @@ internal fun TodoEditorDialog(
     error: String?,
     onUnauthorized: () -> Unit,
     onDismiss: () -> Unit,
+    initialDate: String? = null,
     title: String = if (todo == null) "할 일 추가" else "할 일 수정",
     onSave: (String, String?, TodoFrequency?) -> Unit,
 ) {
     var content by remember(todo) { mutableStateOf(todo?.content.orEmpty()) }
-    var dueDate by remember(todo) { mutableStateOf(todo?.dueDate) }
+    var dueDate by remember(todo, initialDate) { mutableStateOf(todo?.dueDate ?: initialDate) }
     var showDate by remember(todo) { mutableStateOf(false) }
     var frequency by remember { mutableStateOf<TodoFrequency?>(null) }
     var canRepeat by remember(api) { mutableStateOf(false) }

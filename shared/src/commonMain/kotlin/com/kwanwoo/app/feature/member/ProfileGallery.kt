@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.FeatureError
@@ -37,6 +38,7 @@ import com.kwanwoo.app.design.FeatureItems
 import com.kwanwoo.app.design.FeaturePagerState
 import com.kwanwoo.app.feature.board.BoardCursor
 import com.kwanwoo.app.feature.board.PostImage
+import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.ui.model.Post
 import com.kwanwoo.app.ui.model.toUiPosts
 import com.kwanwoo.app.ui.requestError
@@ -146,7 +148,7 @@ internal fun ProfileGallery(
                     repeat(COLUMNS) { column ->
                         val post = posts.getOrNull(row * COLUMNS + column)
                         if (post == null) Spacer(Modifier.weight(1f))
-                        else ProfileTile(post, Modifier.weight(1f), onOpenPost)
+                        else ProfileTile(api, post, Modifier.weight(1f), onOpenPost)
                     }
                 }
             }
@@ -163,7 +165,7 @@ internal fun ProfileGallery(
 }
 
 @Composable
-private fun ProfileTile(post: Post, modifier: Modifier, onOpenPost: (Long) -> Unit) {
+private fun ProfileTile(api: KwanwooApi, post: Post, modifier: Modifier, onOpenPost: (Long) -> Unit) {
     Box(
         modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surface)
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -171,7 +173,13 @@ private fun ProfileTile(post: Post, modifier: Modifier, onOpenPost: (Long) -> Un
         contentAlignment = Alignment.Center,
     ) {
         val photo = post.images.firstOrNull()
-        if (photo == null) Text("게시글 보기", style = MaterialTheme.typography.labelLarge)
-        else PostImage(photo, post.content.ifBlank { "게시글 사진" }, Modifier.fillMaxSize(), ContentScale.Inside)
+        if (post.locked) {
+            Column(Modifier.padding(8.dp)) {
+                Text("유료 · ${post.price.groupedDigits()}원", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
+                Text(post.preview, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            }
+        } else if (photo == null) Text("게시글 보기", style = MaterialTheme.typography.labelLarge)
+        else PostImage(api, post.id, post.price > 0, photo, post.content.ifBlank { "게시글 사진" }, Modifier.fillMaxSize(), ContentScale.Inside)
     }
 }

@@ -21,22 +21,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlin.io.encoding.Base64
+import androidx.compose.ui.graphics.ImageBitmap
 
 @Composable
 internal fun RoofScreen(
-    api: KwanwooApi, watch: Boolean, back: () -> Unit, unauthorized: () -> Unit, club: () -> Unit,
+    api: KwanwooApi, watch: Boolean, active: Boolean, back: () -> Unit, unauthorized: () -> Unit, club: () -> Unit,
     external: (String) -> Unit, photo: suspend (String) -> String?,
 ) {
     val room = remember { RoofRoom(watch) }
     var retry by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val layer = rememberGraphicsLayer()
-    var capture by remember { mutableStateOf(false) }
+    var capture by remember { mutableStateOf<ImageBitmap?>(null) }
     var saving by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
+    // Keep the system save callback while the picker covers the app, but disconnect the live room.
+    val save = rememberFileSaver()
+    capture?.let { image ->
+        RoofPhotoPreview(image, save, photo, unauthorized) { capture = null }
+    }
+    if (!active) return
     LaunchedEffect(retry) { room.run(api, unauthorized) }
     LaunchedEffect(room.battle?.str("id")) { if (room.battle != null) expanded = false }
     room.voice?.let { JoinVoice(it, api, unauthorized) }
@@ -61,7 +65,16 @@ internal fun RoofScreen(
                     Action(if (voice.speaker) "수화기" else "스피커", voice.joined, voice::output)
                 }
                 Action(if (expanded) "지도 접기" else "지도 확대") { expanded = !expanded }
-                Action("단체 사진", !saving && (expanded || room.tab == RoofTab.CHAT)) { capture = true }
+                Action("단체 사진", !saving && (expanded || room.tab == RoofTab.CHAT)) {
+                    saving = true
+                    scope.launch {
+                        try {
+                            capture = layer.toImageBitmap()
+                        } catch (e: Exception) {
+                            room.message = e.requestError("사진을 촬영하지 못했습니다.", unauthorized)
+                        } finally { saving = false }
+                    }
+                }
                 Action("퀘스트 · 내 정원", run = club)
             }
             if (room.message.isNotEmpty()) {
@@ -105,22 +118,6 @@ internal fun RoofScreen(
             }
         }
     }
-    if (capture) AlertDialog(onDismissRequest = { capture = false }, title = { Text("단체 사진 첨부") },
-        text = { Text("현재 지도에 보이는 캐릭터와 이름을 사진으로 만들어 게시글 초안에 추가할까요?") },
-        dismissButton = { TextButton({ capture = false }) { Text("취소") } },
-        confirmButton = { Button({
-            capture = false
-            saving = true
-            scope.launch {
-                try {
-                    val image = layer.toImageBitmap()
-                    val encoded = withContext(Dispatchers.Default) { Base64.encode(image.jpeg()) }
-                    photo(encoded)?.let { room.message = it }
-                } catch (e: Exception) {
-                    room.message = e.requestError("사진을 첨부하지 못했습니다.", unauthorized)
-                } finally { saving = false }
-            }
-        }) { Text("초안에 첨부") } })
 }
 
 @Composable
@@ -136,8 +133,15 @@ private fun Conversation(room: RoofRoom) {
                 }
             }
             item {
-                if (room.before.isNotBlank()) Action("이전 대화") { room.send("history") { put("before", room.before) } }
-                else if (room.lines.isEmpty()) Text("옥상에서 첫 인사를 건네 보세요.")
+                when {
+                    room.loadingHistory -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    room.historyError.isNotEmpty() -> {
+                        Text(room.historyError, color = MaterialTheme.colorScheme.error)
+                        Action("대화 다시 불러오기", run = room::loadHistory)
+                    }
+                    room.before.isNotBlank() -> Action("이전 대화", run = room::loadHistory)
+                    room.lines.isEmpty() -> Text("옥상에서 첫 인사를 건네 보세요.")
+                }
             }
         }
         Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {

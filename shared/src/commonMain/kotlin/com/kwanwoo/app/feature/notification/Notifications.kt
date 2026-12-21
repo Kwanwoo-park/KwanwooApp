@@ -69,6 +69,7 @@ internal fun NotificationScreen(
     var loading by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var replying by remember { mutableStateOf<RemoteNotification?>(null) }
     var deleting by remember { mutableStateOf<RemoteNotification?>(null) }
     var loadedMore by remember(period, group) { mutableStateOf(false) }
     var refreshAvailable by remember(period, group) { mutableStateOf(false) }
@@ -127,6 +128,13 @@ internal fun NotificationScreen(
         }
     }
 
+    fun markRead(notification: RemoteNotification) {
+        decrementUnread(notification)
+        notifications = notifications.map {
+            if (it == notification) it.copy(readStatus = "READ") else it
+        }
+    }
+
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().padding(contentPadding).background(colors.surface)) {
         AppHeader("알림", trailing = {
@@ -180,10 +188,7 @@ internal fun NotificationScreen(
                                 onOpen(notification)
                             } else if (!read) change {
                                 api.markNotificationRead(notification.id)
-                                decrementUnread(notification)
-                                notifications = notifications.map {
-                                    if (it.id == notification.id) it.copy(readStatus = "READ") else it
-                                }
+                                markRead(notification)
                             }
                         }.padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -192,6 +197,20 @@ internal fun NotificationScreen(
                             Text(notification.title(), fontWeight = if (read) FontWeight.Medium else FontWeight.Bold)
                             Text(notification.message, color = colors.onSurfaceVariant)
                             Text((notification.updateTime ?: notification.registerTime).replace('T', ' ').take(16), style = MaterialTheme.typography.labelSmall)
+                            if (api.chatClient.available && notification.actionableRoom != null) {
+                                Row {
+                                    TextButton(enabled = !changing && !loading, onClick = {
+                                        error = null
+                                        replying = notification
+                                    }) { Text("답장") }
+                                    TextButton(enabled = !changing && !loading, onClick = {
+                                        change {
+                                            api.handleChatAlert(notification)
+                                            markRead(notification)
+                                        }
+                                    }) { Text("읽음 처리") }
+                                }
+                            }
                         }
                         IconButton(enabled = !changing && !loading, onClick = { error = null; deleting = notification }) {
                             Icon(Icons.Outlined.DeleteOutline, "알림 삭제")
@@ -202,6 +221,19 @@ internal fun NotificationScreen(
             val cursor = lastPage?.takeIf { it.hasMore && it.nextBeforeTime != null && it.nextBeforeId != null }
             if (!loading && !changing && cursor != null) item {
                 TextButton(onClick = { scope.launch { load(cursor) } }, modifier = Modifier.fillMaxWidth()) { Text("더 보기") }
+            }
+        }
+    }
+
+    replying?.let { notification ->
+        ChatReplyDialog(
+            notification, notification in notifications, changing || loading, error,
+            dismiss = { replying = null; error = null },
+        ) { text, key ->
+            change {
+                api.handleChatAlert(notification, text, key)
+                markRead(notification)
+                replying = null
             }
         }
     }

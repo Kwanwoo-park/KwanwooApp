@@ -71,7 +71,7 @@ internal fun AppState.ShareEffects(appInForeground: Boolean) {
         navigation.postSheet?.let(navigation::dismissPostSheet)
         when (action) {
             Shortcut.MEMO -> features.add(FeatureRoute.LocalMemo())
-            Shortcut.TODO -> features.add(FeatureRoute.QuickTodo)
+            Shortcut.TODO -> features.add(FeatureRoute.QuickTodo())
             Shortcut.WRITE -> navigation.openScreen(Screen.Write)
             Shortcut.CHATS -> navigation.openScreen(Screen.Chats)
         }

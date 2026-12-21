@@ -16,7 +16,7 @@ private val featureNames = mapOf(
 )
 
 private enum class OpsSection(val label: String) {
-    OVERVIEW("현황"), MAINTENANCE("점검 예약"), REVIEW("대기 · 오류"), RESOURCES("자원"), JOBS("예약 작업"), TRACES("요청 추적")
+    OVERVIEW("현황"), CHAT("채팅 · 통화"), MAINTENANCE("점검 예약"), REVIEW("대기 · 오류"), RESOURCES("자원"), JOBS("예약 작업"), TRACES("요청 추적")
 }
 
 @Composable
@@ -34,6 +34,7 @@ internal fun Studio.Ops(trace: String) {
         OpsSection.JOBS -> Jobs()
         OpsSection.TRACES -> Traces(trace)
         OpsSection.OVERVIEW -> Overview()
+        OpsSection.CHAT -> Load("/admin/ops") { ChatOperations(it.jsonObject["chatClients"] as? JsonObject) }
     }
 }
 

@@ -65,7 +65,7 @@ internal fun DeviceLockSettings(onBack: () -> Unit) {
     FeaturePage("앱 잠금", onBack) {
         FeatureForm {
             Text("이 기기에서 생체 인증을 사용합니다. 선택한 화면은 다시 열거나 백그라운드에서 돌아오면 잠깁니다.")
-            Text("메모 보호에는 내 기기 보관함, 일정과 보관함, 내 작업실과 서비스 관리 화면도 포함됩니다.", style = MaterialTheme.typography.bodySmall)
+            Text("메모 보호에는 내 기기 보관함, 내 작업실과 서비스 관리 화면도 포함됩니다.", style = MaterialTheme.typography.bodySmall)
             for (choice in LockMode.entries) {
                 FilterChip(
                     selected = lock.mode == choice,

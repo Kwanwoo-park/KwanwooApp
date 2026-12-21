@@ -2,19 +2,13 @@ package com.kwanwoo.app.feature.member
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,7 +35,6 @@ import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.loadMemberContact
 import com.kwanwoo.app.design.AttachmentPreviews
 import com.kwanwoo.app.design.Avatar
-import com.kwanwoo.app.design.FeatureChoice
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.design.FeatureForm
@@ -275,83 +268,4 @@ internal fun ProfilePhotoDialog(
         }) { Text(if (busy) "저장 중…" else "변경") } },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("취소") } },
     )
-}
-
-@Composable
-internal fun ForbiddenWordsScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () -> Unit) {
-    var status by remember { mutableStateOf(ForbiddenStatus.PROPOSAL) }
-    var search by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var words by remember { mutableStateOf<List<ForbiddenWord>?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var proposing by remember { mutableStateOf(false) }
-    LaunchedEffect(query, status, revision) {
-        words = null
-        error = null
-        try {
-            words = api.loadForbiddenWords(status, query)
-        } catch (exception: Exception) {
-            error = exception.requestError("금지어를 불러오지 못했습니다", onUnauthorized)
-        }
-    }
-    FeaturePage("금지어", onBack, trailing = { TextButton(onClick = { proposing = true }) { Text("신청하기") } }) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            FeatureField(search, { search = it }, "단어 검색", 255)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ForbiddenStatus.entries.forEach { stage ->
-                    FilterChip(query.isBlank() && status == stage, { query = ""; search = ""; status = stage }, label = { Text(stage.label) })
-                }
-                TextButton(enabled = search.isNotBlank(), onClick = { query = search.trim() }) { Text("검색") }
-            }
-            if (query.isNotBlank()) Text("검색 결과 · $query")
-            FeatureError(error) { revision++ }
-            if (words == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(words.orEmpty(), key = { it.id }) { entry ->
-                Text(entry.word, style = MaterialTheme.typography.titleMedium)
-                Text("${entry.status.label} · 위험도 ${entry.risk.label}", style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider()
-            }
-            if (words?.isEmpty() == true) item { Text("표시할 금지어가 없습니다") }
-        }
-    }
-    if (proposing) {
-        val scope = rememberCoroutineScope()
-        var word by remember { mutableStateOf("") }
-        var risk by remember { mutableStateOf(ForbiddenRisk.LOW) }
-        var busy by remember { mutableStateOf(false) }
-        var submitError by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { if (!busy) proposing = false },
-            title = { Text("금지어 신청") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FeatureField(word, { word = it }, "신청할 단어", 255, !busy)
-                    FeatureChoice("위험도 ${risk.label}", ForbiddenRisk.entries, { it.label }, !busy) { risk = it }
-                    FeatureError(submitError)
-                }
-            },
-            confirmButton = { TextButton(enabled = !busy && word.isNotBlank(), onClick = {
-                if (!busy) scope.launch {
-                    busy = true
-                    submitError = null
-                    try {
-                        api.proposeForbiddenWord(word.trim(), risk)
-                        proposing = false
-                        query = ""
-                        search = ""
-                        status = ForbiddenStatus.PROPOSAL
-                        revision++
-                    } catch (exception: Exception) {
-                        submitError = exception.requestError("금지어를 신청하지 못했습니다", onUnauthorized)
-                    } finally {
-                        busy = false
-                    }
-                }
-            }) { Text("신청") } },
-            dismissButton = { TextButton(enabled = !busy, onClick = { proposing = false }) { Text("취소") } },
-        )
-    }
 }

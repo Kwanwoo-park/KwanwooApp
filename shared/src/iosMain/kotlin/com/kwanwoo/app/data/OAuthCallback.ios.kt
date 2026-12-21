@@ -8,6 +8,8 @@ import platform.UIKit.UIApplication
 @Composable
 actual fun rememberUrlOpener(): (String) -> Unit = remember {
     { url ->
-        NSURL.URLWithString(url)?.let { UIApplication.sharedApplication.openURL(it) }
+        NSURL.URLWithString(url)?.let {
+            UIApplication.sharedApplication.openURL(it, options = emptyMap<Any?, Any>(), completionHandler = null)
+        }
     }
 }

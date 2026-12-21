@@ -167,13 +167,19 @@ internal fun ReportDialog(api: KwanwooApi, target: ReportTarget, onDismiss: () -
     var snapshot by remember(target) { mutableStateOf(target.preview.take(2000)) }
     var busy by remember(target) { mutableStateOf(false) }
     var error by remember(target) { mutableStateOf<String?>(null) }
+    val wordRequest = target.type == ReportTargetType.FORBIDDEN_WORD
+    var word by remember(target) { mutableStateOf("") }
     val selected = reason
-    val valid = selected != null && description.isNotBlank() && (selected != ReportReason.ETC || detail.isNotBlank())
+    val valid = (!wordRequest || validRequestedWord(word)) && selected != null && description.isNotBlank() && (selected != ReportReason.ETC || detail.isNotBlank())
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("${target.type.label} 신고") },
+        title = { Text(if (wordRequest) target.type.label else "${target.type.label} 신고") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (wordRequest) {
+                    FeatureField(word, { word = it }, "신청 단어 · 100자 이내", 100, !busy)
+                    if (word.isNotEmpty() && !validRequestedWord(word)) FeatureError("공백만 있거나 제어 문자가 포함된 단어는 신청할 수 없습니다.")
+                }
                 FeatureChoice(selected?.label ?: "신고 사유 선택", ReportReason.entries, { it.label }, !busy) { reason = it }
                 if (selected == ReportReason.ETC) FeatureField(detail, { detail = it }, "기타 사유", 200, !busy)
                 FeatureField(description, { description = it }, "상세 내용", 1000, !busy, multiline = true)
@@ -188,7 +194,7 @@ internal fun ReportDialog(api: KwanwooApi, target: ReportTarget, onDismiss: () -
                     error = null
                     try {
                         api.createReport(ReportDraft(
-                            target.type, target.id, selected,
+                            target.type, if (wordRequest) word.trim() else target.id, selected,
                             detail.trim().takeIf { selected == ReportReason.ETC },
                             description.trim(), snapshot.trim().takeIf { it.isNotEmpty() },
                         ))
@@ -199,17 +205,20 @@ internal fun ReportDialog(api: KwanwooApi, target: ReportTarget, onDismiss: () -
                         busy = false
                     }
                 }
-            }) { Text(if (busy) "제출 중…" else "신고 제출") }
+            }) { Text(if (busy) "제출 중…" else if (wordRequest) "금칙어 신청" else "신고 제출") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("취소") } },
     )
 }
 
 @Composable
-internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: () -> Unit, requestWord: Boolean = false) {
+    var applying by remember { mutableStateOf(requestWord) }
     var revision by remember { mutableIntStateOf(0) }
     var cancel by remember { mutableStateOf<RemoteReport?>(null) }
-    FeaturePage("내 신고", onBack) {
+    FeaturePage("내 신고", onBack, trailing = {
+        TextButton(onClick = { applying = true }) { Text("금칙어 신청") }
+    }) {
         FeaturePager(remember(revision) { FeaturePagerState() }, "제출한 신고가 없습니다", onUnauthorized, key = { it.id }, load = { page ->
             val response = api.loadReports(page)
             FeatureItems(response.list, (response.page + 1).takeIf { it < response.totalPages })
@@ -217,7 +226,10 @@ internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("${report.targetType.label} · ${report.reason.label}", style = MaterialTheme.typography.titleMedium)
                 Text("${reportStatus(report.status)} · ${report.registerTime.take(10)}", style = MaterialTheme.typography.labelMedium)
-                if (report.targetId.isNotBlank()) Text("대상 ${report.targetId}", style = MaterialTheme.typography.bodySmall)
+                if (report.targetId.isNotBlank()) {
+                    val label = if (report.targetType == ReportTargetType.FORBIDDEN_WORD) "신청 단어" else "대상"
+                    Text("$label ${report.targetId}", style = MaterialTheme.typography.bodySmall)
+                }
                 Text(report.description)
                 report.reasonDetail?.takeIf { it.isNotBlank() }?.let { Text(it) }
                 report.snapshot?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -228,6 +240,8 @@ internal fun ReportsScreen(api: KwanwooApi, onBack: () -> Unit, onUnauthorized: 
             }
         }
     }
+    if (applying) ReportDialog(api, ReportTarget(ReportTargetType.FORBIDDEN_WORD, "", ""),
+        onDismiss = { applying = false }, onSent = { applying = false; revision++ }, onUnauthorized = onUnauthorized)
     cancel?.let { report ->
         ConfirmAction(
             "신고를 취소할까요?", confirmLabel = "신고 취소", onDismiss = { cancel = null },
@@ -396,5 +410,6 @@ private fun sanctionLabel(type: String): String = when (type) {
     "CONTENT_DELETE" -> "콘텐츠 삭제"
     "TEMPORARY_SUSPEND" -> "일시 정지"
     "PERMANENT_BAN" -> "영구 정지"
+    "REGISTER_WORD" -> "금칙어 등록"
     else -> type
 }

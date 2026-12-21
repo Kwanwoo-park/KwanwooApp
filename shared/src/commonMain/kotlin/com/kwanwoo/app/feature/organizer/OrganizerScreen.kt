@@ -12,94 +12,62 @@ import com.kwanwoo.app.feature.studio.Strip
 import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
 import com.kwanwoo.app.core.navigation.FeatureRoute
-import com.kwanwoo.app.feature.studio.MonthGrid
+import com.kwanwoo.app.feature.studio.MonthAgenda
+import com.kwanwoo.app.feature.studio.MonthControls
+import com.kwanwoo.app.feature.studio.StudioTab
+import com.kwanwoo.app.feature.studio.firstScheduleDay
+import com.kwanwoo.app.feature.studio.monthDistance
 import com.kwanwoo.app.feature.studio.shortDate
-import com.kwanwoo.app.feature.chat.RoomPreference
-import com.kwanwoo.app.feature.todo.TodoDatePicker
 import io.ktor.client.call.body
 import kotlinx.serialization.json.put
 
-private enum class Tab(val label: String) {
-    CALENDAR("캘린더"), ROOMS("채팅 관리"), FOLDERS("저장 폴더"), TRASH("메모 휴지통"), QUIET("방해 금지"), REPORTS("내 버그 신고"),
-}
-
+// Render inside the workspace. Older servers can supply the agenda without the studio API.
 @Composable
-internal fun OrganizerScreen(
-    route: FeatureRoute.Organizer, api: KwanwooApi, back: () -> Unit, unauthorized: () -> Unit,
-    open: (String) -> Unit, changed: () -> Unit,
+internal fun RemotePanel.OrganizerPanel(
+    tab: StudioTab, route: FeatureRoute.Studio, api: KwanwooApi, unauthorized: () -> Unit,
+    open: (String) -> Unit, changed: () -> Unit, add: (String) -> Unit, bookmarkRemoved: (Long) -> Unit,
+    studioEnabled: Boolean,
 ) {
-    val panel = rememberPanel(api, unauthorized)
-    var tab by remember { mutableStateOf(if (route.rooms) Tab.ROOMS else Tab.CALENDAR) }
-    var room by remember { mutableStateOf(route.roomId) }
-    FeaturePage("일정과 보관함", {
-        if (!panel.busy) {
-            if (room != null && route.roomId == null) room = null else back()
-        }
-    }, trailing = { TextButton(panel::reload) { Text("새로고침") } }) {
-        Strip {
-            Spacer(Modifier.width(8.dp))
-            Tab.entries.forEach { item ->
-                FilterChip(tab == item, {
-                    room = null
-                    tab = item
-                    panel.message = ""
-                }, label = { Text(item.label) }, enabled = !panel.busy)
-            }
-        }
-        panel.Status()
-        key(tab, room) {
-            FeatureForm {
-                if (tab == Tab.FOLDERS) panel.Folders(open)
-                else panel.Load("summary", { authorizedGet(ORGANIZER).body<OrganizerSummary>() }) { summary ->
-                    when (tab) {
-                        Tab.CALENDAR -> panel.Calendar(summary.today, open)
-                        Tab.ROOMS -> panel.Rooms(summary, room, { room = it }, open, changed)
-                        Tab.TRASH -> panel.TrashItems(summary.trash, api, unauthorized)
-                        Tab.QUIET -> panel.QuietHours(summary.quiet)
-                        Tab.REPORTS -> {
-                            if (summary.reports.isEmpty()) Text("접수된 버그 신고가 없습니다.")
-                            summary.reports.forEach {
-                                Tile(it.title) {
-                                    Text(it.state + " · " + it.updated.shortDate())
-                                    if (!it.build.isNullOrBlank()) Text("수정 버전 ${it.build}")
-                                }
-                            }
-                        }
-                        Tab.FOLDERS -> Unit
+    Status()
+    if (tab == StudioTab.FOLDERS) {
+        Folders(open, bookmarkRemoved)
+        return
+    }
+    Load("summary", { authorizedGet(ORGANIZER).body<OrganizerSummary>() }) { summary ->
+        when (tab) {
+            StudioTab.MONTH -> Calendar(route, summary.today, open, add)
+            StudioTab.CHAT -> Rooms(summary, route.selectedRoom, { route.selectedRoom = it }, open, changed, showPolls = !studioEnabled)
+            StudioTab.TRASH -> TrashItems(summary.trash, api, unauthorized)
+            StudioTab.QUIET -> QuietHours(summary.quiet)
+            StudioTab.REPORTS -> {
+                if (summary.reports.isEmpty()) Text("접수된 버그 신고가 없습니다.")
+                summary.reports.forEach {
+                    Tile(it.title) {
+                        Text(it.state + " · " + it.updated.shortDate())
+                        if (!it.build.isNullOrBlank()) Text("수정 버전 ${it.build}")
                     }
                 }
             }
+            else -> Unit
         }
     }
 }
 
 @Composable
-private fun RemotePanel.Calendar(today: String, open: (String) -> Unit) {
-    var offset by remember { mutableIntStateOf(0) }
+private fun RemotePanel.Calendar(route: FeatureRoute.Studio, today: String, open: (String) -> Unit, add: (String) -> Unit) {
+    var offset by remember { mutableIntStateOf(monthDistance(today, route.calendarDay ?: today).coerceIn(-1199, 1199)) }
+    var chosen by remember { mutableStateOf(route.calendarDay) }
     val month = monthAt(today, offset)
-    var chosen by remember(month) { mutableStateOf("") }
-    Strip {
-        Action("이전 달", offset > -1199) { offset-- }
-        Action(month) { offset = 0; chosen = today }
-        Action("다음 달", offset < 1199) { offset++ }
-    }
+    MonthControls(offset) { offset = it; chosen = null }
     Load(month, { authorizedGet("$ORGANIZER/calendar/$month").body<List<Entry>>() }) { events ->
-        val days = events.groupBy { it.day }
-        MonthGrid(month, days.mapValues { it.value.size }, chosen) { chosen = it }
-        val visible = if (chosen.isBlank()) days else days.filterKeys { it == chosen }
-        if (visible.isEmpty()) Text("등록된 일정이 없습니다.")
-        for ((day, entries) in visible) Tile(day) {
-            entries.forEach { entry ->
-                val label = entry.kind + " · " + entry.title
-                if (entry.link.isNullOrBlank()) Text(label)
-                else TextButton({ open(entry.link) }) { Text(label) }
-            }
-        }
+        val day = chosen?.takeIf { it.isBlank() || it.startsWith(month) } ?: firstScheduleDay(month, today, events)
+        SideEffect { if (day.isNotBlank()) route.calendarDay = day }
+        MonthAgenda(month, today, events, day, { chosen = it }, open, add)
     }
 }
 
 @Composable
-private fun RemotePanel.Folders(open: (String) -> Unit) {
+private fun RemotePanel.Folders(open: (String) -> Unit, bookmarkRemoved: (Long) -> Unit) {
     var selected by remember { mutableStateOf<String?>(null) }
     Load("folders", { authorizedGet("$ORGANIZER/bookmarks").body<List<SavedPost>>() }) { posts ->
         if (posts.isEmpty()) Text("저장한 게시글이 없습니다.")
@@ -116,9 +84,27 @@ private fun RemotePanel.Folders(open: (String) -> Unit) {
                 var target by remember(post.folder) { mutableStateOf(post.folder.orEmpty()) }
                 Tile(post.author) {
                     TextButton({ open("/board/view?id=${post.id}") }) { Text(post.text.orEmpty().ifBlank { "게시글 열기" }) }
-                    FeatureField(target, { target = it }, "폴더명 · 비우면 미분류", 40)
-                    Action("폴더 이동", !busy && target.trim() != post.folder.orEmpty()) {
-                        submit("폴더를 변경했습니다.") { organize("/bookmarks/${post.id}") { put("folder", target.trim()) } }
+                    var editing by remember { mutableStateOf(false) }
+                    if (editing) {
+                        FeatureField(target, { target = it }, "폴더명 · 비우면 미분류", 40)
+                        Strip {
+                            Action("적용", !busy && target.trim() != post.folder.orEmpty()) {
+                                submit("폴더를 변경했습니다.", { editing = false }) {
+                                    organize("/bookmarks/${post.id}") { put("folder", target.trim()) }
+                                }
+                            }
+                            TextButton({ target = post.folder.orEmpty(); editing = false }, enabled = !busy) { Text("취소") }
+                        }
+                    } else {
+                        Text(post.folder.orEmpty().ifBlank { "미분류" }, style = MaterialTheme.typography.bodySmall)
+                        Strip {
+                            Action("폴더 이동", !busy) { editing = true }
+                            TextButton({
+                                submit("저장을 취소했습니다.", { bookmarkRemoved(post.id) }) {
+                                    check(!setBookmark(post.id, false))
+                                }
+                            }, enabled = !busy) { Text("저장 취소") }
+                        }
                     }
                 }
             }

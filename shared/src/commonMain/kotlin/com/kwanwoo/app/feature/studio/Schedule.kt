@@ -7,10 +7,12 @@ import androidx.compose.ui.Modifier
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.feature.organizer.Entry
 import com.kwanwoo.app.ui.requestError
 import kotlinx.serialization.json.*
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
 // The server groups calendar entries and weekly totals by Korean dates, including while travelling.
@@ -22,24 +24,17 @@ internal fun serviceWeek(now: Instant, offset: Int): List<String> {
     return List(7) { Instant.fromEpochSeconds((monday + it) * 86400).toString().take(10) }
 }
 
-@Composable
-internal fun Studio.Agenda(entries: List<JsonObject>) {
-    if (entries.isEmpty()) Text("등록된 일정이 없어요.")
-    entries.forEach {
-        val text = it.str("kind") + " · " + it.str("title")
-        val link = it.str("link")
-        if (link.isBlank()) Text(text) else TextButton({ source(link) }) { Text(text) }
-    }
-}
+internal fun JsonObject.calendarEntry() = Entry(str("day"), str("kind"), str("title"), str("link"))
 
 @Composable
-internal fun Studio.Schedule(todayOnly: Boolean) {
-    var offset by remember { mutableIntStateOf(0) }
+internal fun Studio.Schedule(route: FeatureRoute.Studio, todayOnly: Boolean) {
     val now = Clock.System.now()
-    val days = if (todayOnly) listOf(serviceDay(now)) else serviceWeek(now, offset)
+    var selected by remember { mutableStateOf(route.calendarDay ?: serviceDay(now)) }
+    val anchor = Instant.parse("${selected}T00:00:00Z")
+    val days = if (todayOnly) listOf(serviceDay(now)) else serviceWeek(anchor, 0)
     if (todayOnly) {
         Strip {
-            Action("할 일 추가") { navigate(FeatureRoute.QuickTodo) }
+            Action("할 일 추가") { navigate(FeatureRoute.QuickTodo(days.first())) }
             Action("메모 쓰기") { navigate(FeatureRoute.LocalMemo()) }
             Action("모임 열기") { navigate(FeatureRoute.Studio(StudioTab.ROOMS)) }
         }
@@ -52,12 +47,17 @@ internal fun Studio.Schedule(todayOnly: Boolean) {
             }
         }
     } else {
+        val thisMonday = Instant.parse("${serviceWeek(now, 0).first()}T00:00:00Z")
+        val weeksAgo = (thisMonday - Instant.parse("${days.first()}T00:00:00Z")).inWholeDays.toInt() / 7
+        fun move(weeks: Int) {
+            selected = if (weeks == 0) serviceDay(now) else serviceDay(anchor + (weeks * 7).days)
+            route.calendarDay = selected
+        }
         Strip {
-            Action("지난주") { offset-- }
-            Action("이번 주") { offset = 0 }
-            Action("다음 주") { offset++ }
-            if (offset in -52..0) Action("주간 회고") {
-                val weeksAgo = -offset
+            Action("지난주") { move(-1) }
+            Action("이번 주") { move(0) }
+            Action("다음 주") { move(1) }
+            if (weeksAgo in 0..52) Action("주간 회고") {
                 navigate(FeatureRoute.Week().apply { this.offset = weeksAgo })
             }
         }
@@ -68,7 +68,13 @@ internal fun Studio.Schedule(todayOnly: Boolean) {
                 val byDate = result.jsonObject.list("entries").groupBy { it.str("day") }
                 dates.forEach { date ->
                     val label = if (todayOnly) "오늘" else "${"월화수목금토일"[days.indexOf(date)]}요일"
-                    Tile("$date · $label") { Agenda(byDate[date].orEmpty()) }
+                    val entries = byDate[date].orEmpty().map { it.calendarEntry() }
+                    if (!todayOnly && entries.isEmpty()) {
+                        Text("$date · $label", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalDivider()
+                    } else key(date) {
+                        Tile("$date · $label") { DayAgenda(entries, false, source) }
+                    }
                 }
             }
         }

@@ -3,6 +3,9 @@ package com.kwanwoo.app.feature.roof
 import com.kwanwoo.app.feature.studio.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
+import kotlinx.io.buffered
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.readByteArray
 
 class RoofRoomTest {
     private fun RoofRoom.packet(type: String, data: String) =
@@ -66,6 +69,43 @@ class RoofRoomTest {
         assertEquals(setOf(1,3), multi.accessories())
         assertEquals(0, multi.paint("top"))
         assertNotEquals(0, old.paint("top"))
+    }
+
+    @Test fun failedHistoryRetainsTheCursorAndRematchesRequireAnAvailableOpponent() {
+        val room = RoofRoom(false)
+        room.packet("welcome", """{"self":"a","state":{"revision":1,"players":[{"id":"a"},{"id":"b"},{"id":"c","battling":true}]}}""")
+        assertTrue(room.loadingHistory)
+        room.packet("historyError", """"불러오기 실패"""")
+        assertFalse(room.loadingHistory)
+        assertTrue(room.historyError.isNotBlank())
+        room.packet("history", """{"lines":[{"id":"41"}],"nextBefore":"41"}""")
+        assertEquals("", room.historyError)
+        room.packet("historyError", """"다시 시도"""")
+        assertEquals("41", room.before)
+        assertTrue(room.canChallenge("b"))
+        assertFalse(room.canChallenge("a"))
+        assertFalse(room.canChallenge("c"))
+        assertFalse(room.canChallenge("gone"))
+        room.packet("battle", """{"phase":"playing","id":"match"}""")
+        assertFalse(room.canChallenge("b"))
+    }
+
+    @Test fun guideUsesServerPowerAndExplainsSpecialDamage() {
+        val power = Json.parseToJsonElement("""{"damage":21,"boosted":37,"percent":100}""").jsonObject
+        assertTrue("관통 시 37" in skillEffect("QUAKE", power))
+        assertTrue("상대가 별을 쓰면 37" in skillEffect("GUST", power))
+        assertTrue("매 턴 화상 피해 21" in skillEffect("FLAME", power))
+        assertTrue("회복 차단" in skillEffect("ROOT", power))
+    }
+
+    @Test fun exportingAGroupPhotoKeepsTheBytesUntilThePickerFinishes() {
+        val bytes = byteArrayOf(-1, -40, -1, 0, 1, 2)
+        val file = roofPhotoFile(bytes)
+        try {
+            assertEquals("rooftop.jpg", file.name)
+            assertContentEquals(bytes, SystemFileSystem.source(file.localPath).buffered().use { it.readByteArray() })
+        } finally { file.discard() }
+        assertFalse(SystemFileSystem.exists(file.directory))
     }
 
     @Test fun specialMovesRespectChargesAndCooldowns() {

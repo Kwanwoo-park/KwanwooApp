@@ -10,7 +10,12 @@ import com.kwanwoo.app.core.navigation.AppNavigation
 import com.kwanwoo.app.core.navigation.PostPageState
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.storage.PhotoAttachment
+import com.kwanwoo.app.core.storage.uploadPhotos
 import com.kwanwoo.app.data.BoardVisibility
+import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.data.ResultResponse
+import io.ktor.client.call.body
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.feature.member.ProfilePosts
 import com.kwanwoo.app.ui.model.Post
@@ -21,6 +26,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+internal enum class PostManagement { OWNER, ADMIN }
+
+internal fun Post.managementFor(viewer: RemoteMember?): PostManagement? {
+    if (viewer == null || locked) return null
+    val owner = if (authorId > 0 && viewer.id > 0) authorId == viewer.id
+        else memberEmail.isNotBlank() && memberEmail == viewer.email
+    return when {
+        owner -> PostManagement.OWNER
+        viewer.role == "ADMIN" -> PostManagement.ADMIN
+        else -> null
+    }
+}
+
 internal class BoardState(
     private val api: KwanwooApi,
     private val navigation: AppNavigation,
@@ -28,6 +46,8 @@ internal class BoardState(
     private val onUnauthorized: () -> Unit,
     private val showError: (Exception, String) -> Unit,
 ) {
+    // Bank details stay in this member's session, never in the saved draft.
+    var payout by mutableStateOf<PayoutSelection?>(null)
     val listState = LazyListState()
     private val feed = mutableStateListOf<Post>()
     val posts: List<Post> get() = feed
@@ -101,6 +121,7 @@ internal class BoardState(
     }
 
     fun openComments(id: Long, commentId: Long? = null, replyId: Long? = null) {
+        if (findPost(id)?.locked == true) return
         val discussion = PostDiscussionState(
             api, id,
             updateCommentCount = { change -> updatePost(id) { it.copy(commentCount = change(it.commentCount)) } },
@@ -111,7 +132,7 @@ internal class BoardState(
 
     fun setLiked(id: Long, liked: Boolean): Job? {
         val post = findPost(id) ?: return null
-        if (post.liked == liked || !pendingLikes.add(id)) return null
+        if (post.locked || post.liked == liked || !pendingLikes.add(id)) return null
 
         val originalCount = post.likeCount.toLong()
         fun applyLike(value: Boolean, serverCount: Long? = null) {
@@ -176,6 +197,7 @@ internal class BoardState(
         page.error = null
         try {
             val detail = api.loadPost(page.id).toUiDetail()
+            if (detail.post.id != page.id) throw ApiException("요청한 게시글을 확인할 수 없습니다")
             if (navigation.postPage === page) {
                 updatePost(page.id) { detail.post }
                 page.detail = detail
@@ -185,6 +207,19 @@ internal class BoardState(
             if (exception is ApiException && exception.statusCode in setOf(403, 404)) page.detail = null
         } finally {
             page.loading = false
+        }
+    }
+
+    suspend fun addPhotos(page: PostPageState, photos: List<PhotoAttachment>): String? {
+        if (page !== navigation.postPage || page.detail?.post?.takeUnless { it.locked }?.id != page.id) return "게시글을 다시 열어 주세요."
+        return try {
+            val result = api.uploadPhotos("/api/boardImg/save", photos, "id" to page.id.toString()).body<ResultResponse>()
+            if (result.result != photos.size.toLong()) throw ApiException(result.message ?: "추가된 사진 수를 확인해 주세요.")
+            // The upload only returns a count. Retry the detail read, never re-send the photos on refresh.
+            page.retry++
+            null
+        } catch (exception: Exception) {
+            exception.requestError("사진 추가를 확인하지 못했습니다. 다시 시도하기 전에 글을 확인해 주세요.", onUnauthorized)
         }
     }
 

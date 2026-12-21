@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 internal class Studio(
-    private val api: KwanwooApi,
+    val api: KwanwooApi,
     private val scope: CoroutineScope,
     private val unauthorized: () -> Unit,
     val source: (String) -> Unit,
@@ -38,6 +38,9 @@ internal class Studio(
     }
     var busy by mutableStateOf(false)
         private set
+
+    @Composable
+    fun actionPanel() = com.kwanwoo.app.ui.rememberPanel(api, unauthorized)
 
     fun refresh() {
         revision++

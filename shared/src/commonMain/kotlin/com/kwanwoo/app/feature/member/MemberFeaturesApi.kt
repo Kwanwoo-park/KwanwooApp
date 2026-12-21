@@ -82,31 +82,3 @@ internal class PasswordRecovery(private val api: KwanwooApi) {
         }
     }
 }
-
-@Serializable
-internal enum class ForbiddenStatus(val label: String) {
-    PROPOSAL("신청"), EXAMINE("검토"), APPROVAL("승인"),
-}
-
-@Serializable
-internal enum class ForbiddenRisk(val label: String) {
-    HIGH("높음"), MIDDLE("보통"), LOW("낮음"),
-}
-
-@Serializable
-internal data class ForbiddenWord(val id: Long, val word: String, val risk: ForbiddenRisk, val status: ForbiddenStatus)
-
-@Serializable
-private data class ForbiddenWords(val list: List<ForbiddenWord>)
-
-@Serializable
-private data class ForbiddenProposal(val word: String, val risk: ForbiddenRisk)
-
-internal suspend fun KwanwooApi.loadForbiddenWords(status: ForbiddenStatus, query: String): List<ForbiddenWord> =
-    authorizedRequest(
-        if (query.isBlank()) "/api/forbidden/word/${status.name.lowercase()}" else "/api/forbidden/word/search",
-    ) { if (query.isNotBlank()) parameter("word", query) }.body<ForbiddenWords>().list
-
-internal suspend fun KwanwooApi.proposeForbiddenWord(word: String, risk: ForbiddenRisk) {
-    authorizedPost("/api/forbidden/word/apply", ForbiddenProposal(word, risk))
-}

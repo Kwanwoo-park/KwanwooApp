@@ -1,33 +1,34 @@
 package com.kwanwoo.app.feature.studio
 
 import androidx.compose.material3.*
+import com.kwanwoo.app.core.navigation.FeatureRoute
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 import kotlin.time.Clock
 
-@Composable internal fun Studio.Month() {
-    var offset by remember { mutableIntStateOf(0) }
-    var selected by remember(offset) { mutableStateOf("") }
-    Strip {
-        Action("이전 달", offset > -1199) { offset-- }
-        Action("이번 달") { offset = 0; selected = "" }
-        Action("다음 달", offset < 1199) { offset++ }
-    }
+internal fun monthDistance(from: String, to: String): Int =
+    (to.take(4).toInt() - from.take(4).toInt()) * 12 + to.substring(5, 7).toInt() - from.substring(5, 7).toInt()
+
+@Composable internal fun Studio.Month(route: FeatureRoute.Studio) {
+    val today = serviceDay()
+    var offset by remember { mutableIntStateOf(monthDistance(today, route.calendarDay ?: today).coerceIn(-1199, 1199)) }
+    var selected by remember { mutableStateOf(route.calendarDay) }
+    MonthControls(offset) { offset = it; selected = null }
     Load("/month?offset=$offset") { result ->
         val m = result.jsonObject
-        Tile(m.str("month")) {
+        val entries = m.list("entries").map { it.calendarEntry() }
+        val month = m.str("month")
+        val day = selected?.takeIf { it.isBlank() || it.startsWith(month) } ?: firstScheduleDay(month, today, entries)
+        SideEffect { if (day.isNotBlank()) route.calendarDay = day }
+        MonthAgenda(month, today, entries, day, { selected = it }, source) {
+            navigate(FeatureRoute.QuickTodo(it))
+        }
+        var review by remember(offset) { mutableStateOf(false) }
+        TextButton({ review = !review }) { Text(if (review) "월간 회고 접기" else "월간 회고 보기") }
+        if (review) {
             Text("할 일 완료 ${m.num("completed")}건 · 일기 ${m.num("diaries")}편 · 글 ${m.num("posts")}개")
             Text("집중 ${m.num("minutes")}분")
-        }
-        val days = m.list("entries").groupBy { it.str("day") }
-        MonthGrid(m.str("month"), days.mapValues { it.value.size }, selected) { selected = it }
-        if (selected.isNotEmpty()) {
-            Action("한 달 전체 보기") { selected = "" }
-            Tile(selected) { Agenda(days[selected].orEmpty()) }
-        } else {
-            if (days.isEmpty()) Text("등록된 일정이 없어요.")
-            days.forEach { (day, entries) -> Tile(day) { Agenda(entries) } }
         }
     }
 }

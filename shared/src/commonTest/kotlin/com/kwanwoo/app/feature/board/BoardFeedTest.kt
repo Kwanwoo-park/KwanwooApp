@@ -1,12 +1,15 @@
 package com.kwanwoo.app.feature.board
 
 import com.kwanwoo.app.core.navigation.AppNavigation
+import com.kwanwoo.app.core.storage.cachePhoto
 import com.kwanwoo.app.data.BoardLoadResponse
 import com.kwanwoo.app.data.RemoteBoard
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.data.testApi
+import com.kwanwoo.app.ui.model.toUiPosts
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
 import kotlin.test.Test
@@ -16,6 +19,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
+import kotlinx.io.files.SystemTemporaryDirectory
 import kotlinx.serialization.json.Json
 
 class BoardFeedTest {
@@ -61,6 +66,69 @@ class BoardFeedTest {
             assertEquals(listOf(
                 "0" to null, "1" to first, "1" to first, "2" to second, "0" to null, "1" to null,
             ), queries)
+        }
+    }
+
+    @Test
+    fun postManagementUsesMemberIdsAndSeparatesAdminRemovalFromOwnTrash() {
+        val author = RemoteMember(7, email = "author@example.test")
+        val post = BoardLoadResponse(10, listOf(RemoteBoard(42, member = author))).toUiPosts().single()
+        assertNull(post.managementFor(null))
+        assertNull(post.managementFor(author.copy(id = 8)))
+        assertNull(post.copy(authorId = 0, memberEmail = "").managementFor(RemoteMember()))
+        assertEquals(PostManagement.OWNER, post.managementFor(author.copy(role = "ADMIN")))
+        assertEquals(PostManagement.OWNER, post.managementFor(author.copy(id = 0)))
+        assertEquals(PostManagement.ADMIN, post.managementFor(RemoteMember(8, role = "ADMIN")))
+    }
+
+    @Test
+    fun addingPhotosRefreshesDetailAndFeedWithoutRepostingTextOrRetryingTheUpload() = runTest {
+        val photos = List(2) { index ->
+            cachePhoto(Buffer().apply { write("GIF89a-test-$index".encodeToByteArray()) }, SystemTemporaryDirectory)
+        }
+        var uploads = 0
+        val post = """{"id":42,"content":"원문","member":{"id":7}}"""
+        try {
+            MockEngine { request ->
+                val json = when (request.url.encodedPath) {
+                    "/api/board/load" -> """{"result":10,"boards":[$post]}"""
+                    "/api/board/detail" -> {
+                        val updated = if (uploads < 2) post else post.dropLast(1) +
+                            ""","img":[{"imgSrc":"/a.gif"},{"imgSrc":"/b.gif"}]}"""
+                        """{"board":$updated}"""
+                    }
+                    "/api/boardImg/save" -> {
+                        assertEquals(HttpMethod.Post, request.method)
+                        assertEquals("42", request.url.parameters["id"])
+                        val payload = request.body.toByteArray().decodeToString()
+                        photos.forEach { assertTrue(it.filename in payload) }
+                        assertTrue(payload.indexOf("GIF89a-test-0") < payload.indexOf("GIF89a-test-1"))
+                        assertFalse("원문" in payload)
+                        if (++uploads == 1) """{"result":-1,"message":"저장 실패"}""" else """{"result":2}"""
+                    }
+                    else -> error("Unexpected URL " + request.url)
+                }
+                respond(json, headers = jsonHeaders)
+            }.use { engine ->
+                val nav = AppNavigation()
+                val boards = BoardState(engine.testApi(), nav, backgroundScope, {}, { error, _ -> throw error })
+                boards.loadFeed(false) {}
+                nav.openPost(42)
+                val page = assertNotNull(nav.postPage)
+                boards.loadDetail(page)
+                assertEquals("저장 실패", boards.addPhotos(page, photos))
+                assertEquals(0, page.retry)
+                assertNull(boards.addPhotos(page, photos))
+                assertEquals(1, page.retry)
+                boards.loadDetail(page)
+                assertEquals(2, boards.posts.single().images.size)
+                assertEquals(boards.posts.single(), page.detail?.post)
+                nav.backFromPost()
+                assertNotNull(boards.addPhotos(page, photos))
+                assertEquals(2, uploads)
+            }
+        } finally {
+            photos.forEach { it.discard() }
         }
     }
 

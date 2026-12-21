@@ -65,12 +65,13 @@ internal class DeviceLock(
 internal fun needsLock(mode: LockMode, screen: Screen, feature: FeatureRoute?): Boolean {
     val memo = screen == Screen.Memos || when (feature) {
         FeatureRoute.Library, is FeatureRoute.SharedMemo, is FeatureRoute.SavedMemo,
-        is FeatureRoute.LocalMemo, is FeatureRoute.Studio, is FeatureRoute.Organizer -> true
+        is FeatureRoute.LocalMemo, is FeatureRoute.Studio -> true
         is FeatureRoute.Admin -> true
         is FeatureRoute.Videos -> feature.admin
         else -> false
     }
     val account = screen == Screen.Account || screen == Screen.AccountTransactions ||
+        feature is FeatureRoute.BoardPayment || feature is FeatureRoute.Purchases ||
         feature is FeatureRoute.AccountManagement || feature is FeatureRoute.Transaction || feature is FeatureRoute.Transfer
     return when (mode) {
         LockMode.OFF -> false

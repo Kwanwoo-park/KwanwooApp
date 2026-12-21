@@ -11,6 +11,8 @@ import io.ktor.client.call.body
 import io.ktor.client.request.parameter
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -21,7 +23,6 @@ internal data class RemoteDiary(
     val id: Long,
     val title: String,
     val content: String = "",
-    val visibility: BoardVisibility = BoardVisibility.PRIVATE,
     val registerTime: String = "",
     val images: List<DiaryImage> = emptyList(),
 )
@@ -42,9 +43,13 @@ internal data class DiaryDraft(
     val id: Long?,
     val title: String,
     val content: String,
-    val visibility: BoardVisibility,
     val images: List<DiaryImage>,
-)
+) {
+    // Older servers default to PUBLIC when the field is omitted.
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault
+    private val visibility = BoardVisibility.PRIVATE
+}
 
 @Serializable
 private data class DiaryUpload(val imageUrls: List<String>)

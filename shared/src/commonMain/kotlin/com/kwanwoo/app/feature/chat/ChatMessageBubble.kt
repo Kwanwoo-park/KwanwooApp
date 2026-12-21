@@ -30,11 +30,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.kwanwoo.app.core.network.WebLink
 import com.kwanwoo.app.core.network.absoluteServerUrl
+import com.kwanwoo.app.core.network.webLinks
 import com.kwanwoo.app.data.BoardPreview
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteMember
@@ -49,6 +56,7 @@ import kotlin.time.Instant
 
 // Only navigation out of the message list crosses the feature boundary.
 internal class ChatMessageLinks(
+    val onWeb: (String) -> Unit,
     val onOpenBoard: (Long) -> Unit,
     val onRooftop: () -> Unit,
     val onMember: (RemoteMember) -> Unit,
@@ -76,6 +84,14 @@ internal fun MessageBubble(
         }
         return
     }
+    val urls = remember(message.body, message.type, message.censored, message.sharedBoardId) {
+        if (message.type == "TALK" && !message.censored && message.sharedBoardId == null) webLinks(message.body)
+        else emptyList()
+    }
+    val only = urls.singleOrNull()?.takeIf { it.endExclusive - it.start == message.body.trim().length }
+    val openLink = if (only == null) Modifier else Modifier.clickable(onClickLabel = "링크 열기") {
+        links.onWeb(only.url)
+    }
     val row = Modifier.fillMaxWidth().then(
         if (highlighted) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp)) else Modifier,
     )
@@ -95,12 +111,12 @@ internal fun MessageBubble(
                 contentColor = if (message.mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(openLink.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     message.replyToId?.let { id ->
                         MessageQuote(quoted) { showDialog(RoomDialog.Reference(id)) }
                         HorizontalDivider()
                     }
-                    MessageContent(api, message, boardPreviews, links) { index ->
+                    MessageContent(api, message, boardPreviews, links, urls, only != null) { index ->
                         showDialog(RoomDialog.Photo(message.id, index))
                     }
                 }
@@ -130,6 +146,8 @@ private fun MessageContent(
     message: ChatMessage,
     boardPreviews: Map<Long, BoardPreview?>,
     links: ChatMessageLinks,
+    urls: List<WebLink>,
+    linkOnly: Boolean,
     openPhoto: (Int) -> Unit,
 ) {
     val film = links.onFilm
@@ -139,6 +157,17 @@ private fun MessageContent(
         message.sharedBoardId != null -> SharedBoardCard(message.sharedBoardId, boardPreviews, links.onOpenBoard)
         !message.censored && message.body == "옥상 놀이터에 초대합니다.\n/playground" ->
             TextButton(onClick = links.onRooftop) { Text("옥상 놀이터에 초대합니다 · 입장하기") }
+        linkOnly -> Text(message.body, textDecoration = TextDecoration.Underline)
+        urls.isNotEmpty() -> {
+            val style = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
+            Text(buildAnnotatedString {
+                append(message.body)
+                for (url in urls) {
+                    val link = LinkAnnotation.Url(url.url, style) { links.onWeb(url.url) }
+                    addLink(link, url.start, url.endExclusive)
+                }
+            })
+        }
         message.images.isEmpty() -> Text(message.body)
     }
     message.images.forEachIndexed { index, url ->

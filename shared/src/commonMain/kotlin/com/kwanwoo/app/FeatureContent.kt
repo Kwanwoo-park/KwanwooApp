@@ -10,6 +10,9 @@ import com.kwanwoo.app.feature.account.ManageAccountsScreen
 import com.kwanwoo.app.feature.account.TransactionScreen
 import com.kwanwoo.app.feature.account.TransferScreen
 import com.kwanwoo.app.feature.board.BoardDraft
+import com.kwanwoo.app.feature.board.BoardPaymentScreen
+import com.kwanwoo.app.feature.board.PurchasesScreen
+import com.kwanwoo.app.feature.board.PayoutSelection
 import com.kwanwoo.app.feature.board.BoardSearchScreen
 import com.kwanwoo.app.feature.journal.BookReviewsScreen
 import com.kwanwoo.app.feature.journal.CollectionScreen
@@ -18,13 +21,11 @@ import com.kwanwoo.app.feature.member.AppealHistoryScreen
 import com.kwanwoo.app.feature.member.BugReportScreen
 import com.kwanwoo.app.feature.member.ContactScreen
 import com.kwanwoo.app.feature.member.FollowScreen
-import com.kwanwoo.app.feature.member.ForbiddenWordsScreen
 import com.kwanwoo.app.feature.member.GuestAppealScreen
 import com.kwanwoo.app.feature.member.PasswordScreen
 import com.kwanwoo.app.feature.member.ReportsScreen
 import com.kwanwoo.app.feature.memo.MemoEditor
 import com.kwanwoo.app.feature.studio.StudioScreen
-import com.kwanwoo.app.feature.organizer.OrganizerScreen
 import com.kwanwoo.app.feature.todo.TodoScreen
 import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.feature.admin.AdminScreen
@@ -50,6 +51,27 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
                 padding, feature.state, api, navigation::back, { navigation.openScreen(Screen.Feed) }, boardActions(), ::sessionExpired,
             )
         }
+        is FeatureRoute.Purchases -> PurchasesScreen(api, feature.page, { feature.page = it },
+            navigation::openPost, navigation::closeFeature, ::sessionExpired)
+        is FeatureRoute.BoardPayment -> BoardPaymentScreen(
+            api, feature.postId, navigation.postPage?.detail?.post, navigation::closeFeature, ::sessionExpired,
+            select = { account ->
+                if (boards.payout?.account != account) boards.payout = PayoutSelection(account)
+                navigation.closeFeature()
+            },
+            manage = { features.add(FeatureRoute.AccountManagement) },
+            refreshPost = { receipt ->
+                navigation.closeFeature()
+                navigation.postPage?.takeIf { it.id == feature.postId }?.let { page ->
+                    if (receipt != null) {
+                        page.detail = null
+                        message(if (receipt.alreadyPurchased) "이미 구매한 글입니다. 추가 결제 없이 엽니다." else "구매가 완료됐습니다.")
+                    }
+                    page.retry++
+                }
+                scope.launch { accounts.load() }
+            },
+        )
         FeatureRoute.SavedBoards -> SavedBoardsScreen(
             api, navigation::closeFeature, navigation::openPost, { id -> boards.updatePost(id) { it.copy(bookmarked = false) } }, ::sessionExpired,
         )
@@ -66,7 +88,7 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
         FeatureRoute.BugReport -> BugReportScreen(api, navigation::closeFeature, ::sessionExpired, navigation.screen.name)
         FeatureRoute.AppealHistory -> AppealHistoryScreen(api, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.Appeal -> GuestAppealScreen(api, navigation::closeFeature)
-        FeatureRoute.Forbidden -> ForbiddenWordsScreen(api, navigation::closeFeature, ::sessionExpired)
+        FeatureRoute.WordRequest -> ReportsScreen(api, navigation::closeFeature, ::sessionExpired, requestWord = true)
         FeatureRoute.Contact -> ContactScreen(api, navigation::closeFeature, {
             navigation.closeFeature()
             message("회원 정보를 저장했습니다")
@@ -82,6 +104,8 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
         is FeatureRoute.Studio -> StudioScreen(
             route = feature,
             api = api,
+            roomsChanged = chats::refresh,
+            bookmarkRemoved = { id -> boards.updatePost(id) { it.copy(bookmarked = false) } },
             admin = currentMember?.role == "ADMIN",
             back = navigation::closeFeature,
             unauthorized = ::sessionExpired,
@@ -92,13 +116,11 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
             roof = ::openRooftop,
             watch = { features.add(FeatureRoute.Roof(watch = true)) },
         )
-        is FeatureRoute.Organizer -> OrganizerScreen(feature, api, navigation::closeFeature, ::sessionExpired,
-            ::openTodoSource, chats::refresh)
         FeatureRoute.Library -> LocalLibrary()
         FeatureRoute.Compatibility -> CompatibilityScreen(api, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.DeviceLock -> DeviceLockSettings(navigation::closeFeature)
-        FeatureRoute.QuickTodo -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired,
-            ::openTodoSource, startAdding = true, onFocus = ::openFocus)
+        is FeatureRoute.QuickTodo -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired,
+            ::openTodoSource, startAdding = true, initialDate = feature.date, onFocus = ::openFocus)
         is FeatureRoute.LocalMemo -> MemoAccess(navigation::closeFeature) { owner ->
             MemoEditor(api, feature.original, owner, ::sessionExpired, local = feature.draft, onBack = navigation::closeFeature)
         }
@@ -107,19 +129,18 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
                 ::sessionExpired, openExternalUrl) { features.add(FeatureRoute.Videos(it)) }
         }
         FeatureRoute.Register -> com.kwanwoo.app.feature.auth.RegisterScreen(api, navigation::closeFeature)
-        FeatureRoute.Games -> com.kwanwoo.app.feature.games.GamesScreen(api, loggedIn, navigation::closeFeature, ::openRooftop, ::sessionExpired)
         FeatureRoute.Portfolio -> com.kwanwoo.app.ui.PortfolioScreen(api, navigation::closeFeature, openExternalUrl)
         FeatureRoute.Demo -> PublicDemoScreen(navigation::closeFeature)
         is FeatureRoute.Admin -> if (currentMember?.role == "ADMIN") {
             AdminScreen(api, feature, navigation::closeFeature, ::sessionExpired,
                 videos = { features.add(FeatureRoute.Videos(admin = true)) },
                 operations = { features.add(FeatureRoute.Studio(StudioTab.OPS)) },
-                source = ::openTodoSource, external = openExternalUrl)
+                source = ::openTodoSource, profile = { navigation.openMember(it) })
         }
-        is FeatureRoute.Roof -> if (appInForeground && calls.request == null) {
+        is FeatureRoute.Roof -> {
             val owner = currentMember?.id?.takeIf { it > 0 } ?: return
             val drafts = rememberDraftStore()
-            RoofScreen(api, feature.watch, navigation::closeFeature, ::sessionExpired,
+            RoofScreen(api, feature.watch, appInForeground && calls.request == null, navigation::closeFeature, ::sessionExpired,
                 club = { features.add(FeatureRoute.Studio(StudioTab.ROOF)) }, external = openExternalUrl) { encoded ->
                 fun stillHere() = loggedIn && currentMember?.id == owner && features.lastOrNull() === feature
                 if (stillHere()) {

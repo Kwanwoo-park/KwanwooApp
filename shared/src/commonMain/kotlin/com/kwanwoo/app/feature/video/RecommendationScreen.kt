@@ -17,6 +17,9 @@ import com.kwanwoo.app.core.network.ActionToken
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.network.safeHttpLink
 import com.kwanwoo.app.feature.studio.studio
+import com.kwanwoo.app.feature.studio.VideoTools
+import com.kwanwoo.app.feature.studio.flag
+import com.kwanwoo.app.feature.studio.num
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 
@@ -96,23 +99,57 @@ private fun MoviePlayer(api: KwanwooApi, movie: Movie, token: ActionToken, at: I
     val link = movie.link
     val url = link?.playback(at)
     if (url == null) { FeatureError("재생 주소를 확인할 수 없습니다."); return }
-    if (link.provider != "동영상 파일") {
-        Button({ external(url) }) { Text("${link.provider}에서 재생" + if (at > 0) " · ${at}초부터" else "") }
-        return
-    }
     var progress by remember { mutableStateOf<Playback?>(null) }
     var failed by remember { mutableStateOf(false) }
-    if (!failed) NativePlayer(url, at, { progress = it }, { failed = true })
-    else Action("다른 플레이어로 열기") { external(url) }
+    var start by remember(at) { mutableIntStateOf(at) }
+    var restart by remember { mutableIntStateOf(0) }
+    val native = link.provider == "동영상 파일" && !failed
+    if (!native) {
+        Button({ external(url) }) {
+            Text((if (failed) "다른 플레이어로 열기" else "${link.provider}에서 재생") + if (at > 0) " · ${at}초부터" else "")
+        }
+    } else key(restart) {
+        NativePlayer(url, start, { progress = it }, { failed = true })
+    }
+    if (MobileFeature.STUDIO.key in api.serverFeatures.collectAsState().value) {
+        val tools = rememberPanel(api, unauthorized)
+        var expanded by remember { mutableStateOf(false) }
+        Strip {
+            Action(if (expanded) "접기" else "장면 기록 · 댓글 · 공유", !tools.busy) { expanded = !expanded }
+            tools.Load(movie.id, { studio("/videos?ids=${movie.id}").jsonArray }) { cards ->
+                cards.firstOrNull()?.jsonObject?.let { card ->
+                    val liked = card.flag("liked")
+                    Action((if (liked) "♥ " else "♡ ") + card.num("likes"), !tools.busy) {
+                        tools.submit(if (liked) "좋아요를 취소했습니다." else "좋아요를 눌렀습니다.") {
+                            studio("/videos/${movie.id}/like?liked=${!liked}", "PUT")
+                        }
+                    }
+                }
+            }
+        }
+        if (expanded) {
+            if (!native) Text("외부 플레이어의 재생 시점은 직접 입력해 주세요.", style = MaterialTheme.typography.bodySmall)
+            val duration = movie.durationSeconds ?: progress?.duration?.takeIf { it > 0 }
+            tools.VideoTools(movie.id.toLong(), duration, { progress?.elapsed ?: start }, native) { position ->
+                if (native) {
+                    start = position
+                    progress = null
+                    restart++
+                } else link.playback(position)?.let(external)
+            }
+        } else tools.Status()
+    }
+    var counted by remember { mutableStateOf(false) }
     LaunchedEffect(progress != null) {
-        if (progress == null) return@LaunchedEffect
+        if (progress == null || counted) return@LaunchedEffect
         try {
             api.videoAction(movie.id, token)
+            counted = true
         } catch (e: Exception) { e.requestError("조회수를 반영하지 못했습니다.", unauthorized) }
     }
-    LaunchedEffect(progress?.finished, progress != null) {
+    LaunchedEffect(progress?.finished, progress != null, restart) {
         if (progress == null || !api.supports(MobileFeature.STUDIO)) return@LaunchedEffect
-        var last = at
+        var last = start
         while (true) {
             if (progress?.finished != true) delay(5000)
             val current = progress ?: break

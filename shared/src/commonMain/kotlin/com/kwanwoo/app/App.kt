@@ -43,9 +43,7 @@ import com.kwanwoo.app.feature.notification.rememberNotifications
 import com.kwanwoo.app.feature.studio.MaintenanceNotice
 import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.ui.SystemBackHandler
-import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.model.toAuthor
-import com.kwanwoo.app.ui.rememberDailyQuote
 import kotlinx.coroutines.launch
 
 @Composable
@@ -115,8 +113,6 @@ private fun AppState.Session(foreground: Boolean, dark: Boolean) {
 @Composable
 private fun AppState.Content(appInForeground: Boolean, notifications: AppNotifications) {
     val feature = features.lastOrNull()
-    val feedVisible = loggedIn && feature == null && navigation.screen == Screen.Feed && boards.revision > 0
-    val quote = rememberDailyQuote(api, feedVisible && appInForeground, boards.revision)
     val bottomBar: @Composable () -> Unit = { NavigationBar(notifications.unreadCount) }
     if (loggedIn && feature == null && navigation.backScreen != null && !dialogs.settingsOpen && navigation.postSheet == null) {
         SystemBackHandler(onBack = navigation::back)
@@ -126,7 +122,7 @@ private fun AppState.Content(appInForeground: Boolean, notifications: AppNotific
             FeatureContent(feature, appInForeground, bottomBar)
         }
         !loggedIn -> Login()
-        else -> MainScreen(appInForeground, notifications, quote, bottomBar)
+        else -> MainScreen(appInForeground, notifications, bottomBar)
     }
 }
 
@@ -146,6 +142,8 @@ private fun AppState.NavigationBar(unread: Int) {
 }
 
 internal fun AppState.boardActions() = BoardActions(
+    api = api,
+    onPurchase = { features.add(FeatureRoute.BoardPayment(it)) },
     viewerEmail = currentMember?.email,
     onLikeChange = boards::setLiked,
     onBookmark = boards::toggleBookmark,
@@ -159,7 +157,7 @@ internal fun AppState.boardActions() = BoardActions(
     onLikes = { navigation.openPostSheet(PostSheet.Favorites(it)) },
     onOpen = navigation::openPost,
     onAuthorClick = { post -> navigation.openMember(post.toAuthor()) },
-    onReport = { post -> dialogs.reportTarget = ReportTarget(ReportTargetType.BOARD, post.id.toString(), post.content) },
+    onReport = { post -> dialogs.reportTarget = ReportTarget(ReportTargetType.BOARD, post.id.toString(), if (post.price > 0) post.preview else post.content) },
 )
 
 @Composable
@@ -183,6 +181,5 @@ private fun AppState.Login() {
         onAppeal = { features.add(FeatureRoute.Appeal) },
         onDemo = { features.add(FeatureRoute.Demo) },
         onPortfolio = { features.add(FeatureRoute.Portfolio) },
-        onGames = { features.add(FeatureRoute.Games) },
     )
 }

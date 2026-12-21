@@ -19,7 +19,7 @@ class AppNavigationTest {
     @Test
     fun rooftopOpensOnlyAfterRequestedLogin() {
         val navigation = AppNavigation()
-        navigation.features.add(FeatureRoute.Games)
+        navigation.features.add(FeatureRoute.Portfolio)
         navigation.afterLogin(enterRooftop = true)
         val rooftop = navigation.features.single() as FeatureRoute.Roof
         assertFalse(rooftop.watch)
@@ -179,18 +179,18 @@ class AppNavigationTest {
     }
 
     @Test
-    fun incomingCallsKeepGameOnStack() {
+    fun incomingCallsKeepPortfolioOnStack() {
         val navigation = AppNavigation()
-        val game = FeatureRoute.Games
-        navigation.features.add(game)
+        val portfolio = FeatureRoute.Portfolio
+        navigation.features.add(portfolio)
         assertTrue(navigation.features.lastOrNull().allowsCallPrompt())
-        assertSame(game, navigation.features.single())
+        assertSame(portfolio, navigation.features.single())
         val rooftop = FeatureRoute.Roof()
         assertFalse(rooftop.guestAccessible())
         navigation.features.add(rooftop)
         assertTrue(rooftop.allowsCallPrompt())
         navigation.back()
-        assertSame(game, navigation.features.single())
+        assertSame(portfolio, navigation.features.single())
         navigation.features.add(rooftop)
         navigation.openScreen(Screen.Feed)
         assertTrue(navigation.features.isEmpty())

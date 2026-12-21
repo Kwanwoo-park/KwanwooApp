@@ -6,11 +6,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.navigation.MemberProfileState
 import com.kwanwoo.app.core.navigation.PostPageState
 import com.kwanwoo.app.core.network.absoluteServerUrl
 import com.kwanwoo.app.feature.board.PostDetailScreen
+import com.kwanwoo.app.feature.board.managementFor
 import com.kwanwoo.app.feature.member.FollowListType
 import com.kwanwoo.app.feature.member.FollowProfileActions
 import com.kwanwoo.app.feature.member.MemberDetailScreen
@@ -31,7 +33,7 @@ internal fun AppState.PostDetail(page: PostPageState) {
         listState = page.listState,
         isLoading = page.loading,
         errorMessage = page.error,
-        canManage = post != null && post.memberEmail == currentMember?.email,
+        management = post?.managementFor(currentMember),
         onBack = navigation::backFromPost,
         onRetry = { page.retry++ },
         onAuthorClick = {
@@ -47,6 +49,7 @@ internal fun AppState.PostDetail(page: PostPageState) {
         },
         onPrevious = detail?.previous?.takeIf { it > 0 }?.let { id -> { navigation.openPost(id) } },
         onNext = detail?.next?.takeIf { it > 0 }?.let { id -> { navigation.openPost(id) } },
+        onAddPhotos = { boards.addPhotos(page, it) },
         onEdit = boards::edit,
         onDelete = { boards.delete(it, page) },
     )
@@ -70,19 +73,20 @@ internal fun AppState.Profile(padding: PaddingValues) {
             if (member != null) add("내 일기" to { features.add(FeatureRoute.Diary()) })
             add("할 일" to { navigation.screen = Screen.Todos })
             add("내 메모" to { navigation.screen = Screen.Memos })
-            if (MobileFeature.ORGANIZER.key in supported) add("일정과 보관함" to { openOrganizer() })
-            if (MobileFeature.STUDIO.key in supported) add("내 작업실" to { features.add(FeatureRoute.Studio()) })
+            if (MobileFeature.STUDIO.key in supported || MobileFeature.ORGANIZER.key in supported) {
+                add("내 작업실" to { features.add(FeatureRoute.Studio()) })
+            }
             add("내 기기 보관함" to { features.add(FeatureRoute.Library) })
             add("앱·서버 호환성" to { features.add(FeatureRoute.Compatibility) })
             add("앱 잠금" to { features.add(FeatureRoute.DeviceLock) })
             add("계좌 조회" to { navigation.screen = Screen.Account })
             add("컬렉션" to { features.add(FeatureRoute.Collection) })
-            add("금지어 확인" to { features.add(FeatureRoute.Forbidden) })
             if (member?.role == "ADMIN") {
                 add("신고 접수 내역" to { features.add(FeatureRoute.Admin("/admin/report")) })
-            } else add("내 신고 내역" to { features.add(FeatureRoute.Reports) })
+            } else add("내 신고 내역 · 금칙어 신청" to { features.add(FeatureRoute.Reports) })
             add("제재·이의제기 내역" to { features.add(FeatureRoute.AppealHistory) })
-            add("저장한 게시글" to { features.add(FeatureRoute.SavedBoards) })
+            if (MobileFeature.ORGANIZER.key !in supported) add("저장한 게시글" to { features.add(FeatureRoute.SavedBoards) })
+            add("구매한 글" to { features.add(FeatureRoute.Purchases()) })
             add("독후감" to { features.add(FeatureRoute.BookReviews) })
             add("주간 회고" to ::openWeekReview)
             if (member != null) {
@@ -135,6 +139,6 @@ internal fun AppState.Member(profile: MemberProfileState) {
     )
 }
 
-internal fun AppState.openOrganizer(roomId: String? = null) {
-    features.add(FeatureRoute.Organizer(rooms = roomId != null, roomId = roomId))
+internal fun AppState.openChatSettings(roomId: String = "") {
+    features.add(FeatureRoute.Studio(StudioTab.CHAT, room = roomId))
 }

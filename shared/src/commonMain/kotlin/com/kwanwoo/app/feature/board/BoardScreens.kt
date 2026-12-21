@@ -72,18 +72,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
+import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.feature.account.groupedDigits
+import com.kwanwoo.app.core.storage.PhotoAttachment
 import com.kwanwoo.app.data.BoardVisibility
-import com.kwanwoo.app.data.DailyQuote
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.Avatar
 import com.kwanwoo.app.design.PreferenceSwitch
-import com.kwanwoo.app.ui.DailyQuoteCard
 import com.kwanwoo.app.ui.model.Post
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal class BoardActions(
+    val api: KwanwooApi,
+    val onPurchase: (Long) -> Unit,
     val viewerEmail: String?,
     val onLikeChange: (Long, Boolean) -> Unit,
     val onBookmark: (Long) -> Unit,
@@ -110,12 +112,10 @@ internal fun FeedScreen(
     actions: BoardActions,
     onBookReviews: () -> Unit,
     onSavedBoards: () -> Unit,
+    onPurchases: () -> Unit,
     onSearch: () -> Unit,
-    onGames: () -> Unit,
     rooftopCount: Int?,
-    dailyQuote: DailyQuote?,
     hub: (@Composable () -> Unit)?,
-    openSource: (String) -> Unit,
     onRooftop: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
 ) {
@@ -143,7 +143,7 @@ internal fun FeedScreen(
         ) {
             OutlinedButton(onClick = onBookReviews, shape = RoundedCornerShape(6.dp)) { Text("독후감") }
             OutlinedButton(onClick = onSavedBoards, shape = RoundedCornerShape(6.dp)) { Text("저장한 글") }
-            OutlinedButton(onClick = onGames, shape = RoundedCornerShape(6.dp)) { Text("미니게임") }
+            OutlinedButton(onClick = onPurchases, shape = RoundedCornerShape(6.dp)) { Text("구매한 글") }
             if (rooftopCount != null) {
                 OutlinedButton(onClick = onRooftop, shape = RoundedCornerShape(6.dp)) {
                     Text("옥상 놀이터 · ${rooftopCount}명 접속 중")
@@ -157,9 +157,6 @@ internal fun FeedScreen(
             contentPadding = PaddingValues(bottom = 12.dp),
         ) {
             if (hub != null) item(key = "personal-hub") { hub() }
-            if (dailyQuote != null) item(key = "daily-quote") {
-                DailyQuoteCard(dailyQuote, openSource)
-            }
             if (isLoading && posts.isEmpty()) {
                 item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
             }
@@ -234,6 +231,27 @@ private fun PostCard(
                     Text("팔로워 공개", style = MaterialTheme.typography.labelSmall)
                 }
             }
+            if (post.locked) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("유료 글 · 사진 ${post.photoCount}장", style = MaterialTheme.typography.labelLarge)
+                    Text(post.preview, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = onOpen ?: { actions.onPurchase(post.id) },
+                            enabled = post.price in 1L..1_000_000L) {
+                            Text("${post.price.groupedDigits()}원 · " + if (onOpen == null) "구매하기" else "상세 보기")
+                        }
+                        BookmarkButton(post, actions)
+                        if (onOpen != null) TextButton(onClick = { actions.onReport(post) }) { Text("신고") }
+                    }
+                }
+                return@Column
+            }
+            if (post.price > 0) {
+                val state = if (actions.viewerEmail == post.memberEmail) "판매 중" else "구매 완료"
+                Text("$state · ${post.price.groupedDigits()}원", Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
             if (post.images.isNotEmpty()) {
                 val pagerState = rememberPagerState(pageCount = { post.images.size })
                 Box(
@@ -242,7 +260,7 @@ private fun PostCard(
                 ) {
                     HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                         PostImage(
-                            post.images[page], "게시글 이미지 ${page + 1}",
+                            actions.api, post.id, post.price > 0, post.images[page], "게시글 이미지 ${page + 1}",
                             Modifier.fillMaxSize().pointerInput(post.id) {
                                 detectTapGestures(onDoubleTap = { actions.onLikeChange(post.id, true) })
                             },
@@ -270,12 +288,7 @@ private fun PostCard(
                         )
                     }
                     IconButton(onClick = { actions.onComments(post.id) }) { Icon(Icons.Outlined.ChatBubbleOutline, "댓글") }
-                    IconButton(onClick = { actions.onBookmark(post.id) }) {
-                        Icon(
-                            if (post.bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            if (post.bookmarked) "저장 취소" else "나만 저장",
-                        )
-                    }
+                    BookmarkButton(post, actions)
                     IconButton(onClick = { actions.onSaveTask(post.id) }) { Icon(Icons.Outlined.CheckBox, "할 일로 저장") }
                     IconButton(onClick = { actions.onShare(post.id) }) { Icon(Icons.AutoMirrored.Outlined.Send, "채팅으로 공유") }
                     if (onOpen != null && actions.viewerEmail != null && actions.viewerEmail != post.memberEmail) {
@@ -307,12 +320,23 @@ private fun PostCard(
 }
 
 @Composable
+private fun BookmarkButton(post: Post, actions: BoardActions) {
+    IconButton(onClick = { actions.onBookmark(post.id) }) {
+        Icon(
+            if (post.bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+            if (post.bookmarked) "저장 취소" else "나만 저장",
+        )
+    }
+}
+
+@Composable
 internal fun PostDetailScreen(
     post: Post?,
     listState: LazyListState,
     isLoading: Boolean,
     errorMessage: String?,
-    canManage: Boolean,
+    management: PostManagement?,
+    onAddPhotos: suspend (List<PhotoAttachment>) -> String?,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     actions: BoardActions,
@@ -323,6 +347,8 @@ internal fun PostDetailScreen(
     onDelete: suspend (Post) -> String?,
 ) {
     val scope = rememberCoroutineScope()
+    var adding by remember(post?.id) { mutableStateOf(false) }
+    val moderating = management == PostManagement.ADMIN
     var editing by remember(post?.id) { mutableStateOf(false) }
     var deleting by remember(post?.id) { mutableStateOf(false) }
     var saving by remember(post?.id) { mutableStateOf(false) }
@@ -334,11 +360,12 @@ internal fun PostDetailScreen(
                 title = "게시글 상세",
                 leading = { IconButton(enabled = !saving, onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
                 trailing = {
-                    if (canManage) Row {
+                    if (management != null) Row {
+                        TextButton(enabled = !isLoading && errorMessage == null, onClick = { adding = true }) { Text("사진 추가") }
                         IconButton(onClick = { actionError = null; editing = true }) { Icon(Icons.Outlined.Edit, "게시글 수정") }
                         IconButton(onClick = { actionError = null; deleting = true }) { Icon(Icons.Outlined.DeleteOutline, "게시글 삭제") }
                     }
-                    if (post != null && !canManage) TextButton(onClick = { actions.onReport(post) }) { Text("신고") }
+                    if (post != null && management == null) TextButton(onClick = { actions.onReport(post) }) { Text("신고") }
                 },
             )
         }
@@ -363,12 +390,15 @@ internal fun PostDetailScreen(
         }
     }
 
-    if (editing && post != null) {
+    if (adding && post != null && management != null) {
+        AddPostPhotos(post, moderating, onAddPhotos) { adding = false }
+    }
+    if (editing && post != null && management != null) {
         var content by remember { mutableStateOf(post.content) }
         var visibility by remember { mutableStateOf(post.visibility) }
         AlertDialog(
             onDismissRequest = { if (!saving) editing = false },
-            title = { Text("게시글 수정") },
+            title = { Text(if (moderating) "관리자 · ${post.author}님의 글 수정" else "게시글 수정") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(content, { content = it }, label = { Text("내용") }, enabled = !saving)
@@ -390,10 +420,16 @@ internal fun PostDetailScreen(
             }) { Text("저장") } },
         )
     }
-    if (deleting && post != null) AlertDialog(
+    if (deleting && post != null && management != null) AlertDialog(
         onDismissRequest = { if (!saving) deleting = false },
-        title = { Text("게시글을 삭제할까요?") },
-        text = actionError?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
+        title = { Text(if (moderating) "${post.author}님의 글을 영구 삭제할까요?" else "게시글을 삭제할까요?") },
+        text = {
+            Column {
+                Text(if (moderating) "관리자가 삭제한 다른 회원의 게시글은 복구할 수 없습니다."
+                    else "30일 동안 게시글 보관함에서 복구할 수 있습니다.")
+                actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
         dismissButton = { TextButton(enabled = !saving, onClick = { deleting = false }) { Text("취소") } },
         confirmButton = { TextButton(enabled = !saving, onClick = {
             if (!saving) scope.launch {
@@ -405,18 +441,8 @@ internal fun PostDetailScreen(
                     saving = false
                 }
             }
-        }) { Text("삭제") } },
+        }) { Text(if (moderating) "영구 삭제" else "삭제", color = MaterialTheme.colorScheme.error) } },
     )
-}
-
-@Composable
-internal fun PostImage(
-    imageUrl: String,
-    description: String,
-    modifier: Modifier,
-    contentScale: ContentScale = ContentScale.Crop,
-) {
-    AsyncImage(model = imageUrl, contentDescription = description, modifier = modifier, contentScale = contentScale)
 }
 
 @Composable

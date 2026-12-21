@@ -11,6 +11,50 @@ func highlighted(_ text: String, term: String) -> AttributedString {
     return value
 }
 
+// Use the same URL ranges for inline links and the room's resource list.
+struct ChatWebText {
+    let content: AttributedString
+    let onlyURL: URL?
+
+    init(_ text: String, enabled: Bool = true) {
+        var value = AttributedString(text)
+        var single: URL?
+        if enabled {
+            for link in Self.links(in: text) {
+                guard let range = Range(link.range, in: value) else { continue }
+                value[range].link = link.url
+                value[range].underlineStyle = .single
+                if text.trimmed == text[link.range] { single = link.url }
+            }
+        }
+        content = value
+        onlyURL = single
+    }
+
+    static func links(in text: String) -> [(range: Range<String.Index>, url: URL)] {
+        let closing: [Character: Character] = [")": "(", "]": "[", "}": "{"]
+        let matches = text.matches(of: /(?:https?:\/\/|www\.)[^\s<>"'“”‘’「」『』【】]+/.ignoresCase())
+        return matches.compactMap { hit in
+            if let before = text[..<hit.range.lowerBound].last, !before.isWhitespace, !"([{<\"'“‘「『【".contains(before) { return nil }
+            var label = text[hit.range]
+            guard !label.contains("\\"),
+                  !label.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
+            while let end = label.last {
+                if ".,;:!?…。！？，、".contains(end) {
+                    label.removeLast()
+                } else if let start = closing[end], label.filter({ $0 == end }).count > label.filter({ $0 == start }).count {
+                    label.removeLast()
+                } else { break }
+            }
+            let address = label.lowercased().hasPrefix("www.") ? "https://" + label : String(label)
+            guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+                  (url.port ?? 0) <= 65535 else { return nil }
+            return (label.startIndex..<label.endIndex, url)
+        }
+    }
+}
+
 struct WebResource: Identifiable {
     let source: String
     let url: URL
@@ -21,11 +65,7 @@ struct WebResource: Identifiable {
     }
 
     static func parse(_ message: MessageLink) -> [Self] {
-        let links = message.text.matches(of: /https?:\/\/[^\s<>"']+/.ignoresCase())
-        return links.compactMap { hit in
-            guard let url = URL(string: String(hit.output)), url.host != nil, url.user == nil, url.password == nil else { return nil }
-            return Self(source: message.id, url: url)
-        }
+        ChatWebText.links(in: message.text).map { Self(source: message.id, url: $0.url) }
     }
 }
 

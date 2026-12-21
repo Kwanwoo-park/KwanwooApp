@@ -40,7 +40,7 @@ class NativeSessionTest {
     }
 
     @Test
-    fun gamesKeepMemberSessionAndRoute() = runTest {
+    fun sessionAndGuestRoutesStaySeparate() = runTest {
         MockEngine { request ->
             assertEquals("/api/mobile/auth/me", request.url.encodedPath)
             assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
@@ -49,16 +49,15 @@ class NativeSessionTest {
             assertEquals("USER", engine.testApi().me().role)
         }
         val base = KwanwooApi.BASE_URL
-        assertEquals(FeatureRoute.Games, studyFeature("$base/games", false))
-        assertTrue(FeatureRoute.Games.guestAccessible())
+        assertNull(studyFeature("$base/games", false))
         assertTrue(FeatureRoute.Register.guestAccessible())
         assertTrue(FeatureRoute.Portfolio.guestAccessible())
         assertFalse(FeatureRoute.Roof().guestAccessible())
         assertTrue(studyFeature("$base/playground", false) is FeatureRoute.Roof)
-        assertNull(studyFeature("https://example.invalid/games", false))
+        assertNull(studyFeature("https://example.invalid/playground", false))
         assertNull(studyFeature("$base/admin/administrator", false))
         assertNull(studyFeature("$base/", false))
-        assertNull(studyFeature("$base/member/login?url=/games", false))
+        assertNull(studyFeature("$base/member/login?url=/playground", false))
     }
 
     @Test

@@ -1,6 +1,9 @@
 package com.kwanwoo.app.feature.board
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import com.kwanwoo.app.core.storage.DraftPhoto
@@ -30,7 +33,10 @@ import kotlinx.serialization.json.Json
 private data class BoardSubmission(val id: String, val text: EditorText, val files: List<String>, val destination: String = "live")
 
 @Serializable
-private data class SavedBoardDraft(val photos: List<DraftPhoto>, val submission: BoardSubmission? = null, val lastShare: String? = null)
+private data class SavedBoardDraft(
+    val photos: List<DraftPhoto>, val submission: BoardSubmission? = null, val lastShare: String? = null,
+    val sale: SaleTerms? = null,
+)
 
 internal const val MAX_ROOF_BASE64 = 8 * 1024 * 1024
 
@@ -46,6 +52,16 @@ internal class BoardDraft(private val store: EditorDraftStore, private val membe
         addAll(saved?.photos.orEmpty().restorePhotos(directory))
     }
     val photos: List<PhotoAttachment> get() = attachments
+
+    var sale by mutableStateOf(saved?.sale)
+        private set
+
+    fun updateSale(terms: SaleTerms?) {
+        if (sale == terms) return
+        sale = terms
+        pending = null
+        persist()
+    }
 
     fun add(incoming: List<PhotoAttachment>) {
         val available = MAX_ATTACHMENTS - attachments.size
@@ -93,6 +109,7 @@ internal class BoardDraft(private val store: EditorDraftStore, private val membe
     }
 
     fun clear() {
+        sale = null
         store.write(key, null)
         pending = null
         attachments.forEach(PhotoAttachment::discard)
@@ -103,8 +120,8 @@ internal class BoardDraft(private val store: EditorDraftStore, private val membe
     private fun persist() {
         if (directory == null) return
         val savedPhotos = photos.map(::DraftPhoto)
-        val record = SavedBoardDraft(savedPhotos, pending, lastShare)
-        store.write(key, if (savedPhotos.isEmpty()) null else Json.encodeToString(record))
+        val record = SavedBoardDraft(savedPhotos, pending, lastShare, sale)
+        store.write(key, if (savedPhotos.isEmpty() && sale == null) null else Json.encodeToString(record))
     }
 }
 

@@ -19,7 +19,6 @@ import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.storage.checkSharedItems
-import com.kwanwoo.app.data.DailyQuote
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.loadRooftopCount
 import com.kwanwoo.app.design.FeatureError
@@ -54,7 +53,6 @@ private val fullScreenRoutes = setOf(
 internal fun AppState.MainScreen(
     appInForeground: Boolean,
     notifications: AppNotifications,
-    quote: DailyQuote?,
     bottomBar: @Composable () -> Unit,
 ) {
     Scaffold(
@@ -63,7 +61,7 @@ internal fun AppState.MainScreen(
         bottomBar = { if (navigation.screen !in fullScreenRoutes) bottomBar() },
     ) { padding ->
         when (navigation.screen) {
-            Screen.Feed -> Feed(padding, quote)
+            Screen.Feed -> Feed(padding)
             Screen.PostDetail -> navigation.postPage?.let { PostDetail(it) }
             Screen.Search -> MemberSearchScreen(
                 contentPadding = padding,
@@ -75,6 +73,9 @@ internal fun AppState.MainScreen(
                 api = api,
                 memberId = currentMember?.id ?: 0,
                 share = boardShare,
+                payout = boards.payout,
+                selectPayout = { features.add(FeatureRoute.BoardPayment()) },
+                clearPayout = { boards.payout = null },
                 onShareImported = {
                     boardShare?.finish()
                     boardShare = null
@@ -154,7 +155,7 @@ internal fun AppState.MemoAccess(onBack: () -> Unit, content: @Composable (Long)
 }
 
 @Composable
-private fun AppState.Feed(padding: PaddingValues, dailyQuote: DailyQuote?) {
+private fun AppState.Feed(padding: PaddingValues) {
     LaunchedEffect(api, boards.revision) {
         if (boards.revision > 0) {
             try {
@@ -178,15 +179,16 @@ private fun AppState.Feed(padding: PaddingValues, dailyQuote: DailyQuote?) {
         onLoadMore = { scope.launch { loadFeed(append = true) } },
         actions = boardActions(),
         onBookReviews = { features.add(FeatureRoute.BookReviews) },
-        onSavedBoards = { features.add(FeatureRoute.SavedBoards) },
+        onSavedBoards = {
+            features.add(if (MobileFeature.ORGANIZER.key in supported) FeatureRoute.Studio(StudioTab.FOLDERS)
+                else FeatureRoute.SavedBoards)
+        },
+        onPurchases = { features.add(FeatureRoute.Purchases()) },
         onSearch = { features.add(FeatureRoute.BoardSearch()) },
-        onGames = { features.add(FeatureRoute.Games) },
         rooftopCount = boards.rooftopCount,
-        dailyQuote = dailyQuote,
         hub = if (owner != null && MobileFeature.HUB.key in supported) ({
             HubCard(api, owner, boards.revision, ::sessionExpired) { item -> openHubItem(owner, item) }
         }) else null,
-        openSource = openExternalUrl,
         onRooftop = ::openRooftop,
     )
 }
@@ -243,7 +245,7 @@ private fun AppState.RoomList(padding: PaddingValues) {
         onRoomAction = { dialogs.roomAction = it },
         preferences = chats.preferences,
         onManage = if (MobileFeature.ORGANIZER.key in api.serverFeatures.collectAsState().value) ({
-            features.add(FeatureRoute.Organizer(rooms = true))
+            openChatSettings()
         }) else null,
     )
 }
@@ -261,6 +263,7 @@ private fun AppState.Chat(room: ChatRoom, owner: RemoteMember, appInForeground: 
             features.add(FeatureRoute.Studio(StudioTab.ROOMS, room = room.roomId, target = "RESOURCES"))
         }) else null,
         links = ChatMessageLinks(
+            onWeb = openExternalUrl,
             onOpenBoard = navigation::openPost,
             onRooftop = ::openRooftop,
             onMember = { member -> navigation.openMember(member) },
@@ -275,7 +278,7 @@ private fun AppState.Chat(room: ChatRoom, owner: RemoteMember, appInForeground: 
         appInForeground = appInForeground && calls.request == null,
         startMessageId = chats.sourceMessageId,
         onManage = if (MobileFeature.ORGANIZER.key in supported) ({
-            openOrganizer(room.roomId)
+            openChatSettings(room.roomId)
         }) else null,
         onBack = navigation::back,
         onLeave = { chats.leave(room) },

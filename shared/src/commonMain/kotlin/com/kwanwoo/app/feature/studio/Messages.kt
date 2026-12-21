@@ -2,7 +2,7 @@ package com.kwanwoo.app.feature.studio
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import com.kwanwoo.app.core.network.safeHttpLink
+import com.kwanwoo.app.core.network.webLinks
 import io.ktor.http.Url
 import kotlinx.serialization.json.*
 
@@ -53,12 +53,11 @@ internal fun Studio.Saved() {
     }
 }
 
-private val httpLink = Regex("""https?://[^\s<>"'\\]+""", RegexOption.IGNORE_CASE)
 private val fileSuffix = Regex("""\.(pdf|zip|txt|csv|docx?|xlsx?|pptx?|hwpx?|gz|7z|mp[34]|jpe?g|png|webp)$""", RegexOption.IGNORE_CASE)
 internal data class RoomLink(val url: String, val file: Boolean, val message: String)
 
-internal fun extractRoomLinks(id: String, text: String): List<RoomLink> = httpLink.findAll(text)
-    .mapNotNull { safeHttpLink(it.value.trimEnd('.', ',', ')', ']', '}', '!', '?', '。')) }
+internal fun extractRoomLinks(id: String, text: String): List<RoomLink> = webLinks(text)
+    .map { it.url }
     .distinct().map { RoomLink(it, fileSuffix.containsMatchIn(Url(it).encodedPath), id) }.toList()
 
 @Composable

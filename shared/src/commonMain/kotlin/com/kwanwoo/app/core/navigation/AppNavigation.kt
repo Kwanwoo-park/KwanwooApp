@@ -197,22 +197,27 @@ internal sealed interface FeatureRoute {
         var offset by mutableIntStateOf(0)
     }
     data object SavedBoards : FeatureRoute
+    class Purchases(initial: Int = 0) : FeatureRoute {
+        var page by mutableStateOf(initial)
+    }
+    class BoardPayment(val postId: Long? = null) : FeatureRoute
     class BoardSearch(val state: BoardSearchState = BoardSearchState()) : FeatureRoute
     data class Follow(val member: RemoteMember, val type: FollowListType) : FeatureRoute
     data object Reports : FeatureRoute
     data class SavedMemo(val memo: com.kwanwoo.app.feature.memo.RemoteMemo) : FeatureRoute
     class Studio(
-        initial: StudioTab = StudioTab.MONTH,
+        initial: StudioTab = StudioTab.TODAY,
         val room: String = "",
         val target: String = "",
         val author: Long = 0,
     ) : FeatureRoute {
-        var tab by mutableStateOf(initial)
+        var tab by mutableStateOf(initial.forTarget(target))
+        var selectedRoom by mutableStateOf(room.ifBlank { null })
+        var calendarDay: String? = null
     }
 
-    class Organizer(val rooms: Boolean = false, val roomId: String? = null) : FeatureRoute
     data object Library : FeatureRoute
-    data object QuickTodo : FeatureRoute
+    class QuickTodo(val date: String? = null) : FeatureRoute
     data object Compatibility : FeatureRoute
     data object DeviceLock : FeatureRoute
     data class LocalMemo(
@@ -224,7 +229,7 @@ internal sealed interface FeatureRoute {
     data object AppealHistory : FeatureRoute
     data object AccountManagement : FeatureRoute
     data class Transaction(val account: String, val name: String) : FeatureRoute
-    data object Forbidden : FeatureRoute
+    data object WordRequest : FeatureRoute
     data object Contact : FeatureRoute
     data object Password : FeatureRoute
     data object Recover : FeatureRoute
@@ -250,7 +255,6 @@ internal sealed interface FeatureRoute {
     }
     data object Register : FeatureRoute
     data object Portfolio : FeatureRoute
-    data object Games : FeatureRoute
     data object Demo : FeatureRoute
     class WidgetTodos(val due: TodoDueFilter) : FeatureRoute
     data class SharedMemo(val share: IncomingShare) : FeatureRoute
@@ -265,11 +269,11 @@ internal sealed interface FeatureRoute {
 }
 
 internal fun FeatureRoute.guestAccessible(): Boolean =
-    this == FeatureRoute.Games || this == FeatureRoute.Register || this == FeatureRoute.Portfolio ||
+    this == FeatureRoute.Register || this == FeatureRoute.Portfolio ||
         this == FeatureRoute.Appeal || this == FeatureRoute.Recover || this == FeatureRoute.Demo
 
 internal fun FeatureRoute?.allowsCallPrompt(): Boolean =
-    this !is FeatureRoute.Admin && this !is FeatureRoute.Videos && this !is FeatureRoute.Organizer
+    this !is FeatureRoute.Admin && this !is FeatureRoute.Videos && !(this is FeatureRoute.Studio && tab.organizer)
 
 internal data class AccountHistory(val number: String, val name: String?, val backScreen: Screen)
 

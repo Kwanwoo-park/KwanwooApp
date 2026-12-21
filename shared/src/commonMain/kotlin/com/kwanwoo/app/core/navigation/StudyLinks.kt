@@ -14,11 +14,21 @@ private fun Url.positive(name: String) = one(name)?.toLongOrNull()?.takeIf { it 
 internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
     val url = secureStudyUrl(source) ?: return null
     return when (url.encodedPath) {
-        "/games" -> FeatureRoute.Games
         "/playground" -> FeatureRoute.Roof(watch = url.one("club") == "watch")
-        "/organizer" -> FeatureRoute.Organizer()
+        "/organizer", "/studio" -> url.workspace(admin)
         "/portfolio", "/portfolio/" -> FeatureRoute.Portfolio
-        "/admin/administrator", "/admin/report", "/admin/appeal", "/admin/redis", "/admin/event-logs",
+        "/admin/recommendation" -> if (admin) FeatureRoute.Videos(admin = true) else null
+        "/report/my" -> FeatureRoute.Reports
+        "/forbidden/list" -> FeatureRoute.WordRequest
+        "/report" -> FeatureRoute.WordRequest.takeIf { url.one("targetType") == "FORBIDDEN_WORD" }
+        "/board/purchases" -> {
+            val page = if ("page" in url.parameters) url.one("page")?.toIntOrNull()?.takeIf { it in 0 until Int.MAX_VALUE } ?: return null else 0
+            FeatureRoute.Purchases(page)
+        }
+        "/board/all", "/admin/administrator", "/admin/menu", "/admin/memberCheck", "/admin/login-sessions",
+        "/admin/account/transactions", "/admin/forbidden/word/list", "/admin/forbidden/word/apply", "/admin/ip-blocks",
+        "/admin/report", "/admin/report/process", "/admin/report/history", "/admin/appeal", "/admin/redis",
+        "/admin/event-logs", "/admin/files", "/admin/kafka", "/admin/service-review",
         "/admin/system/incidents", "/admin/report/bugs" -> if (admin) FeatureRoute.Admin(url.encodedPath +
             url.encodedQuery.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()) else null
         "/diary/write" -> url.positive("id")?.let { FeatureRoute.Diary(it) }
@@ -35,23 +45,54 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
                 saved = url.one("saved") == "true"
             }
         }
-        "/studio" -> when (url.fragment) {
-            "rooms" -> {
-                val room = url.one("room")?.takeIf(roomIdPattern::matches) ?: return null
-                if ("meeting" in url.parameters && "task" in url.parameters) return null
-                val target = when {
-                    "meeting" in url.parameters -> "MEETING/" + (url.positive("meeting") ?: return null)
-                    "task" in url.parameters -> "TASK/" + (url.positive("task") ?: return null)
-                    else -> ""
-                }
-                FeatureRoute.Studio(StudioTab.ROOMS, room, target)
-            }
-            "week" -> FeatureRoute.Studio(StudioTab.WEEK)
-            "month" -> FeatureRoute.Studio(StudioTab.MONTH)
-            "ops" -> if (admin) FeatureRoute.Studio(StudioTab.OPS,
-                target = url.one("trace")?.takeIf(traceFormat::matches).orEmpty()) else null
-            else -> null
-        }
         else -> null
+    }
+}
+
+private fun Url.workspace(admin: Boolean): FeatureRoute.Studio? {
+    val key = if (encodedPath == "/organizer") when (val legacy = one("tab")) {
+        "rooms" -> "chat"
+        "folders", "trash", "quiet", "reports" -> legacy
+        else -> "month"
+    } else fragment
+    val tab = when (key) {
+        "", "today" -> StudioTab.TODAY
+        "month" -> StudioTab.MONTH
+        "week" -> StudioTab.WEEK
+        "tasks" -> StudioTab.TASKS
+        "focus" -> StudioTab.FOCUS
+        "rooms" -> StudioTab.ROOMS
+        "chat" -> StudioTab.CHAT
+        "folders" -> StudioTab.FOLDERS
+        "saved" -> StudioTab.SAVED
+        "posts" -> StudioTab.POSTS
+        "notes" -> StudioTab.NOTES
+        "trash" -> StudioTab.TRASH
+        "quiet" -> StudioTab.QUIET
+        "reports" -> StudioTab.REPORTS
+        "muted" -> StudioTab.MUTED
+        "ops" -> if (admin) StudioTab.OPS else return null
+        else -> return null
+    }
+    val room = if (tab in listOf(StudioTab.ROOMS, StudioTab.CHAT) && "room" in parameters) {
+        one("room")?.takeIf(roomIdPattern::matches) ?: return null
+    } else ""
+    val target = when (tab) {
+        StudioTab.OPS -> one("trace")?.takeIf(traceFormat::matches).orEmpty()
+        StudioTab.ROOMS -> when {
+            "meeting" in parameters && "task" in parameters -> return null
+            "meeting" in parameters || "task" in parameters -> {
+                if (room.isEmpty()) return null
+                val type = if ("meeting" in parameters) "meeting" else "task"
+                type.uppercase() + "/" + (positive(type) ?: return null)
+            }
+            one("section") == "manage" -> "MANAGE"
+            one("section") == "tasks" -> "TASKS"
+            else -> "MEETINGS"
+        }
+        else -> ""
+    }
+    return FeatureRoute.Studio(tab, room, target).apply {
+        calendarDay = one("date")?.takeIf { kotlin.time.Instant.parseOrNull(it + "T00:00:00Z")?.toString()?.take(10) == it }
     }
 }

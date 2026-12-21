@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +43,7 @@ import com.kwanwoo.app.core.storage.writePost
 import com.kwanwoo.app.data.BoardVisibility
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.AppHeader
+import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.design.AttachmentPreviews
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
@@ -52,6 +54,9 @@ internal fun WriteScreen(
     api: KwanwooApi,
     memberId: Long,
     share: IncomingShare?,
+    payout: PayoutSelection?,
+    selectPayout: () -> Unit,
+    clearPayout: () -> Unit,
     onShareImported: () -> Unit,
     onPublished: (Long) -> Unit,
     onShelved: (() -> Unit)? = null,
@@ -86,21 +91,32 @@ internal fun WriteScreen(
         onDispose { if (boardDraft.directory == null) boardDraft.clear() }
     }
 
+    val terms = boardDraft.sale
     fun canPublish(): Boolean =
-        canEdit && photos.isNotEmpty() && draft.text.content.isNotBlank()
+        canEdit && photos.isNotEmpty() && draft.text.content.isNotBlank() &&
+            (terms == null || (terms.valid() && payout != null))
+
+    var confirmation by remember(terms, payout) { mutableStateOf<(() -> Unit)?>(null) }
 
     var publishTime by remember { mutableStateOf("") }
-    fun publish(shelve: Boolean = false, at: String? = null) {
+    fun publish(shelve: Boolean = false, at: String? = null, confirmed: Boolean = false) {
         if (!canPublish()) return
+        if (terms != null && !confirmed) {
+            confirmation = { publish(shelve, at, confirmed = true) }
+            return
+        }
+        val sale = terms?.let { BoardSale(it, payout?.account ?: return) }
         val text = draft.text
         val attachments = photos.toList()
         publishing = true
         error = null
         scope.launch {
             try {
-                val destination = at ?: if (shelve) "draft" else "live"
+                val destination = (at ?: if (shelve) "draft" else "live") +
+                    if (sale == null) "" else "/paid/${payout?.revision}"
                 val id = api.writePost(text.content, text.visibility, attachments,
-                    boardDraft.submissionId(text, destination), shelve && at == null, at)
+                    boardDraft.submissionId(text, destination), shelve && at == null, at, sale)
+                clearPayout()
                 boardDraft.clear()
                 draft.clear()
                 if (shelve) onShelved?.invoke() else onPublished(id)
@@ -111,6 +127,18 @@ internal fun WriteScreen(
             }
         }
     }
+
+    if (confirmation != null && terms != null && payout != null) AlertDialog(
+        onDismissRequest = { confirmation = null },
+        title = { Text("유료 게시글로 저장할까요?") },
+        text = { Text("${terms.preview.trim()}\n판매가 ${terms.price.toLong().groupedDigits()}원\n정산 계좌 끝자리 ${payout.account.takeLast(4)}") },
+        confirmButton = { TextButton(onClick = {
+            val submit = confirmation
+            confirmation = null
+            submit?.invoke()
+        }) { Text("확인") } },
+        dismissButton = { TextButton(onClick = { confirmation = null }) { Text("취소") } },
+    )
 
     Column(
         modifier = Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface)
@@ -139,9 +167,14 @@ internal fun WriteScreen(
                 shape = RoundedCornerShape(6.dp),
             )
             VisibilityPicker(visibility, canEdit) { draft.update(draft.text.copy(visibility = it)) }
-            if (draft.hasStoredDraft || (photos.isNotEmpty() && boardDraft.directory != null)) {
+            SaleFields(terms, payout, canEdit, change = {
+                if (terms == null || it == null) clearPayout()
+                boardDraft.updateSale(it)
+            }, choose = selectPayout)
+            if (draft.hasStoredDraft || ((terms != null || photos.isNotEmpty()) && boardDraft.directory != null)) {
                 Text("이 기기에 임시저장됨", style = MaterialTheme.typography.bodySmall)
                 TextButton(enabled = !publishing, onClick = {
+                    clearPayout()
                     boardDraft.clear()
                     draft.clear(restoreOriginal = true)
                 }) { Text("임시저장 지우기") }

@@ -251,7 +251,7 @@ internal class AppState(
         fun stillHere() = loggedIn && views === owner && navigation.screen == screen && features.lastOrNull() === origin
         when (url.encodedPath) {
             "/board/view" -> url.parameters["id"]?.toLongOrNull()?.takeIf { it > 0 }?.let { id ->
-                if (origin !is FeatureRoute.Studio) navigation.closeFeature()
+                if (origin !is FeatureRoute.Studio && origin !is FeatureRoute.Admin) navigation.closeFeature()
                 navigation.openPost(id)
             }
             "/chat/chatRoom" -> scope.launch {

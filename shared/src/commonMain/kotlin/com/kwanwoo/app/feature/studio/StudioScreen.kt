@@ -12,6 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.feature.organizer.OrganizerPanel
+import com.kwanwoo.app.ui.RemotePanel
+import com.kwanwoo.app.ui.rememberPanel
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.FeaturePage
 
@@ -53,10 +57,41 @@ internal fun Action(text: String, enabled: Boolean = true, run: () -> Unit) {
 }
 
 @Composable
+private fun WorkspaceTabs(tabs: List<StudioTab>, active: StudioTab, enabled: Boolean, choose: (StudioTab) -> Unit) {
+    val sections = StudioSection.entries.filter { section -> tabs.any { it.section == section } }
+    Row(Modifier.fillMaxWidth()) {
+        sections.forEach { section ->
+            val current = section == active.section
+            Tab(current, { if (!current) choose(tabs.first { it.section == section }) },
+                modifier = Modifier.weight(1f), enabled = enabled) {
+                Text(section.label, Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.labelLarge)
+                HorizontalDivider(thickness = 2.dp, color = if (current) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant)
+            }
+        }
+    }
+    val items = tabs.filter {
+        it.section != null && it.section == active.section && (it != StudioTab.TRASH || StudioTab.NOTES !in tabs)
+    }
+    if (items.size > 1) key(active.section) {
+        val current = if (active == StudioTab.TRASH && StudioTab.NOTES in items) StudioTab.NOTES else active
+        val scroll = rememberLazyListState(initialFirstVisibleItemIndex = items.indexOf(current))
+        LazyRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), state = scroll,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items, key = { it.name }) { item ->
+                FilterChip(current == item, { choose(item) }, label = { Text(item.label) }, enabled = enabled)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun StudioScreen(
     route: FeatureRoute.Studio,
     api: KwanwooApi,
     admin: Boolean,
+    roomsChanged: () -> Unit,
+    bookmarkRemoved: (Long) -> Unit,
     back: () -> Unit,
     unauthorized: () -> Unit,
     source: (String) -> Unit,
@@ -68,28 +103,58 @@ internal fun StudioScreen(
 ) {
     val scope = rememberCoroutineScope()
     val studio = remember(route) { Studio(api, scope, unauthorized, source, external, navigate, film, roof, watch) }
-    val tabs = remember(admin) { StudioTab.menu(admin) }
-    val tabScroll = rememberLazyListState(initialFirstVisibleItemIndex = tabs.indexOf(route.tab).coerceAtLeast(0))
+    val features by api.serverFeatures.collectAsState()
+    val organizerEnabled = MobileFeature.ORGANIZER.key in features
+    val studioEnabled = MobileFeature.STUDIO.key in features
+    val tabs = remember(admin, studioEnabled, organizerEnabled) {
+        StudioTab.menu(admin, studioEnabled, organizerEnabled)
+    }
+    val tab = when {
+        route.tab in tabs || route.tab == StudioTab.REACTIONS && studioEnabled -> route.tab
+        else -> tabs.firstOrNull()
+    }
+    val organizer = key(tab) { rememberPanel(api, unauthorized) }
+    val available = !studio.busy && !organizer.busy
+    var more by remember { mutableStateOf(false) }
+    fun choose(next: StudioTab) {
+        if (!available || tab == next) return
+        studio.leave {
+            route.tab = next
+            studio.message = ""
+            organizer.message = ""
+        }
+    }
     FeaturePage(
         "내 작업실",
-        { studio.leave(back) },
-        trailing = { TextButton(onClick = studio::refresh) { Text("새로고침") } },
-    ) {
-        LazyRow(state = tabScroll, contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(tabs, key = { it.name }) { tab ->
-                FilterChip(
-                    selected = route.tab == tab,
-                    onClick = {
-                        if (tab != route.tab) studio.leave {
-                            route.tab = tab
-                            studio.message = ""
-                        }
-                    },
-                    label = { Text(tab.label) },
-                )
+        {
+            if (available) studio.leave {
+                if (tab == StudioTab.CHAT && route.room.isEmpty() && route.selectedRoom != null) {
+                    route.selectedRoom = null
+                } else back()
             }
+        },
+        subtitle = tab?.takeIf { it.section == null }?.label,
+        trailing = {
+            Box {
+                TextButton({ more = true }, enabled = available) { Text("더보기 ▾") }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    DropdownMenuItem(text = { Text("새로고침") }, onClick = {
+                        more = false
+                        if (tab?.organizer == true || !studioEnabled || tab == StudioTab.ROOMS) organizer.reload()
+                        if (studioEnabled && tab?.organizer == false) studio.refresh()
+                    })
+                    tabs.filter { it.section == null }.forEach { item ->
+                        DropdownMenuItem(text = { Text(item.label) }, onClick = { more = false; choose(item) })
+                    }
+                }
+            }
+        },
+    ) {
+        if (tab == null) {
+            Text("이 서버에서는 내 작업실을 사용할 수 없어요.", Modifier.padding(16.dp))
+            return@FeaturePage
         }
+        WorkspaceTabs(tabs, tab, available, ::choose)
         studio.pendingExit?.let { exit ->
             AlertDialog(onDismissRequest = { studio.pendingExit = null },
                 title = { Text("저장하지 않은 메모 내용을 버릴까요?") },
@@ -100,31 +165,41 @@ internal fun StudioScreen(
         if (studio.message.isNotEmpty()) {
             Text(studio.message, Modifier.padding(10.dp), color = MaterialTheme.colorScheme.primary)
         }
-        key(route.tab) {
+        key(tab) {
             Column(
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                studio.TabContent(route, admin)
+                if (tab == StudioTab.NOTES && organizerEnabled) {
+                    Action("메모 휴지통", available) { choose(StudioTab.TRASH) }
+                }
+                if (tab == StudioTab.TRASH && studioEnabled) {
+                    Action("메모 목록", available) { choose(StudioTab.NOTES) }
+                }
+                if (tab == StudioTab.FOLDERS) {
+                    TextButton({ navigate(FeatureRoute.SavedBoards) }) { Text("사진과 함께 보기") }
+                }
+                if (tab.organizer || !studioEnabled) {
+                    organizer.OrganizerPanel(tab, route, api, unauthorized, source, roomsChanged,
+                        { navigate(FeatureRoute.QuickTodo(it)) }, bookmarkRemoved, studioEnabled)
+                } else studio.TabContent(route, tab, organizer.takeIf { organizerEnabled })
             }
         }
     }
 }
 
 @Composable
-private fun Studio.TabContent(route: FeatureRoute.Studio, admin: Boolean) {
-    val tab = route.tab
-    if (tab.adminOnly && !admin) return
+private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organizer: RemotePanel?) {
     when (tab) {
-        StudioTab.MONTH -> Month()
-        StudioTab.TODAY -> Schedule(todayOnly = true)
-        StudioTab.WEEK -> Schedule(todayOnly = false)
+        StudioTab.MONTH -> Month(route)
+        StudioTab.TODAY -> Schedule(route, todayOnly = true)
+        StudioTab.WEEK -> Schedule(route, todayOnly = false)
         StudioTab.TASKS -> MyTasks()
         StudioTab.SAVED -> Saved()
         StudioTab.FOCUS -> Focus()
         StudioTab.POSTS -> Posts()
         StudioTab.NOTES -> Notes()
-        StudioTab.ROOMS -> Rooms(route.room, route.target)
+        StudioTab.ROOMS, StudioTab.ROOM_TASKS, StudioTab.ROOM_MANAGE, StudioTab.ROOM_FILES -> Rooms(route, organizer)
         StudioTab.MUTED -> Muted()
         StudioTab.REACTIONS -> Reactions(route)
         StudioTab.VIDEOS -> Videos()
@@ -132,6 +207,7 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, admin: Boolean) {
         StudioTab.ROOF -> Roof()
         StudioTab.OPS -> Ops(route.target)
         StudioTab.ANALYTICS -> Analytics()
+        StudioTab.CHAT, StudioTab.FOLDERS, StudioTab.TRASH, StudioTab.QUIET, StudioTab.REPORTS -> Unit
     }
 }
 

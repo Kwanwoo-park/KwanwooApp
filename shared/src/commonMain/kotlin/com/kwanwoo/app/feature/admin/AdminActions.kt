@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.*
 import com.kwanwoo.app.feature.studio.Action
+import com.kwanwoo.app.feature.member.validRequestedWord
 import com.kwanwoo.app.feature.studio.Strip
 import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
@@ -36,13 +37,15 @@ internal fun AdminTools(section: Section, page: AdminPage, confirm: (Confirmatio
             }
         }
         WORDS -> {
-            Field(value, "새 금지어") { value = it }
+            Text("회원의 금칙어 신청은 신고 접수 내역에서 처리할 수 있습니다.")
+            Field(value, "새 금칙어") { value = it.take(100) }
             Strip {
-                mapOf("LOW" to "낮음", "MIDDLE" to "보통", "HIGH" to "높음").forEach { (risk, text) ->
-                    Action("등록 · $text", value.isNotBlank()) {
+                WordRisk.entries.forEach { risk ->
+                    val text = risk.label
+                    Action("등록 · $text", validRequestedWord(value)) {
                         val word = value.trim()
-                        confirm(Confirmation("‘$word’을 위험도 $text 금지어로 등록할까요?") {
-                            authorizedPost("/api/admin/forbidden/word/save", mapOf("word" to word, "risk" to risk, "status" to "APPROVAL"))
+                        confirm(Confirmation("‘$word’을 위험도 $text 금칙어로 등록할까요?") {
+                            authorizedPost("/api/admin/forbidden/word/save", mapOf("word" to word, "risk" to risk.name, "status" to "APPROVAL"))
                         })
                     }
                 }
@@ -70,7 +73,7 @@ internal fun AdminTools(section: Section, page: AdminPage, confirm: (Confirmatio
 internal fun AdminActions(
     api: KwanwooApi, query: AdminQuery, row: JsonObject, page: AdminPage, label: String,
     panel: RemotePanel, unauthorized: () -> Unit, go: (AdminQuery) -> Unit,
-    source: (String) -> Unit, external: (String) -> Unit, confirm: (Confirmation) -> Unit,
+    source: (String) -> Unit, confirm: (Confirmation) -> Unit,
 ) {
     val id = row.num("id")
     var editing by remember { mutableStateOf(false) }
@@ -103,13 +106,25 @@ internal fun AdminActions(
                 Action(title) { ask(title) { authorizedRequest("/api/admin/appeal/$id/$code", HttpMethod.Patch) } }
             }
         }
-        REPORT, REVIEWING -> if (id > 0) {
+        REPORT, REVIEWING -> if (id > 0 && row.str("status") in setOf("PENDING", "REVIEWING")) {
             if (row.str("targetType") == "BOARD" && row.num("targetId") > 0) {
                 Action("게시글 보기") { source("/board/view?id=${row.num("targetId")}") }
             }
-            editor("신고 처리")
-            if (editing) {
-                Field(note, "검토 메모") { note = it.take(2000) }
+            val wordRequest = row.str("targetType") == "FORBIDDEN_WORD"
+            editor(if (wordRequest) "금칙어 신청 처리" else "신고 처리")
+            if (editing) Field(note, "검토 메모") { note = it.take(2000) }
+            if (editing && wordRequest) {
+                val word = row.str("targetId")
+                Text("신청 단어 · $word")
+                Strip {
+                    WordReview.entries.forEach { review ->
+                        Action(review.label, word.isNotBlank()) {
+                            val memo = note
+                            ask("‘$word’ 금칙어 신청 ${review.label}") { reviewRequestedWord(id, review, memo) }
+                        }
+                    }
+                }
+            } else if (editing) {
                 var until by remember { mutableStateOf("") }
                 Field(until, "임시 정지 종료 시각 (YYYY-MM-DD HH:MM)") { until = it }
                 Strip {
@@ -153,7 +168,7 @@ internal fun AdminActions(
                 }
             }
         }
-        PROPOSALS, WORDS -> if (id > 0 && row.str("status") != "APPROVAL") Strip {
+        WORDS -> if (id > 0 && row.str("status") != "APPROVAL") Strip {
             mapOf("examine" to "검토", "approval" to "승인").forEach { (code, title) ->
                 Action(title) { ask(title) {
                     authorizedRequest("/api/admin/forbidden/word/change/$code", HttpMethod.Patch) {
@@ -165,7 +180,7 @@ internal fun AdminActions(
         FILES -> StudyFile.fromUrl(KwanwooApi.BASE_URL + "/api/admin/files/${row.str("id")}/download", FileArea.ADMIN)
             ?.let { DownloadButton(api, it, "파일 저장", unauthorized) }
         ROOMS -> Action("대화방 열기") { source("/chat/chatRoom?roomId=${row.str("roomId").encoded()}") }
-        POSTS -> if (id > 0) Action("게시글 열기") { source("/board/view?id=$id") }
+        POSTS, ALL_POSTS -> if (id > 0) Action("게시글 열기") { source("/board/view?id=$id") }
         INCIDENTS, HISTORY, LOGS -> if (id > 0) {
             val log = query.section == LOGS
             if (!log && !row.flag("acknowledged")) Action("장애 확인") { ask("확인 처리") {
@@ -182,9 +197,6 @@ internal fun AdminActions(
         DISK -> if (row.flag("directory")) Action("폴더 열기") {
             val path = (page.data.str("path") + "/" + row.str("name")).trimStart('/')
             go(AdminQuery(DISK, mapOf("root" to page.data.str("root"), "path" to path)))
-        }
-        ACTIVITY, COMMITS -> row.str("url").takeIf { it.startsWith("https://github.com/") }?.let { url ->
-            Action("GitHub에서 보기") { external(url) }
         }
         else -> Unit
     }

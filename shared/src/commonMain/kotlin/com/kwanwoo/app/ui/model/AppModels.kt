@@ -33,6 +33,10 @@ data class Post(
     val authorId: Long = 0,
     val bookmarked: Boolean = false,
     val visibility: BoardVisibility = BoardVisibility.PUBLIC,
+    val price: Long = 0,
+    val preview: String = "",
+    val locked: Boolean = false,
+    val photoCount: Int = 0,
 )
 
 data class PostComment(

@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.design.*
 import com.kwanwoo.app.feature.studio.Action
 import com.kwanwoo.app.feature.studio.Strip
@@ -27,7 +28,8 @@ internal class Confirmation(val description: String, val action: suspend Kwanwoo
 @Composable
 internal fun AdminScreen(
     api: KwanwooApi, route: com.kwanwoo.app.core.navigation.FeatureRoute.Admin, back: () -> Unit, unauthorized: () -> Unit,
-    videos: () -> Unit, operations: () -> Unit, source: (String) -> Unit, external: (String) -> Unit,
+    videos: () -> Unit, operations: () -> Unit, source: (String) -> Unit,
+    profile: (RemoteMember) -> Unit,
 ) {
     val query = route.query
     val section = query.section
@@ -67,7 +69,7 @@ internal fun AdminScreen(
                             BLOCK, WORDS, INCIDENTS, ROOMS -> AdminTools(section, page) { confirm = it }
                             else -> Unit
                         }
-                        if (page.summary.isNotEmpty()) Tile(section.title) { Details(page.summary) }
+                        if (section != ALL_POSTS && page.summary.isNotEmpty()) Tile(section.title) { Details(page.summary) }
                         if (page.key != null && page.rows.isEmpty()) Text("표시할 항목이 없습니다.", Modifier.padding(12.dp))
                     }
                     items(page.rows) { row ->
@@ -77,7 +79,12 @@ internal fun AdminScreen(
                             val label = (name ?: section.title) + row.str("id").takeIf { it.isNotEmpty() }?.let { "  #$it" }.orEmpty()
                             Tile(label) {
                                 Details(row)
-                                AdminActions(api, query, row, page, label, panel, unauthorized, ::go, source, external) { confirm = it }
+                                if (section in setOf(ALL_POSTS, PEOPLE, ONLINE, NEW) && row.str("email").isNotBlank()) {
+                                    Action(if (section == ALL_POSTS) "작성자 프로필" else "프로필 보기") {
+                                        profile(RemoteMember(email = row.str("email"), name = name.orEmpty(), profile = row.str("profile")))
+                                    }
+                                }
+                                AdminActions(api, query, row, page, label, panel, unauthorized, ::go, source) { confirm = it }
                             }
                         }
                     }
@@ -146,6 +153,7 @@ private fun Filters(query: AdminQuery, page: AdminPage, go: (AdminQuery) -> Unit
                 if (path.isNotBlank()) Action("상위 폴더") { set("path", path.substringBeforeLast('/', "")) }
             }
         }
+        REPORT, REVIEWING -> if (query.filters["reportId"] != null) Action("신고 목록") { go(AdminQuery(query.section)) }
         HISTORY -> if (query.filters["id"] != null) Action("전체 이력") { go(AdminQuery(HISTORY)) }
             else options("status", "=전체|4xx|5xx")
         REDIS -> options("target", "SERVICE=서비스|MEMO=메모", "SERVICE")
@@ -195,6 +203,7 @@ private val values = mapOf(
     "SPAM" to "스팸", "ABUSE" to "욕설", "HATE" to "혐오 표현", "SEXUAL" to "음란물", "FRAUD" to "사기",
     "PERSONAL_INFO" to "개인정보", "COPYRIGHT" to "저작권", "ETC" to "기타", "BOARD" to "게시글",
     "COMMENT" to "댓글", "MEMBER" to "회원", "CHAT_MESSAGE" to "채팅 메시지", "NONE" to "없음",
+    "FORBIDDEN_WORD" to "금칙어 신청", "REGISTER_WORD" to "금칙어 등록",
     "CONTENT_DELETE" to "콘텐츠 삭제", "WARNING" to "경고", "TEMPORARY_SUSPEND" to "임시 정지",
     "PERMANENT_BAN" to "영구 차단", "PROPOSAL" to "신청", "EXAMINE" to "검토", "APPROVAL" to "승인",
     "LOW" to "낮음", "MIDDLE" to "보통", "HIGH" to "높음", "PUBLIC" to "전체 공개", "PRIVATE" to "비공개",
@@ -204,7 +213,10 @@ private val codedFields = setOf("role", "status", "state", "reason", "targetType
 internal fun adminLines(data: JsonElement, prefix: String = "", field: String = ""): List<String> = buildList {
     when (data) {
         is JsonObject -> data.forEach { (key, value) ->
-            if (!sensitive.containsMatchIn(key)) addAll(adminLines(value, prefix + (labels[key] ?: key) + " · ", key))
+            if (!sensitive.containsMatchIn(key)) {
+                val label = if (key == "targetId" && data.str("targetType") == "FORBIDDEN_WORD") "신청 단어" else labels[key] ?: key
+                addAll(adminLines(value, prefix + label + " · ", key))
+            }
         }
         is JsonArray -> data.forEachIndexed { index, item -> addAll(adminLines(item, "$prefix${index + 1} · ")) }
         is JsonPrimitive -> data.contentOrNull?.takeIf { it.isNotBlank() }?.let {

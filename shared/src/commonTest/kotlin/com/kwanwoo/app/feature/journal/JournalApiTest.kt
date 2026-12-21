@@ -2,7 +2,6 @@ package com.kwanwoo.app.feature.journal
 
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.collectionLink
-import com.kwanwoo.app.data.BoardVisibility
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.WeekDiary
 import com.kwanwoo.app.data.WeekTodo
@@ -245,7 +244,7 @@ class JournalApiTest {
             respond("""{"diary":{"id":33,"title":"오늘"}}""", headers = jsonHeaders)
         }.use { engine ->
             val api = engine.testApi()
-            val draft = DiaryDraft(33, "오늘", "기록", BoardVisibility.PRIVATE, listOf(DiaryImage("/photos/today.png")))
+            val draft = DiaryDraft(33, "오늘", "기록", listOf(DiaryImage("/photos/today.png")))
             assertEquals(33L, api.saveDiary(draft).id)
             api.saveDiary(draft.copy(images = emptyList()))
         }

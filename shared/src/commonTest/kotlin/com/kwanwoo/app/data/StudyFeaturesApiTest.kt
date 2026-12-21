@@ -114,55 +114,6 @@ class StudyFeaturesApiTest {
     }
 
     @Test
-    fun readsServerSelectedQuoteOnlyWhenSupported() = runTest {
-        for (advertised in listOf(false, true)) {
-            var attempts = 0
-            MockEngine { request ->
-                when (request.url.encodedPath) {
-                    "/api/mobile/auth/me" -> respond(if (advertised) """{"features":["dailyQuote"]}""" else "{}", headers = jsonHeaders)
-                    "/api/mobile/daily-quote" -> {
-                        attempts++
-                        assertEquals(HttpMethod.Get, request.method)
-                        assertTrue(request.headers[HttpHeaders.Authorization]?.startsWith("Bearer ") == true)
-                        respond(
-                            """{"date":"2026-12-14","nextChangeAt":1797260400000,"text":"한 문장","author":"저자","source":"출처","url":"https://example.test/book","paraphrased":true}""",
-                            headers = jsonHeaders,
-                        )
-                    }
-                    else -> error("Unexpected request")
-                }
-            }.use { engine ->
-                val quote = engine.testApi().loadDailyQuote()
-                if (advertised) {
-                    assertEquals(DailyQuote("2026-12-14", 1797260400000L, "한 문장", "저자", "출처", "https://example.test/book", true), quote)
-                } else {
-                    assertNull(quote)
-                }
-            }
-            assertEquals(if (advertised) 1 else 0, attempts)
-        }
-    }
-
-    @Test
-    fun stopsRequestingAQuoteWhenServerRollsBack() = runTest {
-        var attempts = 0
-        MockEngine { request ->
-            when (request.url.encodedPath) {
-                "/api/mobile/auth/me" -> respond("""{"features":["dailyQuote"]}""", headers = jsonHeaders)
-                "/api/mobile/daily-quote" -> {
-                    attempts++
-                    respond("", HttpStatusCode.NotFound)
-                }
-                else -> error("Unexpected request")
-            }
-        }.use { engine ->
-            val api = engine.testApi()
-            repeat(2) { assertNull(api.loadDailyQuote()) }
-        }
-        assertEquals(1, attempts)
-    }
-
-    @Test
     fun submitsOnlyBugDetailsWithTheSignedInSession() = runTest {
         var submissions = 0
         MockEngine { request ->
@@ -311,7 +262,7 @@ class StudyFeaturesApiTest {
         MockEngine { request ->
             when (request.url.encodedPath) {
                 "/api/mobile/auth/me" -> respond("{}", headers = jsonHeaders)
-                "/board/main" -> respond("""<a href="/games">미니게임</a>""")
+                "/board/main" -> respond("""<a href="/playground">옥상 놀이터</a>""")
                 "/board/search" -> respond("", HttpStatusCode.NotFound)
                 else -> error("Unexpected path")
             }

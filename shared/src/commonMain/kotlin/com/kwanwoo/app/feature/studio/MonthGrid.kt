@@ -2,8 +2,8 @@ package com.kwanwoo.app.feature.studio
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import com.kwanwoo.app.feature.organizer.Entry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -55,6 +55,70 @@ internal fun MonthGrid(month: String, counts: Map<String, Int>, selection: Strin
                     }
                 }
             }
+        }
+    }
+}
+
+private val recordTypes = setOf("게시글", "일기", "완료", "그룹 완료")
+
+internal fun firstScheduleDay(month: String, today: String, entries: List<Entry>): String = when {
+    today.startsWith(month) -> today
+    else -> entries.firstOrNull { it.kind !in recordTypes }?.day ?: entries.firstOrNull()?.day ?: "$month-01"
+}
+
+@Composable
+internal fun DayAgenda(entries: List<Entry>, all: Boolean, open: (String) -> Unit) {
+    val (records, plans) = entries.partition { it.kind in recordTypes }
+    var expanded by remember(all) { mutableStateOf(all) }
+    @Composable fun AgendaRow(entry: Entry) {
+        val text = entry.kind + " · " + entry.title
+        val target = entry.link
+        if (target.isNullOrBlank()) Text(text) else TextButton({ open(target) }) { Text(text) }
+    }
+    if (entries.isEmpty()) Text("예정된 일정이 없어요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    plans.sortedBy { it.kind != "약속" && it.kind != "모임" }.forEach { AgendaRow(it) }
+    if (records.isNotEmpty()) {
+        TextButton({ expanded = !expanded }) {
+            Text("완료한 일과 기록 ${records.size}건 " + if (expanded) "▴" else "▾")
+        }
+        if (expanded) records.forEach { AgendaRow(it) }
+    }
+}
+
+@Composable
+internal fun MonthControls(offset: Int, move: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton({ move(offset - 1) }, enabled = offset > -1199) { Text("이전 달") }
+        TextButton({ move(0) }) { Text("오늘") }
+        TextButton({ move(offset + 1) }, enabled = offset < 1199) { Text("다음 달") }
+    }
+}
+
+@Composable
+internal fun MonthAgenda(
+    month: String, today: String, entries: List<Entry>, selected: String?, select: (String) -> Unit,
+    open: (String) -> Unit, add: (String) -> Unit,
+) {
+    val days = entries.groupBy { it.day }
+    val initial = firstScheduleDay(month, today, entries)
+    val day = selected ?: initial
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("${month.take(4)}년 ${month.takeLast(2).toInt()}월", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        TextButton({ select(if (day.isEmpty()) initial else "") }) {
+            Text(if (day.isEmpty()) "날짜별 보기" else "한 달 전체")
+        }
+    }
+    MonthGrid(month, days.mapValues { it.value.size }, day, select)
+    if (day.isBlank() && days.isEmpty()) Text("등록된 일정이 없어요.")
+    val visible = if (day.isBlank()) days else mapOf(day to days[day].orEmpty())
+    visible.forEach { (date, list) ->
+        key(date) {
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(date, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (day.isNotBlank() && date.take(4).toInt() in 1900..2100) TextButton({ add(date) }) { Text("+ 할 일") }
+            }
+            DayAgenda(list, day.isBlank(), open)
         }
     }
 }

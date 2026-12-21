@@ -1,71 +1,78 @@
 package com.kwanwoo.app.feature.studio
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.TextFieldValue
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.feature.organizer.MeetingPolls
+import com.kwanwoo.app.ui.RemotePanel
 import kotlinx.serialization.json.*
 
-private enum class RoomSection(val label: String) {
-    TASKS("할 일"), MEETINGS("모임"), RESOURCES("자료함"), MANAGE("공지 · 고정 · 권한")
-}
-
 @Composable
-internal fun Studio.Rooms(initial: String, target: String) {
-    var room by remember { mutableStateOf(initial) }
-    Load("/rooms") { rooms ->
+internal fun Studio.Rooms(route: FeatureRoute.Studio, organizer: RemotePanel?) {
+    Load("/rooms", allowEmpty = true) { rooms ->
         val choices = rooms.jsonArray.map { it.jsonObject }
-        Strip {
-            choices.forEach { r ->
-                FilterChip(room == r.str("id"), { room = r.str("id") }, { Text(r.str("name")) })
+        if (choices.isEmpty()) {
+            Text("참여 중인 채팅방이 없어요.")
+            return@Load
+        }
+        val room = route.selectedRoom ?: choices.first().str("id")
+        val selected = choices.firstOrNull { it.str("id") == room }
+        SideEffect { if (route.selectedRoom == null) route.selectedRoom = room }
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton({ expanded = true }, enabled = !busy && organizer?.busy != true) {
+                Text((selected?.str("name") ?: "채팅방 선택") + " ▾")
+            }
+            DropdownMenu(expanded, { expanded = false }) {
+                choices.forEach { item ->
+                    DropdownMenuItem(text = { Text(item.str("name")) }, onClick = {
+                        expanded = false
+                        route.selectedRoom = item.str("id")
+                    })
+                }
             }
         }
-        if (room.isBlank()) Text("참여 중인 채팅방을 선택하세요.")
-        else if (choices.none { it.str("id") == room }) Text("더 이상 참여 중인 방이 아닙니다. 다른 방을 선택해 주세요.")
-        else key(room) { Room(room, target.takeIf { room == initial }.orEmpty()) }
+        if (selected == null) Text("더 이상 참여 중인 방이 아닙니다. 다른 방을 선택해 주세요.")
+        else key(room) {
+            if (route.tab == StudioTab.ROOMS) organizer?.MeetingPolls(room, ::refresh)
+            Room(room, route.tab, route.target.takeIf { room == route.room }.orEmpty())
+        }
     }
 }
 
 @Composable
-private fun Studio.Room(room: String, target: String) {
+private fun Studio.Room(room: String, section: StudioTab, target: String) {
     val path = "/rooms/" + room.encoded()
     val meetingId = target.substringAfter("MEETING/", "").toLongOrNull()
-    var section by remember {
-        mutableStateOf(when {
-            target == "RESOURCES" -> RoomSection.RESOURCES
-            meetingId != null -> RoomSection.MEETINGS
-            else -> RoomSection.TASKS
-        })
-    }
-    Strip {
-        RoomSection.entries.forEach {
-            FilterChip(section == it, { section = it }, { Text(it.label) })
-        }
-    }
-    if (section == RoomSection.RESOURCES) {
+    if (section == StudioTab.ROOM_FILES) {
         Resources(room)
         return
     }
     Load(path) { result ->
         val data = result.jsonObject
         when (section) {
-            RoomSection.MANAGE -> ManageRoom(room, path, data)
-            RoomSection.TASKS -> {
+            StudioTab.ROOM_MANAGE -> ManageRoom(room, path, data)
+            StudioTab.ROOM_TASKS -> {
                 val tasks = data.list("tasks")
                 val selected = tasks.firstOrNull { target == "TASK/" + it.str("id") }
                 if (target.startsWith("TASK/") && selected == null) Text("해당 할 일이 없습니다.")
                 if (selected != null) Task(room, data, selected, "배정된 할 일 · ")
-                Tile("그룹 할 일 배정") { TaskEditor(room, data) }
+                var adding by remember { mutableStateOf(false) }
+                if (adding) {
+                    Tile("그룹 할 일 배정") { TaskEditor(room, data) { adding = false } }
+                } else Action("새 그룹 할 일", !busy) { adding = true }
                 tasks.filter { it != selected }.forEach { task ->
                     key(task.num("id")) { Task(room, data, task) }
                 }
             }
-            RoomSection.MEETINGS -> {
+            StudioTab.ROOMS -> {
                 var page by remember { mutableIntStateOf(0) }
                 if (meetingId != null && page == 0) Load("$path/meetings/$meetingId") {
-                    Meeting(room, data, it.jsonObject)
+                    Meeting(room, data, it.jsonObject, initialOpen = true)
                 }
                 Load("$path/meetings?page=$page", allowEmpty = true) { list ->
                     val cards = list.jsonArray.map { it.jsonObject }
@@ -76,7 +83,7 @@ private fun Studio.Room(room: String, target: String) {
                     PageControls(page, cards.size == 10) { page = it }
                 }
             }
-            RoomSection.RESOURCES -> Unit
+            else -> Unit
         }
     }
 }
@@ -135,14 +142,21 @@ internal fun MemberPicker(members: List<JsonObject>, selected: Long, select: (Lo
 private val answers = mapOf("YES" to "참석", "NO" to "불참", "MAYBE" to "미정")
 
 @Composable
-private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject) {
+private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, initialOpen: Boolean = false) {
     val id = card.num("id")
     val path = "/rooms/${room.encoded()}/meetings/$id"
     val manager = card.flag("manager")
     Tile(card.str("title")) {
         val time = card.str("at").shortDate()
-        Text("$time · 한국 시간")
         val replies = card.list("replies")
+        val mine = replies.firstOrNull { it.flag("mine") }?.str("answer")
+        var editing by remember(id) { mutableStateOf(false) }
+        var expanded by remember(id) { mutableStateOf(initialOpen) }
+        Text("$time · 한국 시간 · " + (mine?.let { answers[it] } ?: "응답 전"))
+        if (!editing) TextButton({ expanded = !expanded }) {
+            Text(if (expanded) "접기" else "참석 · 회의록 보기")
+        }
+        if (!expanded) return@Tile
         if (replies.isNotEmpty()) Text(replies.joinToString(" · ") { it.str("name") + " " + (answers[it.str("answer")] ?: "미응답") })
         Strip {
             answers.forEach { (answer, label) ->
@@ -150,7 +164,6 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject) {
                     { change("$path/attendance?answer=$answer") }, { Text(label) }, enabled = !busy)
             }
         }
-        var editing by remember { mutableStateOf(false) }
         if (!editing) {
             Text(card.str("notes").ifBlank { "등록된 회의록이 없어요." })
             Action(if (manager) "회의록 · 시간 편집" else "회의록 편집") { editing = true }
@@ -196,6 +209,9 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject) {
             }
         }
         if (manager && card.flag("repeatable")) {
+            var repeating by remember { mutableStateOf(false) }
+            TextButton({ repeating = !repeating }) { Text(if (repeating) "반복 설정 접기" else "매주 반복") }
+            if (!repeating) return@Tile
             var weeks by remember { mutableStateOf("1") }
             Input("매주 같은 시각에 추가할 횟수 (1~12)", weeks) { weeks = it.filter(Char::isDigit).take(2) }
             ConfirmAction("반복 추가", "매주 같은 시각에 모임을 ${weeks}회 추가할까요?",

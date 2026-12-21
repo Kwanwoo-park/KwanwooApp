@@ -309,23 +309,11 @@ private struct Bubble: View {
                             Text(message.author).foregroundStyle(.secondary).font(.caption.weight(.medium))
                         }
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let reference = message.replyToId { quote(reference) }
-                        if let post = message.sharedBoardId {
-                            SharedPost(conversation: conversation, id: post)
-                        } else if !message.photos.isEmpty {
-                            PhotoGrid(paths: message.photos)
-                        } else {
-                            Text(verbatim: message.text)
-                                .font(.system(size: 14)).lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .foregroundStyle(mine ? .white : Color.primary)
-                    .padding(.horizontal, 13).padding(.vertical, 10)
-                    .background(mine ? Color.brand : Color.primary.opacity(0.065),
-                                in: RoundedRectangle(cornerRadius: 15))
-                    .contextMenu { menu }
+                    bubbleContent
+                        .foregroundStyle(mine ? .white : Color.primary)
+                        .background(mine ? Color.brand : Color.primary.opacity(0.065),
+                                    in: RoundedRectangle(cornerRadius: 15))
+                        .contextMenu { menu }
                     if let reactions = conversation.reactions[message.id], !reactions.counts.isEmpty {
                         Button { present(MessageSelection(message: message, action: .react)) } label: {
                             Text(Reactions.choices.compactMap { emoji in
@@ -338,6 +326,33 @@ private struct Bubble: View {
                 }
                 if !mine { controls; Spacer(minLength: 12) }
             }
+        }
+    }
+
+    @ViewBuilder private var bubbleContent: some View {
+        let web = ChatWebText(message.text, enabled: message.type == "TALK" && !message.moderated && message.sharedBoardId == nil)
+        let insets = EdgeInsets(top: 10, leading: 13, bottom: 10, trailing: 13)
+        if let destination = web.onlyURL, message.replyToId == nil {
+            Link(destination: destination) {
+                Text(verbatim: message.text).underline()
+                    .font(.system(size: 14)).lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(insets).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                if let reference = message.replyToId { quote(reference) }
+                if let post = message.sharedBoardId {
+                    SharedPost(conversation: conversation, id: post)
+                } else if !message.photos.isEmpty {
+                    PhotoGrid(paths: message.photos)
+                } else {
+                    Text(web.content)
+                        .tint(mine ? .white : Color.accentColor)
+                        .font(.system(size: 14)).lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(insets)
         }
     }
 

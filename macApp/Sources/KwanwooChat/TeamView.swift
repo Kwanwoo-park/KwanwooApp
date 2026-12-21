@@ -83,22 +83,34 @@ struct TeamView: View {
         Group {
             if list.isEmpty && !work.busy { Text("일정 투표를 마친 뒤 약속을 확정하면 여기에 표시됩니다.").foregroundStyle(.secondary) }
             ForEach(list) { meeting in
-                meetingRow(meeting)
-                ForEach((info?.tasks ?? []).filter { $0.meetingId == meeting.id }) { task in taskRow(task) }
+                DisclosureGroup {
+                    meetingRow(meeting)
+                    ForEach((info?.tasks ?? []).filter { $0.meetingId == meeting.id }) { task in taskRow(task) }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(meeting.title).font(.headline)
+                            Text(meeting.at.shortStamp + " (한국 시각)").foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        let mine = meeting.replies.first { $0.mine }?.answer
+                        Text(mine.flatMap { answers[$0] } ?? "응답 전").foregroundStyle(.secondary)
+                    }
+                }
                 Divider()
             }
-            HStack {
-                Button("이전") { loadPage(page - 1) }.disabled(page == 0)
-                Text("\(page + 1)페이지").foregroundStyle(.secondary)
-                Button("다음") { loadPage(page + 1) }.disabled(!more)
+            if page > 0 || more {
+                HStack {
+                    Button("이전") { loadPage(page - 1) }.disabled(page == 0)
+                    Text("\(page + 1)페이지").foregroundStyle(.secondary)
+                    Button("다음") { loadPage(page + 1) }.disabled(!more)
+                }
             }
         }
     }
 
     private func meetingRow(_ meeting: Meeting) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(meeting.title).font(.headline)
-            Text(meeting.at.shortStamp + " (한국 시각)").foregroundStyle(.secondary)
             let mine = meeting.replies.first { $0.mine }?.answer
             HStack {
                 ForEach(["YES","NO","MAYBE"], id: \.self) { answer in

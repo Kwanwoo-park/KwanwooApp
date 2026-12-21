@@ -62,7 +62,6 @@ fun LoginScreen(
     onAppeal: () -> Unit,
     onDemo: () -> Unit,
     onPortfolio: () -> Unit,
-    onGames: () -> Unit,
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -157,7 +156,6 @@ fun LoginScreen(
                         TextButton(onClick = onPortfolio, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("포트폴리오") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onGames, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("미니게임") }
                         TextButton(
                             onClick = { onRooftopLogin(true) },
                             enabled = !isLoading && !rooftopLogin,

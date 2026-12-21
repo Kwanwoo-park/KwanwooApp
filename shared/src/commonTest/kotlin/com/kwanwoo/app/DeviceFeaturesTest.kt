@@ -24,7 +24,7 @@ class DeviceFeaturesTest {
         assertFalse(needsLock(LockMode.MEMO, Screen.Account, null))
         assertFalse(needsLock(LockMode.OFF, Screen.Memos, null))
         assertTrue(needsLock(LockMode.MEMO, Screen.Profile, FeatureRoute.Studio(StudioTab.NOTES)))
-        for (feature in listOf(FeatureRoute.Organizer(), FeatureRoute.Admin(), FeatureRoute.Videos(admin = true))) {
+        for (feature in listOf(FeatureRoute.Studio(StudioTab.TRASH), FeatureRoute.Admin(), FeatureRoute.Videos(admin = true))) {
             assertTrue(needsLock(LockMode.MEMO, Screen.Profile, feature))
             assertFalse(feature.guestAccessible())
         }

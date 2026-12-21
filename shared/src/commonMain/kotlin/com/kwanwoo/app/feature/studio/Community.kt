@@ -5,7 +5,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import com.kwanwoo.app.feature.board.PostImage
+import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.network.absoluteServerUrl
 import kotlinx.serialization.json.*
@@ -43,8 +44,13 @@ import kotlinx.serialization.json.*
         change(path, data = data)
     }
     Tile(state) {
+        val price = p.str("price").toLongOrNull() ?: 0L
+        if (price > 0) Text("유료 글 · ${price.groupedDigits()}원 · ${p.str("preview")}")
         Strip {
-            p["photos"]?.jsonArray?.forEach { AsyncImage(it.jsonPrimitive.content.absoluteServerUrl(), "게시글 사진", Modifier.size(90.dp)) }
+            p["photos"]?.jsonArray?.forEach {
+                PostImage(api, p.str("id").toLongOrNull() ?: 0L, price > 0, it.jsonPrimitive.content.absoluteServerUrl(),
+                    "게시글 사진", Modifier.size(90.dp))
+            }
         }
         if (trash) {
             Text(content)
