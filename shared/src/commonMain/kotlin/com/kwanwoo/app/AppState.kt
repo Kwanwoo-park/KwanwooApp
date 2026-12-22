@@ -342,10 +342,6 @@ internal class AppState(
                 }
                 navigation.openAccountHistory(account.account, account.name)
             }
-            NotificationDestination.Operations -> {
-                if (currentMember?.role != "ADMIN") return false
-                features.add(FeatureRoute.Studio(StudioTab.OPS))
-            }
             is NotificationDestination.Admin -> {
                 if (currentMember?.role != "ADMIN") return false
                 features.add(FeatureRoute.Admin(destination.path))

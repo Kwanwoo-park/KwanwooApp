@@ -26,6 +26,7 @@ import com.kwanwoo.app.design.FeaturePage
 import com.kwanwoo.app.feature.account.AccountScreen
 import com.kwanwoo.app.feature.account.TransactionScreen
 import com.kwanwoo.app.feature.board.FeedScreen
+import com.kwanwoo.app.feature.board.SearchScreen
 import com.kwanwoo.app.feature.board.WriteScreen
 import com.kwanwoo.app.feature.chat.ChatListScreen
 import com.kwanwoo.app.feature.chat.ChatMessageLinks
@@ -34,7 +35,6 @@ import com.kwanwoo.app.feature.chat.VoiceCall
 import com.kwanwoo.app.feature.chat.rememberShareLink
 import com.kwanwoo.app.feature.hub.HubCard
 import com.kwanwoo.app.feature.hub.HubItem
-import com.kwanwoo.app.feature.member.MemberSearchScreen
 import com.kwanwoo.app.feature.memo.MemoScreen
 import com.kwanwoo.app.feature.memo.loadMemo
 import com.kwanwoo.app.feature.notification.AppNotifications
@@ -63,11 +63,14 @@ internal fun AppState.MainScreen(
         when (navigation.screen) {
             Screen.Feed -> Feed(padding)
             Screen.PostDetail -> navigation.postPage?.let { PostDetail(it) }
-            Screen.Search -> MemberSearchScreen(
-                contentPadding = padding,
-                onSearch = api::searchMembers,
-                onMemberClick = { member -> navigation.openMember(member) },
-            )
+            Screen.Search -> {
+                val owner = currentMember?.id
+                SearchScreen(
+                    padding, navigation.search, api, { navigation.openScreen(Screen.Feed) }, boardActions(), ::sessionExpired,
+                    onMember = { navigation.openMember(it) },
+                    openItem = { if (owner != null) openHubItem(owner, it) },
+                )
+            }
             Screen.Write -> WriteScreen(
                 contentPadding = padding,
                 api = api,
@@ -122,7 +125,11 @@ internal fun AppState.MainScreen(
             Screen.AccountTransactions -> navigation.accountHistory?.let { history ->
                 TransactionScreen(history.number, history.name, api, onBack = navigation::back, onUnauthorized = ::sessionExpired)
             }
-            Screen.Todos -> TodoScreen(api, onBack = navigation::back, onWeekReview = ::openWeekReview, onUnauthorized = ::sessionExpired, onOpenSource = ::openTodoSource, onFocus = ::openFocus)
+            Screen.Todos -> if (MobileFeature.STUDIO.key in api.serverFeatures.collectAsState().value) {
+                Workspace(remember { FeatureRoute.Studio(StudioTab.TASKS) }, navigation::back)
+            } else {
+                TodoScreen(api, navigation::back, ::openWeekReview, ::sessionExpired, ::openTodoSource)
+            }
             Screen.Memos -> {
                 val back = navigation::back
                 MemoAccess(back) { owner -> MemoScreen(api, owner, back, ::sessionExpired) }
@@ -178,13 +185,12 @@ private fun AppState.Feed(padding: PaddingValues) {
         onRefresh = { scope.launch { loadFeed() } },
         onLoadMore = { scope.launch { loadFeed(append = true) } },
         actions = boardActions(),
-        onBookReviews = { features.add(FeatureRoute.BookReviews) },
         onSavedBoards = {
             features.add(if (MobileFeature.ORGANIZER.key in supported) FeatureRoute.Studio(StudioTab.FOLDERS)
                 else FeatureRoute.SavedBoards)
         },
         onPurchases = { features.add(FeatureRoute.Purchases()) },
-        onSearch = { features.add(FeatureRoute.BoardSearch()) },
+        onSearch = { navigation.openScreen(Screen.Search) },
         rooftopCount = boards.rooftopCount,
         hub = if (owner != null && MobileFeature.HUB.key in supported) ({
             HubCard(api, owner, boards.revision, ::sessionExpired) { item -> openHubItem(owner, item) }
@@ -194,7 +200,8 @@ private fun AppState.Feed(padding: PaddingValues) {
 }
 
 private suspend fun AppState.openHubItem(owner: Long, item: HubItem) {
-    fun stillHere() = currentMember?.id == owner && features.isEmpty() && navigation.screen == Screen.Feed
+    val origin = navigation.screen
+    fun stillHere() = currentMember?.id == owner && features.isEmpty() && navigation.screen == origin
 
     when (item.type) {
         "MEETING", "TASK" -> features.add(FeatureRoute.Studio(StudioTab.ROOMS,

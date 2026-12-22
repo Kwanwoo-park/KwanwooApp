@@ -27,7 +27,7 @@ data class Post(
     val likeCount: Int,
     val commentCount: Int,
     val date: String,
-    val liked: Boolean = false,
+    val reaction: String = "",
     val profileUrl: String = "",
     val memberEmail: String = "",
     val authorId: Long = 0,
@@ -37,7 +37,9 @@ data class Post(
     val preview: String = "",
     val locked: Boolean = false,
     val photoCount: Int = 0,
-)
+) {
+    val liked: Boolean get() = reaction.isNotEmpty()
+}
 
 data class PostComment(
     val id: Long,

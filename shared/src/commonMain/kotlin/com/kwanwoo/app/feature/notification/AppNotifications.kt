@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.retryDelayMillis
+import com.kwanwoo.app.core.navigation.adminOperationsPath
 import com.kwanwoo.app.core.navigation.roomIdPattern
 import com.kwanwoo.app.core.network.secureStudyUrl
 import com.kwanwoo.app.data.KwanwooApi
@@ -209,7 +210,6 @@ internal sealed interface NotificationDestination {
     data class Collaboration(val room: String, val target: String) : NotificationDestination
     data class Chat(val roomId: String, val messageId: String? = null) : NotificationDestination
     data class Account(val number: String) : NotificationDestination
-    data object Operations : NotificationDestination
     data class Admin(val path: String) : NotificationDestination
 }
 
@@ -247,7 +247,9 @@ internal fun RemoteNotification.destination(): NotificationDestination? {
                 ?: NotificationDestination.TodoReminder
             val address = secureStudyUrl(target) ?: return null
             val path = address.encodedPath
-            if (path == "/studio" && address.fragment == "ops") return NotificationDestination.Operations
+            if (path == "/admin/operations" || path == "/studio" && address.fragment == "ops") {
+                return NotificationDestination.Admin(address.adminOperationsPath())
+            }
             val adminCase = path in setOf("/admin/report", "/admin/appeal") ||
                 path.startsWith("/admin/report/") || path.startsWith("/admin/appeal/")
             if (!adminCase) return null

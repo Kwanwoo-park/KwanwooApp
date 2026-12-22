@@ -60,20 +60,21 @@ class StudioTest {
     fun workspaceGroupsCalendarStorageAndRoomSettingsWithoutRequiringBothApis() {
         assertEquals(StudioTab.MONTH.section, StudioTab.WEEK.section)
         assertEquals(StudioTab.ROOMS.section, StudioTab.CHAT.section)
-        val archive = StudioTab.menu(false).filter { it.section == StudioSection.ARCHIVE }
-        assertEquals(listOf(StudioTab.FOLDERS, StudioTab.SAVED, StudioTab.POSTS, StudioTab.NOTES, StudioTab.TRASH), archive)
-        assertFalse(StudioTab.menu(false, organizer = false).any { it.organizer })
-        assertEquals(setOf(StudioTab.MONTH, StudioTab.CHAT, StudioTab.FOLDERS, StudioTab.TRASH, StudioTab.QUIET, StudioTab.REPORTS),
-            StudioTab.menu(false, studio = false).toSet())
+        assertEquals(listOf(StudioTab.TASKS, StudioTab.ASSIGNED, StudioTab.FOCUS),
+            StudioTab.menu().filter { it.section == StudioSection.TASKS })
+        val archive = StudioTab.menu().filter { it.section == StudioSection.ARCHIVE }
+        assertEquals(listOf(StudioTab.FOLDERS, StudioTab.COLLECTION, StudioTab.SAVED, StudioTab.POSTS, StudioTab.NOTES, StudioTab.TRASH), archive)
+        assertFalse(StudioTab.menu(organizer = false).any { it.organizer })
+        assertEquals(setOf(StudioTab.MONTH, StudioTab.CHAT, StudioTab.FOLDERS, StudioTab.COLLECTION, StudioTab.TRASH, StudioTab.QUIET, StudioTab.REPORTS),
+            StudioTab.menu(studio = false).toSet())
     }
 
     @Test
-    fun menuKeepsAdminTabsAndContextualActionsSeparate() {
-        val member = StudioTab.menu(admin = false)
-        val admin = StudioTab.menu(admin = true)
+    fun workspaceKeepsOnlyPersonalToolsAndContextualActions() {
+        val member = StudioTab.menu()
         assertEquals(StudioTab.MONTH, member.first())
-        assertEquals(listOf(StudioTab.OPS, StudioTab.ANALYTICS), admin - member.toSet())
-        assertFalse(StudioTab.REACTIONS in admin)
+        assertEquals(listOf(StudioTab.QUIET, StudioTab.REPORTS, StudioTab.MUTED, StudioTab.VIDEOS,
+            StudioTab.ROOF), member.filter { it.section == null })
         assertFalse(StudioTab.REACTIONS in member)
     }
 }

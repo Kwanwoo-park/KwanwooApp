@@ -75,7 +75,7 @@ internal fun RoofScreen(
                         } finally { saving = false }
                     }
                 }
-                Action("퀘스트 · 내 정원", run = club)
+                Action("내 활동 · 정원", run = club)
             }
             if (room.message.isNotEmpty()) {
                 TextButton({ room.message = "" }) { Text(room.message + "  ×") }
@@ -217,7 +217,7 @@ private fun Closet(room: RoofRoom) {
         }
         Text("액세서리 · 여러 개 선택 가능")
         Strip {
-            listOf("모자", "안경", "백팩", "빛 고리 · Lv.2", "시즌 왕관").forEachIndexed { i, title ->
+            listOf("모자", "안경", "백팩", "빛 고리 · Lv.2", "기념 왕관").forEachIndexed { i, title ->
                 val id = i + 1
                 val worn = look.accessories()
                 val available = when (id) { 4 -> room.progress.num("level") >= 2; 5 -> room.progress.flag("crown"); else -> true }

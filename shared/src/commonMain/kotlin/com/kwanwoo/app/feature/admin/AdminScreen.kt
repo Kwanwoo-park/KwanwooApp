@@ -1,6 +1,8 @@
 package com.kwanwoo.app.feature.admin
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -28,36 +30,51 @@ internal class Confirmation(val description: String, val action: suspend Kwanwoo
 @Composable
 internal fun AdminScreen(
     api: KwanwooApi, route: com.kwanwoo.app.core.navigation.FeatureRoute.Admin, back: () -> Unit, unauthorized: () -> Unit,
-    videos: () -> Unit, operations: () -> Unit, source: (String) -> Unit,
+    videos: () -> Unit, source: (String) -> Unit,
     profile: (RemoteMember) -> Unit,
 ) {
     val query = route.query
     val section = query.section
-    var group by remember { mutableStateOf(section.group) }
+    val group = section.group
     val panel = rememberPanel(api, unauthorized)
+    val scope = rememberCoroutineScope()
+    val operations = remember(api) { StudioPanel(api, scope, unauthorized) }
+    val available = !panel.busy && !operations.busy
     var confirm by remember { mutableStateOf<Confirmation?>(null) }
-    fun go(next: AdminQuery) { if (!panel.busy) { route.query = next; panel.message = "" } }
-    FeaturePage("서비스 관리", back, trailing = { TextButton(panel::reload) { Text("새로고침") } }) {
+    fun go(next: AdminQuery) {
+        if (!available) return
+        route.query = next
+        panel.message = ""
+        operations.message = ""
+    }
+    FeaturePage("관리자", back, trailing = {
+        TextButton(onClick = { if (section == OPS) operations.refresh() else panel.reload() }, enabled = available) {
+            Text("새로고침")
+        }
+    }) {
         Column(Modifier.padding(horizontal = 12.dp)) {
             Strip {
-                Section.entries.map { it.group }.distinct().forEach { title ->
-                    FilterChip(group == title, {
-                        if (!panel.busy) { group = title; go(AdminQuery(Section.entries.first { it.group == title })) }
-                    }, { Text(title) })
+                Section.entries.distinctBy { it.group }.forEach { first ->
+                    FilterChip(group == first.group, { go(AdminQuery(first)) }, { Text(first.group) }, enabled = available)
                 }
             }
-            Strip {
-                Section.entries.filter { it.group == group }.forEach { page ->
-                    FilterChip(page == section, { go(AdminQuery(page)) }, { Text(page.title) })
+            val pages = Section.entries.filter { it.group == group }
+            if (pages.size > 1) Strip {
+                pages.forEach { page ->
+                    FilterChip(page == section, { go(AdminQuery(page)) }, { Text(page.title) }, enabled = available)
                 }
-                if (group == "운영") {
-                    Action("추천 영상 편집", !panel.busy, videos)
-                    Action("운영 도구", !panel.busy, operations)
-                }
+                if (group == PEOPLE.group) Action("추천 영상 편집", available, videos)
             }
-            panel.Status()
+            if (section != OPS) panel.Status()
         }
-        key(query) {
+        if (section == OPS) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (operations.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (operations.message.isNotEmpty()) Text(operations.message, color = MaterialTheme.colorScheme.primary)
+                operations.Ops(query.filters["trace"].orEmpty())
+            }
+        } else key(query) {
             val state = rememberLazyListState()
             panel.Load(query, { adminPage(query) }) { page ->
                 LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(14.dp),

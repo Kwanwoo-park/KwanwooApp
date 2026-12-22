@@ -145,7 +145,7 @@ internal fun Records(room: RoofRoom) {
                 Text("다음 레벨까지 ${50 - data.num("xp") % 50} XP")
                 Text("출석 +10 XP · 오늘 첫 경기 +25 XP " + if (data.flag("daily")) "완료" else "도전 중")
             }
-            if (data.flag("crown")) Text("시즌 왕관을 착용할 수 있습니다.")
+            if (data.flag("crown")) Text("기념 왕관을 착용할 수 있습니다.")
             Action("기록 새로고침") { room.send("progress") }
         }
         Tile("속성 숙련도") {

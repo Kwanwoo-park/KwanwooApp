@@ -51,7 +51,9 @@ class NativeSessionTest {
         val base = KwanwooApi.BASE_URL
         assertNull(studyFeature("$base/games", false))
         assertTrue(FeatureRoute.Register.guestAccessible())
-        assertTrue(FeatureRoute.Portfolio.guestAccessible())
+        assertTrue(FeatureRoute.Demo.guestAccessible())
+        assertNull(studyFeature("$base/portfolio/", false))
+        assertNull(studyFeature("$base/book-reviews", true))
         assertFalse(FeatureRoute.Roof().guestAccessible())
         assertTrue(studyFeature("$base/playground", false) is FeatureRoute.Roof)
         assertNull(studyFeature("https://example.invalid/playground", false))
@@ -114,17 +116,13 @@ class NativeSessionTest {
     }
 
     @Test
-    fun downloadsRespectPagePermissions() {
-        val site = KwanwooApi.BASE_URL
-        val adminFile = "$site/api/admin/files/file_ab-123/download"
-        val pdf = "$site/api/portfolio/pdf"
+    fun downloadsAcceptOnlyAdminFileIds() {
         assertFalse(FeatureRoute.Admin().guestAccessible())
         assertNull(studyFeature("https://$studyHost.example.invalid/admin/administrator", true))
-        assertNull(StudyFile.fromUrl(adminFile, FileArea.PORTFOLIO))
-        assertTrue(requireNotNull(StudyFile.fromUrl(adminFile, FileArea.ADMIN)).admin)
-        assertNull(StudyFile.fromUrl(adminFile.replace("file_ab-123", "wrong%2Fname"), FileArea.ADMIN))
-        assertEquals(StudyFile.portfolioPdf, StudyFile.fromUrl(pdf, FileArea.PORTFOLIO))
-        assertNull(StudyFile.fromUrl("https://example.invalid/api/portfolio/pdf", FileArea.PORTFOLIO))
+        assertEquals("/api/admin/files/file_ab-123/download", AdminFile.fromId("file_ab-123")?.path)
+        assertNull(AdminFile.fromId("wrong%2Fname"))
+        assertNull(AdminFile.fromId("../file"))
+        assertNull(AdminFile.fromId("https://example.invalid/file"))
         assertEquals("study.pdf", safeDownloadName("private\\examples/study.pdf", "backup.pdf"))
         assertEquals("backup.pdf", safeDownloadName("..", "backup.pdf"))
     }
@@ -141,17 +139,34 @@ class NativeSessionTest {
     }
 
     @Test
-    fun portfolioDownloadRejectsRedirects() = runTest {
-        var requests = 0
+    fun adminDownloadRejectsRedirects() = runTest {
+        val file = requireNotNull(AdminFile.fromId("file-1"))
+        val requests = mutableListOf<String>()
         MockEngine { request ->
-            requests++
-            assertEquals("/api/portfolio/pdf", request.url.encodedPath)
-            assertNull(request.headers[HttpHeaders.Authorization])
-            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://example.invalid/file.pdf"))
+            val path = request.url.encodedPath
+            requests += path
+            assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+            when (path) {
+                "/api/mobile/auth/me" -> respond("""{"email":"admin@example.invalid","role":"ADMIN"}""", headers = jsonHeaders)
+                file.path -> respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://example.invalid/file.pdf"))
+                else -> error("Unexpected request")
+            }
         }.use { engine ->
             val api = engine.testApi()
-            assertEquals(302, assertFailsWith<ApiException> { api.downloadStudyFile(StudyFile.portfolioPdf) }.statusCode)
+            assertEquals(302, assertFailsWith<ApiException> { api.downloadAdminFile(file) }.statusCode)
         }
-        assertEquals(1, requests)
+        assertEquals(listOf("/api/mobile/auth/me", file.path), requests)
+    }
+
+    @Test
+    fun nonAdminsCannotStartDownloads() = runTest {
+        MockEngine { request ->
+            assertEquals("/api/mobile/auth/me", request.url.encodedPath)
+            respond("""{"email":"player@example.invalid","role":"USER"}""", headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            val file = requireNotNull(AdminFile.fromId("file-1"))
+            assertEquals(403, assertFailsWith<ApiException> { api.downloadAdminFile(file) }.statusCode)
+        }
     }
 }

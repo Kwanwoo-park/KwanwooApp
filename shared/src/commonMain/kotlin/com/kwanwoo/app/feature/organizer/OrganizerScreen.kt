@@ -4,7 +4,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.core.network.absoluteServerUrl
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.*
 import com.kwanwoo.app.feature.studio.Action
@@ -20,6 +24,47 @@ import com.kwanwoo.app.feature.studio.monthDistance
 import com.kwanwoo.app.feature.studio.shortDate
 import io.ktor.client.call.body
 import kotlinx.serialization.json.put
+
+@Composable
+internal fun SupportScreen(
+    api: KwanwooApi, back: () -> Unit, unauthorized: () -> Unit, navigate: (FeatureRoute) -> Unit,
+) {
+    val features by api.serverFeatures.collectAsState()
+    var history by remember { mutableStateOf(false) }
+    FeaturePage("고객센터", back) {
+        FeatureForm {
+            Tile("일반 신고") {
+                Text("게시글이나 댓글 등에서 신고할 대상을 선택해 주세요.")
+                Action("신고 내역 · 금칙어 신청") { navigate(FeatureRoute.Reports) }
+            }
+            if (MobileFeature.BUG_REPORTS.key in features || MobileFeature.ORGANIZER.key in features) {
+                Tile("버그 신고") {
+                    if (MobileFeature.BUG_REPORTS.key in features) {
+                        Action("버그 신고하기") { navigate(FeatureRoute.BugReport) }
+                    }
+                    if (MobileFeature.ORGANIZER.key in features) {
+                        Action(if (history) "신고 내역 접기" else "내 버그 신고 내역") { history = !history }
+                        if (history) with(rememberPanel(api, unauthorized)) {
+                            Status()
+                            Load("summary", { authorizedGet(ORGANIZER).body<OrganizerSummary>() }) { summary ->
+                                if (summary.reports.isEmpty()) Text("접수된 버그 신고가 없습니다.")
+                                summary.reports.forEach {
+                                    HorizontalDivider()
+                                    Text(it.title)
+                                    Text(it.state + " · " + it.updated.shortDate())
+                                    if (!it.build.isNullOrBlank()) Text("수정 버전 ${it.build}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Tile("이의제기") {
+                Action("제재·상소 내역") { navigate(FeatureRoute.AppealHistory) }
+            }
+        }
+    }
+}
 
 // Render inside the workspace. Older servers can supply the agenda without the studio API.
 @Composable
@@ -39,15 +84,6 @@ internal fun RemotePanel.OrganizerPanel(
             StudioTab.CHAT -> Rooms(summary, route.selectedRoom, { route.selectedRoom = it }, open, changed, showPolls = !studioEnabled)
             StudioTab.TRASH -> TrashItems(summary.trash, api, unauthorized)
             StudioTab.QUIET -> QuietHours(summary.quiet)
-            StudioTab.REPORTS -> {
-                if (summary.reports.isEmpty()) Text("접수된 버그 신고가 없습니다.")
-                summary.reports.forEach {
-                    Tile(it.title) {
-                        Text(it.state + " · " + it.updated.shortDate())
-                        if (!it.build.isNullOrBlank()) Text("수정 버전 ${it.build}")
-                    }
-                }
-            }
             else -> Unit
         }
     }
@@ -83,7 +119,13 @@ private fun RemotePanel.Folders(open: (String) -> Unit, bookmarkRemoved: (Long) 
             key(post.id) {
                 var target by remember(post.folder) { mutableStateOf(post.folder.orEmpty()) }
                 Tile(post.author) {
-                    TextButton({ open("/board/view?id=${post.id}") }) { Text(post.text.orEmpty().ifBlank { "게시글 열기" }) }
+                    TextButton({ open("/board/view?id=${post.id}") }) {
+                        post.thumbnailUrl?.takeIf { it.isNotBlank() }?.let {
+                            AsyncImage(it.absoluteServerUrl(), "게시글 사진", Modifier.size(72.dp), contentScale = ContentScale.Crop)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(post.text.orEmpty().ifBlank { "게시글 열기" })
+                    }
                     var editing by remember { mutableStateOf(false) }
                     if (editing) {
                         FeatureField(target, { target = it }, "폴더명 · 비우면 미분류", 40)

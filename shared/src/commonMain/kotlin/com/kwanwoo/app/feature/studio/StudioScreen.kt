@@ -13,7 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.feature.journal.CollectionScreen
 import com.kwanwoo.app.feature.organizer.OrganizerPanel
+import com.kwanwoo.app.feature.organizer.SupportScreen
+import com.kwanwoo.app.feature.todo.TodoScreen
 import com.kwanwoo.app.ui.RemotePanel
 import com.kwanwoo.app.ui.rememberPanel
 import com.kwanwoo.app.data.KwanwooApi
@@ -89,7 +92,6 @@ private fun WorkspaceTabs(tabs: List<StudioTab>, active: StudioTab, enabled: Boo
 internal fun StudioScreen(
     route: FeatureRoute.Studio,
     api: KwanwooApi,
-    admin: Boolean,
     roomsChanged: () -> Unit,
     bookmarkRemoved: (Long) -> Unit,
     back: () -> Unit,
@@ -100,14 +102,19 @@ internal fun StudioScreen(
     film: (Long, Int) -> Unit,
     roof: () -> Unit,
     watch: () -> Unit,
+    weekReview: () -> Unit,
 ) {
+    if (route.tab == StudioTab.REPORTS) {
+        SupportScreen(api, back, unauthorized, navigate)
+        return
+    }
     val scope = rememberCoroutineScope()
     val studio = remember(route) { Studio(api, scope, unauthorized, source, external, navigate, film, roof, watch) }
     val features by api.serverFeatures.collectAsState()
     val organizerEnabled = MobileFeature.ORGANIZER.key in features
     val studioEnabled = MobileFeature.STUDIO.key in features
-    val tabs = remember(admin, studioEnabled, organizerEnabled) {
-        StudioTab.menu(admin, studioEnabled, organizerEnabled)
+    val tabs = remember(studioEnabled, organizerEnabled) {
+        StudioTab.menu(studioEnabled, organizerEnabled)
     }
     val tab = when {
         route.tab in tabs || route.tab == StudioTab.REACTIONS && studioEnabled -> route.tab
@@ -119,10 +126,24 @@ internal fun StudioScreen(
     fun choose(next: StudioTab) {
         if (!available || tab == next) return
         studio.leave {
+            if (next == StudioTab.REPORTS) {
+                navigate(FeatureRoute.Studio(next))
+                return@leave
+            }
             route.tab = next
             studio.message = ""
             organizer.message = ""
         }
+    }
+    // The full editors own their own scroll container and back handling.
+    if (tab == StudioTab.TASKS) {
+        TodoScreen(api, back, weekReview, unauthorized, source, onFocus = { choose(StudioTab.FOCUS) },
+            workspaceTabs = { enabled -> WorkspaceTabs(tabs, tab, available && enabled, ::choose) })
+        return
+    }
+    if (tab == StudioTab.COLLECTION) {
+        CollectionScreen(api, external, back, unauthorized) { WorkspaceTabs(tabs, tab, available, ::choose) }
+        return
     }
     FeaturePage(
         "내 작업실",
@@ -176,9 +197,6 @@ internal fun StudioScreen(
                 if (tab == StudioTab.TRASH && studioEnabled) {
                     Action("메모 목록", available) { choose(StudioTab.NOTES) }
                 }
-                if (tab == StudioTab.FOLDERS) {
-                    TextButton({ navigate(FeatureRoute.SavedBoards) }) { Text("사진과 함께 보기") }
-                }
                 if (tab.organizer || !studioEnabled) {
                     organizer.OrganizerPanel(tab, route, api, unauthorized, source, roomsChanged,
                         { navigate(FeatureRoute.QuickTodo(it)) }, bookmarkRemoved, studioEnabled)
@@ -194,7 +212,8 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organi
         StudioTab.MONTH -> Month(route)
         StudioTab.TODAY -> Schedule(route, todayOnly = true)
         StudioTab.WEEK -> Schedule(route, todayOnly = false)
-        StudioTab.TASKS -> MyTasks()
+        StudioTab.TASKS, StudioTab.COLLECTION -> Unit
+        StudioTab.ASSIGNED -> AssignedTasks()
         StudioTab.SAVED -> Saved()
         StudioTab.FOCUS -> Focus()
         StudioTab.POSTS -> Posts()
@@ -203,10 +222,7 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organi
         StudioTab.MUTED -> Muted()
         StudioTab.REACTIONS -> Reactions(route)
         StudioTab.VIDEOS -> Videos()
-        StudioTab.PLAYLISTS -> Playlists()
         StudioTab.ROOF -> Roof()
-        StudioTab.OPS -> Ops(route.target)
-        StudioTab.ANALYTICS -> Analytics()
         StudioTab.CHAT, StudioTab.FOLDERS, StudioTab.TRASH, StudioTab.QUIET, StudioTab.REPORTS -> Unit
     }
 }

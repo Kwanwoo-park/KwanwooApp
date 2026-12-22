@@ -17,13 +17,14 @@ internal data class PostDetail(val post: Post, val previous: Long, val next: Lon
 
 internal fun BoardLoadResponse.toUiPosts(): List<Post> = boards.map { board ->
     val key = board.id.toString()
-    board.toUiPost(like[key] == true, like_count[key] ?: 0, comment_count[key] ?: 0, board.id in bookmarkedIds)
+    val mine = reaction[key] ?: if (like[key] == true) "❤️" else ""
+    board.toUiPost(mine, like_count[key] ?: 0, comment_count[key] ?: 0, board.id in bookmarkedIds)
 }
 
 internal fun BoardDetailResponse.toUiDetail(): PostDetail =
-    PostDetail(board.toUiPost(like, like_count, comment_count, bookmarked), previous, next)
+    PostDetail(board.toUiPost(reaction.ifEmpty { if (like) "❤️" else "" }, like_count, comment_count, bookmarked), previous, next)
 
-private fun RemoteBoard.toUiPost(liked: Boolean, likeCount: Long, commentCount: Long, bookmarked: Boolean): Post = Post(
+private fun RemoteBoard.toUiPost(reaction: String, likeCount: Long, commentCount: Long, bookmarked: Boolean): Post = Post(
     id = id,
     author = member.name,
     content = if (locked) "" else content,
@@ -31,7 +32,7 @@ private fun RemoteBoard.toUiPost(liked: Boolean, likeCount: Long, commentCount: 
     likeCount = likeCount.toInt(),
     commentCount = commentCount.toInt(),
     date = registerTime.replace('T', ' ').take(16),
-    liked = liked,
+    reaction = reaction,
     profileUrl = member.profile.absoluteServerUrl(),
     memberEmail = member.email,
     authorId = member.id,

@@ -72,6 +72,7 @@ data class BoardLoadResponse(
     val totalCount: Long? = null,
     val nextBefore: String? = null,
     val message: String? = null,
+    val reaction: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -86,6 +87,7 @@ data class BoardDetailResponse(
     val comment_count: Long = 0,
     val previous: Long = 0,
     val next: Long = 0,
+    val reaction: String = "",
 )
 
 @Serializable
@@ -143,6 +145,7 @@ internal data class ProfileVisibility(val visibility: String)
 data class RemoteFavorite(
     val id: Long,
     val member: RemoteMember,
+    val emoji: String = "❤️",
 )
 
 @Serializable

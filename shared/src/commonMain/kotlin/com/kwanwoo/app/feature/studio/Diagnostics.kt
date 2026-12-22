@@ -12,7 +12,7 @@ private val queueLabels = mapOf("CHAT" to "예약 메시지", "POST" to "예약 
     "RSVP" to "미응답 알림", "TASK" to "그룹 기한 알림", "TODO" to "개인 알림")
 
 @Composable
-internal fun Studio.WorkReview() {
+internal fun StudioPanel.WorkReview() {
     Load("/admin/review") { result ->
         val data = result.jsonObject
         val waiting = data.list("waiting")
@@ -60,7 +60,7 @@ internal fun koreanTime(epoch: Long) = (Instant.fromEpochMilliseconds(epoch) + 9
 private fun jobTime(utc: String) = runCatching { koreanTime(Instant.parse(utc).toEpochMilliseconds()) }.getOrDefault("—")
 
 @Composable
-internal fun Studio.Jobs() {
+internal fun StudioPanel.Jobs() {
     Text("서버 기동 이후의 실행 내역 · 한국 시간")
     Load("/admin/jobs") { result ->
         result.jsonArray.forEach {
@@ -93,7 +93,7 @@ internal fun Studio.Jobs() {
 }
 
 @Composable
-internal fun Studio.Traces(initial: String) {
+internal fun StudioPanel.Traces(initial: String) {
     var id by remember { mutableStateOf(initial.takeIf(traceFormat::matches).orEmpty()) }
     var query by remember { mutableStateOf(id) }
     Input("요청 ID · X-Study-Request", id) { id = it.trim().take(36) }

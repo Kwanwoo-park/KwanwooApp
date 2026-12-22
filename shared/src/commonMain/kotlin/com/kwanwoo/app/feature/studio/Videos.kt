@@ -36,7 +36,7 @@ internal fun sharedVideo(body: String): Pair<Long, Int>? {
     var page by remember(mode, query, category) { mutableIntStateOf(0) }
     var selected by remember { mutableLongStateOf(0) }
     Strip {
-        mapOf("latest" to "최신","popular" to "인기","resume" to "이어서 보기","liked" to "좋아요","history" to "기록").forEach { (key,value) ->
+        mapOf("latest" to "최신","resume" to "이어서 보기","history" to "기록").forEach { (key,value) ->
             FilterChip(mode == key, { mode = key }, { Text(value) })
         }
     }
@@ -72,8 +72,7 @@ internal fun sharedVideo(body: String): Pair<Long, Int>? {
                     if (total > 0) LinearProgressIndicator({ v.num("elapsed").toFloat()/total }, Modifier.fillMaxWidth(), color = androidx.compose.ui.graphics.Color(0xffe84649))
                     Strip {
                         Action("▶ 재생") { film(id, if (v.flag("finished")) 0 else v.num("elapsed").toInt()) }
-                        Action((if (v.flag("liked")) "♥ " else "♡ ") + v.num("likes")) { change("/videos/$id/like?liked=" + !v.flag("liked")) }
-                        Action(if (selected == id) "닫기" else "장면 기록 · 댓글 · 공유") { selected = if (selected == id) 0 else id }
+                        Action(if (selected == id) "닫기" else "장면 기록 · 공유") { selected = if (selected == id) 0 else id }
                         if (mode=="history") Action("기록 삭제") { change("/videos/history?id=$id", "DELETE") }
                     }
                     if (selected == id) {
@@ -84,54 +83,5 @@ internal fun sharedVideo(body: String): Pair<Long, Int>? {
             }
         }
         if (result.jsonArray.size == 24) Action("다음") { page++ }
-    }
-}
-
-internal fun JsonObject.tracks() = getValue("tracks").jsonArray.map { it.jsonPrimitive.long }
-
-private fun Studio.saveList(item: JsonObject, tracks: List<Long>) {
-    change("/playlists","POST",buildJsonObject {
-        put("id",item.num("id"));put("title",item.str("title"))
-        putJsonArray("tracks") { tracks.forEach { add(it) } }
-    })
-}
-
-@Composable internal fun Studio.Playlists() {
-    var input by remember { mutableStateOf("") }
-    var open by remember { mutableLongStateOf(0) }
-    Input("새 재생목록", input) { input=it.take(60) }
-    Action("목록 만들기",input.isNotBlank()) {
-        change("/playlists","POST",buildJsonObject {put("title",input);putJsonArray("tracks"){} }) { input="" }
-    }
-    Load("/playlists") { lists ->
-        lists.jsonArray.forEach { p ->
-            val item = p.jsonObject
-            val tracks=item.tracks()
-            val id=item.num("id")
-            Tile(item.str("title")) {
-                Strip {
-                    Action("${tracks.size}개 · 보기") { open=id }
-                    ConfirmAction("목록 삭제", "이 재생목록을 삭제할까요?", !busy) { change("/playlists/$id","DELETE") }
-                }
-                if(open==id && tracks.isNotEmpty()) Load("/videos?ids="+tracks.joinToString(",")) { result ->
-                    val names=result.jsonArray.associate { it.jsonObject.num("id") to it.jsonObject.str("title") }
-                    tracks.forEachIndexed { i, track ->
-                        Text(names[track]?:"삭제된 영상")
-                        Strip {
-                            Action("재생",track in names) { film(track,0) }
-                            fun reorder(j:Int) {
-                                val moved=tracks.toMutableList()
-                                moved.removeAt(i)
-                                moved.add(j,track)
-                                saveList(item,moved)
-                            }
-                            Action("위",i>0) { reorder(i-1) }
-                            Action("아래",i<tracks.lastIndex) { reorder(i+1) }
-                            Action("빼기") { saveList(item,tracks-track) }
-                        }
-                    }
-                }
-            }
-        }
     }
 }

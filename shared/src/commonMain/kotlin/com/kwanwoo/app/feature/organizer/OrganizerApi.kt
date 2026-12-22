@@ -18,7 +18,10 @@ import kotlin.time.Instant
 @Serializable internal class OrganizerSummary(
     val quiet: Quiet, val trash: List<Trash>, val pending: List<Pending>, val reports: List<Report>, val today: String,
 )
-@Serializable internal class SavedPost(val id: Long, val author: String, val text: String? = null, val folder: String? = null)
+@Serializable internal class SavedPost(
+    val id: Long, val author: String, val text: String? = null, val folder: String? = null,
+    val thumbnailUrl: String? = null,
+)
 @Serializable internal class Entry(val day: String, val kind: String, val title: String, val link: String? = null)
 @Serializable internal class Notice(val id: String, val text: String)
 @Serializable internal class RoomPlan(val messages: List<Notice>, val polls: List<ChatPoll>, val canConfirm: List<Long>)

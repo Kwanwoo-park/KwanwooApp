@@ -35,11 +35,9 @@ internal class AppNavigation {
     private var postBeforeChat: PostPageState? = null
     private var chatReturn = emptyList<FeatureRoute>()
 
+    val search = BoardSearchState()
     val boardSearch: BoardSearchState?
-        get() {
-            val routes = features + postPage?.returnFeatures.orEmpty() + memberProfile?.returnFeatures.orEmpty() + chatReturn
-            return routes.filterIsInstance<FeatureRoute.BoardSearch>().firstOrNull()?.state
-        }
+        get() = search.takeIf { screen == Screen.Search || backScreen == Screen.Search }
 
     val backScreen: Screen?
         get() = when (screen) {
@@ -183,6 +181,7 @@ internal class AppNavigation {
     }
 
     fun clearSession() {
+        search.reset()
         features.removeAll { !it.guestAccessible() }
         postSheet = null
         postPage = null
@@ -199,7 +198,6 @@ internal class AppNavigation {
 internal sealed interface FeatureRoute {
     data class Diary(val id: Long? = null) : FeatureRoute
     data object Collection : FeatureRoute
-    data object BookReviews : FeatureRoute
     class Week : FeatureRoute {
         var offset by mutableIntStateOf(0)
     }
@@ -208,7 +206,6 @@ internal sealed interface FeatureRoute {
         var page by mutableStateOf(initial)
     }
     class BoardPayment(val postId: Long? = null) : FeatureRoute
-    class BoardSearch(val state: BoardSearchState = BoardSearchState()) : FeatureRoute
     data class Follow(val member: RemoteMember, val type: FollowListType) : FeatureRoute
     data object Reports : FeatureRoute
     data class SavedMemo(val memo: com.kwanwoo.app.feature.memo.RemoteMemo) : FeatureRoute
@@ -217,6 +214,7 @@ internal sealed interface FeatureRoute {
         val room: String = "",
         val target: String = "",
         val author: Long = 0,
+        val review: Boolean = false,
     ) : FeatureRoute {
         var tab by mutableStateOf(initial.forTarget(target))
         var selectedRoom by mutableStateOf(room.ifBlank { null })
@@ -261,7 +259,6 @@ internal sealed interface FeatureRoute {
         }
     }
     data object Register : FeatureRoute
-    data object Portfolio : FeatureRoute
     data object Demo : FeatureRoute
     class WidgetTodos(val due: TodoDueFilter) : FeatureRoute
     data class SharedMemo(val share: IncomingShare) : FeatureRoute
@@ -276,7 +273,7 @@ internal sealed interface FeatureRoute {
 }
 
 internal fun FeatureRoute.guestAccessible(): Boolean =
-    this == FeatureRoute.Register || this == FeatureRoute.Portfolio ||
+    this == FeatureRoute.Register ||
         this == FeatureRoute.Appeal || this == FeatureRoute.Recover || this == FeatureRoute.Demo
 
 internal fun FeatureRoute?.allowsCallPrompt(): Boolean =

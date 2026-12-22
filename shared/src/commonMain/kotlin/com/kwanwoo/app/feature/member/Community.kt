@@ -52,7 +52,7 @@ import com.kwanwoo.app.feature.auth.verificationTime
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
 
-internal class FollowListEntry(val member: RemoteMember, following: Boolean) {
+internal class FollowListEntry(val member: RemoteMember, following: Boolean, val emoji: String = "") {
     var following by mutableStateOf(following)
         private set
     var working by mutableStateOf(false)

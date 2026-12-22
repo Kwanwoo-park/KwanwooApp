@@ -68,10 +68,10 @@ internal fun FavoriteBottomSheet(
         try {
             val result = api.loadFavorites(postId)
             members = result.list.map { favorite ->
-                FollowListEntry(favorite.member, result.following[favorite.id.toString()] == true)
+                FollowListEntry(favorite.member, result.following[favorite.id.toString()] == true, favorite.emoji)
             }
         } catch (exception: Exception) {
-            errorMessage = exception.requestError("좋아요 목록을 불러오지 못했습니다", onUnauthorized)
+            errorMessage = exception.requestError("반응 목록을 불러오지 못했습니다", onUnauthorized)
         } finally {
             isLoading = false
         }
@@ -80,8 +80,8 @@ internal fun FavoriteBottomSheet(
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.65f)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("좋아요", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "좋아요 닫기") }
+                Text("반응", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "반응 닫기") }
             }
             HorizontalDivider()
             when {
@@ -93,7 +93,7 @@ internal fun FavoriteBottomSheet(
                     contentAlignment = Alignment.Center,
                 ) { Column(horizontalAlignment = Alignment.CenterHorizontally) { FeatureError(errorMessage) { retry++ } } }
                 members.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("아직 좋아요를 누른 회원이 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("아직 반응을 남긴 회원이 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(members, key = { it.member.email }) { favorite ->
@@ -113,7 +113,7 @@ internal fun FavoriteBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Avatar(member.name, Modifier.size(46.dp), imageUrl = member.profile)
-                                Text(member.name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
+                                Text("${favorite.emoji} ${member.name}", fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
                             }
                             if (member.email.isNotBlank() && member.email != viewerEmail) {
                                 FollowToggle(favorite) {

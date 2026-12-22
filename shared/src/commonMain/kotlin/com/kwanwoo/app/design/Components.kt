@@ -108,7 +108,7 @@ internal fun SettingsDialog(
     onVisibilityChange: (Boolean) -> Unit,
     audioSettings: @Composable () -> Unit,
     deviceSettings: @Composable () -> Unit,
-    onBugReport: (() -> Unit)?,
+    onSupport: () -> Unit,
     onPassword: () -> Unit,
     onAdmin: (() -> Unit)?,
     onWithdrawal: () -> Unit,
@@ -128,8 +128,8 @@ internal fun SettingsDialog(
                     IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "닫기") }
                 }
                 HorizontalDivider()
-                if (onBugReport != null) SettingsLink("버그 신고", onBugReport)
-                if (onAdmin != null) SettingsLink("관리자 페이지", onAdmin)
+                SettingsLink("고객센터", onSupport)
+                if (onAdmin != null) SettingsLink("관리자", onAdmin)
                 SettingsLink("비밀번호 변경", onPassword, enabled = profilePublic != null)
                 HorizontalDivider()
                 audioSettings()

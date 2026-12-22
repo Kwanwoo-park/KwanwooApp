@@ -27,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,26 +50,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
 @Composable
-fun MemberSearchScreen(
-    contentPadding: PaddingValues,
+internal fun MemberSearchResults(
+    query: String,
     onSearch: suspend (String) -> List<RemoteMember>,
     onMemberClick: (RemoteMember) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var members by remember { mutableStateOf(emptyList<RemoteMember>()) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var members by remember(query) { mutableStateOf(emptyList<RemoteMember>()) }
+    var isLoading by remember(query) { mutableStateOf(query.isNotBlank()) }
+    var errorMessage by remember(query) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(query) {
-        val keyword = query
-        isLoading = false
-        errorMessage = null
-        if (keyword.isBlank()) {
-            members = emptyList()
-            return@LaunchedEffect
-        }
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return@LaunchedEffect
         delay(350)
-        isLoading = true
         try {
             val found = onSearch(keyword)
             currentCoroutineContext().ensureActive()
@@ -84,22 +76,12 @@ fun MemberSearchScreen(
         isLoading = false
     }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(contentPadding),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { AppHeader("Member Search", "닉네임에 검색어가 포함된 회원을 찾습니다.") }
-        item {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("닉네임 검색") },
-                leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-            )
-        }
+        if (query.isBlank()) item { Text("검색할 회원의 닉네임을 입력해 주세요.") }
+        else if (!isLoading && errorMessage == null && members.isEmpty()) item { Text("일치하는 회원이 없습니다.") }
         if (isLoading) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
         errorMessage?.let { message ->
             item { Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }

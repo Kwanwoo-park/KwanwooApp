@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.*
@@ -25,12 +26,15 @@ internal enum class MobileDestination(val label: String, val icon: ImageVector, 
     WRITE("글쓰기", Icons.Outlined.Edit, Screen.Write),
     ALERTS("알림", Icons.Outlined.Notifications, Screen.Notifications),
     MORE("더보기", Icons.Outlined.MoreHoriz),
+    RECORDS("내 기록", Icons.Outlined.Book),
     MEMOS("메모", Icons.AutoMirrored.Outlined.StickyNote2, Screen.Memos),
-    SEARCH("회원 검색", Icons.Outlined.Search, Screen.Search),
+    SEARCH("통합 검색", Icons.Outlined.Search, Screen.Search),
     VIDEOS("추천 영상", Icons.Outlined.PlayCircleOutline),
     STUDIO("내 작업실", Icons.Outlined.Dashboard),
     TODOS("할 일", Icons.Outlined.CheckBox, Screen.Todos),
-    DIARY("내 일기", Icons.AutoMirrored.Outlined.MenuBook),
+    DIARY("일기", Icons.AutoMirrored.Outlined.MenuBook),
+    WEEKLY("주간 회고", Icons.Outlined.ViewWeek),
+    MONTHLY("월간 회고", Icons.Outlined.CalendarMonth),
     PROFILE("내 정보", Icons.Outlined.Person, Screen.Profile),
     SETTINGS("설정", Icons.Outlined.Settings);
 
@@ -42,13 +46,21 @@ internal enum class MobileDestination(val label: String, val icon: ImageVector, 
             else -> primary.firstOrNull { it.screen == screen } ?: MORE
         }
 
-        fun shortcuts(videos: Boolean, studio: Boolean, diary: Boolean) = buildList {
+        fun records(signedIn: Boolean, monthly: Boolean) = buildList {
             add(MEMOS)
+            if (signedIn) {
+                add(DIARY)
+                add(WEEKLY)
+                if (monthly) add(MONTHLY)
+            }
+        }
+
+        fun shortcuts(videos: Boolean, studio: Boolean) = buildList {
+            add(RECORDS)
             add(SEARCH)
             if (videos) add(VIDEOS)
             if (studio) add(STUDIO)
             add(TODOS)
-            if (diary) add(DIARY)
             add(PROFILE)
             add(SETTINGS)
         }
@@ -61,6 +73,7 @@ internal fun BottomNavigation(
     current: Screen,
     unreadNotifications: Int,
     shortcuts: List<MobileDestination>,
+    records: List<MobileDestination>,
     profileName: String,
     profileUrl: String?,
     onSelect: (MobileDestination) -> Unit,
@@ -90,21 +103,32 @@ internal fun BottomNavigation(
         }
     }
     if (expanded) {
+        var showRecords by remember { mutableStateOf(false) }
+        val choices = if (showRecords) records else shortcuts
         ModalBottomSheet(onDismissRequest = { expanded = false }) {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("더보기", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (showRecords) IconButton(onClick = { showRecords = false }) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "더보기로 돌아가기")
+                    }
+                    Text(if (showRecords) "내 기록" else "더보기", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = { expanded = false }) { Icon(Icons.Outlined.Close, "닫기") }
                 }
-                val columns = (shortcuts.size + 1) / 2
-                shortcuts.chunked(columns).forEach { row ->
+                val columns = (choices.size + 1) / 2
+                choices.chunked(columns).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { item ->
                             Surface(
-                                onClick = { expanded = false; onSelect(item) },
+                                onClick = {
+                                    if (item == MobileDestination.RECORDS) showRecords = true
+                                    else {
+                                        expanded = false
+                                        onSelect(item)
+                                    }
+                                },
                                 modifier = Modifier.weight(1f).heightIn(min = 84.dp),
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,

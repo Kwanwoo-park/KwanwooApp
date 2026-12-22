@@ -21,14 +21,16 @@ internal fun monthDistance(from: String, to: String): Int =
         val month = m.str("month")
         val day = selected?.takeIf { it.isBlank() || it.startsWith(month) } ?: firstScheduleDay(month, today, entries)
         SideEffect { if (day.isNotBlank()) route.calendarDay = day }
+        var review by remember(offset) { mutableStateOf(route.review) }
+        if (review) {
+            Tile("$month 월간 회고") {
+                Text("할 일 완료 ${m.num("completed")}건 · 일기 ${m.num("diaries")}편 · 글 ${m.num("posts")}개")
+                Text("집중 ${m.num("minutes")}분")
+            }
+        }
+        TextButton({ review = !review }) { Text(if (review) "월간 회고 접기" else "월간 회고 보기") }
         MonthAgenda(month, today, entries, day, { selected = it }, source) {
             navigate(FeatureRoute.QuickTodo(it))
-        }
-        var review by remember(offset) { mutableStateOf(false) }
-        TextButton({ review = !review }) { Text(if (review) "월간 회고 접기" else "월간 회고 보기") }
-        if (review) {
-            Text("할 일 완료 ${m.num("completed")}건 · 일기 ${m.num("diaries")}편 · 글 ${m.num("posts")}개")
-            Text("집중 ${m.num("minutes")}분")
         }
     }
 }

@@ -16,16 +16,16 @@ private val featureNames = mapOf(
 )
 
 private enum class OpsSection(val label: String) {
-    OVERVIEW("현황"), CHAT("채팅 · 통화"), MAINTENANCE("점검 예약"), REVIEW("대기 · 오류"), RESOURCES("자원"), JOBS("예약 작업"), TRACES("요청 추적")
+    OVERVIEW("현황"), CHAT("채팅 · 통화"), MAINTENANCE("점검 예약"), REVIEW("대기 · 오류"), RESOURCES("자원"), JOBS("예약 작업"), TRACES("요청 추적"), ANALYTICS("시청 통계")
 }
 
 @Composable
-internal fun Studio.Ops(trace: String) {
-    var section by remember {
+internal fun StudioPanel.Ops(trace: String) {
+    var section by remember(trace) {
         mutableStateOf(if (traceFormat.matches(trace)) OpsSection.TRACES else OpsSection.OVERVIEW)
     }
     Strip {
-        OpsSection.entries.forEach { FilterChip(it == section, { section = it }, { Text(it.label) }) }
+        OpsSection.entries.forEach { FilterChip(it == section, { section = it }, { Text(it.label) }, enabled = !busy) }
     }
     when (section) {
         OpsSection.MAINTENANCE -> Load("/admin/ops") { MaintenanceEditor(it.jsonObject["maintenance"] as? JsonObject) }
@@ -34,12 +34,13 @@ internal fun Studio.Ops(trace: String) {
         OpsSection.JOBS -> Jobs()
         OpsSection.TRACES -> Traces(trace)
         OpsSection.OVERVIEW -> Overview()
+        OpsSection.ANALYTICS -> Analytics()
         OpsSection.CHAT -> Load("/admin/ops") { ChatOperations(it.jsonObject["chatClients"] as? JsonObject) }
     }
 }
 
 @Composable
-private fun Studio.Overview() {
+private fun StudioPanel.Overview() {
     Load("/admin/ops") { result ->
         val data = result.jsonObject
         Audience(data)
@@ -93,7 +94,7 @@ private fun Audience(data: JsonObject) {
 }
 
 @Composable
-private fun Studio.FeatureToggle(name: String, enabled: Boolean) {
+private fun StudioPanel.FeatureToggle(name: String, enabled: Boolean) {
     val label = featureNames[name] ?: name
     val status = if (enabled) "사용 중" else "중지됨"
     var confirm by remember(name, enabled) { mutableStateOf(false) }
@@ -131,7 +132,7 @@ private fun Storage(data: JsonObject) {
 }
 
 @Composable
-internal fun Studio.Analytics() {
+internal fun StudioPanel.Analytics() {
     var page by remember { mutableIntStateOf(0) }
     if (page > 0) Action("이전") { page-- }
     Load("/admin/video-stats?page=$page") { result ->

@@ -61,7 +61,7 @@ internal fun maintenancePayload(message: String, start: String, end: String): Js
 }
 
 @Composable
-internal fun Studio.MaintenanceEditor(plan: JsonObject?) {
+internal fun StudioPanel.MaintenanceEditor(plan: JsonObject?) {
     val scheduled = !plan?.str("end").isNullOrBlank()
     val active = plan?.flag("active") == true
     val path = "/admin/maintenance"

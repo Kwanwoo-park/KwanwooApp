@@ -15,9 +15,15 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
     val url = secureStudyUrl(source) ?: return null
     return when (url.encodedPath) {
         "/playground" -> FeatureRoute.Roof(watch = url.one("club") == "watch")
-        "/organizer", "/studio" -> url.workspace(admin)
-        "/portfolio", "/portfolio/" -> FeatureRoute.Portfolio
+        "/studio", "/organizer" -> if (url.encodedPath == "/studio" && url.fragment == "ops") {
+            if (admin) FeatureRoute.Admin(url.adminOperationsPath()) else null
+        } else url.workspace()
+        "/admin/operations" -> if (admin) FeatureRoute.Admin(url.adminOperationsPath()) else null
         "/admin/recommendation" -> if (admin) FeatureRoute.Videos(admin = true) else null
+        "/board/bookmarks" -> FeatureRoute.Studio(StudioTab.FOLDERS)
+        "/collection" -> FeatureRoute.Studio(StudioTab.COLLECTION)
+        "/bug-report" -> if (url.fragment == "history") FeatureRoute.Studio(StudioTab.REPORTS) else FeatureRoute.BugReport
+        "/appeal" -> FeatureRoute.AppealHistory
         "/report/my" -> FeatureRoute.Reports
         "/forbidden/list" -> FeatureRoute.WordRequest
         "/report" -> FeatureRoute.WordRequest.takeIf { url.one("targetType") == "FORBIDDEN_WORD" }
@@ -31,9 +37,18 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
         "/admin/event-logs", "/admin/files", "/admin/kafka", "/admin/service-review",
         "/admin/system/incidents", "/admin/report/bugs" -> if (admin) FeatureRoute.Admin(url.encodedPath +
             url.encodedQuery.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()) else null
+        "/diary/list" -> FeatureRoute.Diary()
         "/diary/write" -> url.positive("id")?.let { FeatureRoute.Diary(it) }
-        "/todo" -> url.positive("task")?.let { FeatureRoute.SelectedTodo(it) }
-        "/todo/week" -> FeatureRoute.Week()
+        "/todo" -> when {
+            "task" in url.parameters -> url.positive("task")?.let { FeatureRoute.SelectedTodo(it) }
+            url.fragment == "group" -> FeatureRoute.Studio(StudioTab.ASSIGNED)
+            url.fragment == "focus" -> FeatureRoute.Studio(StudioTab.FOCUS)
+            url.fragment in listOf("", "personal") -> FeatureRoute.Studio(StudioTab.TASKS)
+            else -> null
+        }
+        "/todo/week" -> FeatureRoute.Week().apply {
+            offset = url.one("weeksAgo")?.toIntOrNull()?.takeIf { it in 0..52 } ?: 0
+        }
         "/recommendation" -> {
             if ("page" in url.parameters && (url.one("page")?.toIntOrNull() ?: -1) < 0) return null
             val id = url.positive("id")?.takeIf { it <= Int.MAX_VALUE } ?: return null
@@ -49,7 +64,12 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
     }
 }
 
-private fun Url.workspace(admin: Boolean): FeatureRoute.Studio? {
+internal fun Url.adminOperationsPath(): String {
+    val trace = one("trace")?.takeIf(traceFormat::matches)
+    return if (trace == null) "/admin/operations" else "/admin/operations?trace=$trace"
+}
+
+private fun Url.workspace(): FeatureRoute.Studio? {
     val key = if (encodedPath == "/organizer") when (val legacy = one("tab")) {
         "rooms" -> "chat"
         "folders", "trash", "quiet", "reports" -> legacy
@@ -64,6 +84,7 @@ private fun Url.workspace(admin: Boolean): FeatureRoute.Studio? {
         "rooms" -> StudioTab.ROOMS
         "chat" -> StudioTab.CHAT
         "folders" -> StudioTab.FOLDERS
+        "collection" -> StudioTab.COLLECTION
         "saved" -> StudioTab.SAVED
         "posts" -> StudioTab.POSTS
         "notes" -> StudioTab.NOTES
@@ -71,14 +92,12 @@ private fun Url.workspace(admin: Boolean): FeatureRoute.Studio? {
         "quiet" -> StudioTab.QUIET
         "reports" -> StudioTab.REPORTS
         "muted" -> StudioTab.MUTED
-        "ops" -> if (admin) StudioTab.OPS else return null
         else -> return null
     }
     val room = if (tab in listOf(StudioTab.ROOMS, StudioTab.CHAT) && "room" in parameters) {
         one("room")?.takeIf(roomIdPattern::matches) ?: return null
     } else ""
     val target = when (tab) {
-        StudioTab.OPS -> one("trace")?.takeIf(traceFormat::matches).orEmpty()
         StudioTab.ROOMS -> when {
             "meeting" in parameters && "task" in parameters -> return null
             "meeting" in parameters || "task" in parameters -> {
@@ -92,7 +111,7 @@ private fun Url.workspace(admin: Boolean): FeatureRoute.Studio? {
         }
         else -> ""
     }
-    return FeatureRoute.Studio(tab, room, target).apply {
+    return FeatureRoute.Studio(tab, room, target, review = tab == StudioTab.MONTH && one("review") == "1").apply {
         calendarDay = one("date")?.takeIf { kotlin.time.Instant.parseOrNull(it + "T00:00:00Z")?.toString()?.take(10) == it }
     }
 }

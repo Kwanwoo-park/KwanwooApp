@@ -17,36 +17,25 @@ class WorkspaceApiTest {
     private val me = """{"features":["personalHub","memberStudio","bugReports"]}"""
     private val trace = "01234567-89ab-cdef-0123-456789abcdef"
 
-    @Test fun dashboardOrdersBothSourcesHidesBySectionAndSavesPreferences() = runTest {
-        val layout = HubLayout(listOf(6, 2, 4, 3, 1, 0, 5), listOf(2))
-        var put = false
+    @Test fun homeShowsOnlyScheduleAndActivityWithoutLayoutRequests() = runTest {
+        val paths = mutableListOf<String>()
         MockEngine { request ->
-            when (request.url.encodedPath) {
+            val path = request.url.encodedPath
+            paths += path
+            when (path) {
                 "/api/mobile/auth/me" -> respond(me, headers = jsonHeaders)
-                "/api/member/hub" -> respond("""[{"title":"오늘 마감","items":[]},{"title":"내 메시지에 온 답장","items":[]}]""", headers = jsonHeaders)
-                "/api/studio/discover" -> respond("""[{"title":"다가오는 약속","items":[]},{"title":"보던 영상","items":[]}]""", headers = jsonHeaders)
-                "/api/studio/layout" -> {
-                    assertEquals("native", request.headers["X-Study-Client"])
-                    if (request.method == HttpMethod.Put) {
-                        put = true
-                        val data = Json.decodeFromString<HubLayout>(request.body.toByteArray().decodeToString())
-                        assertEquals(listOf(2, 6, 4, 3, 1, 0, 5), data.order)
-                        assertEquals(listOf(2), data.hidden)
-                        respond("", status = HttpStatusCode.NoContent)
-                    } else respond(Json.encodeToString(layout), headers = jsonHeaders)
-                }
+                "/api/member/hub" -> respond("""[{"title":"메모","items":[{"type":"MEMO","id":"1","label":"발표"}]}]""", headers = jsonHeaders)
+                "/api/studio/discover" -> respond("""[{"title":"약속","items":[{"type":"MEETING","id":"room","label":"회의","messageId":"2"},
+                    {"type":"VIDEO","id":"3","label":"영상"}]}]""", headers = jsonHeaders)
                 else -> error("unexpected path")
             }
         }.use { engine ->
-            val api = engine.testApi()
-            val response = api.loadHub("")
-            assertEquals(listOf("보던 영상", "다가오는 약속", "오늘 마감"), response.sections.map { it.title })
-            assertEquals(layout, response.layout)
+            val response = engine.testApi().loadHub("")
+            assertEquals(listOf("주요 일정", "최근 활동"), response.sections.map { it.title })
+            assertEquals(listOf("room", "1"), response.sections.flatMap { section -> section.items.map { it.id } })
             assertFalse(response.partial)
-            api.saveHomeLayout(layout.move(0, 1))
-            assertTrue(put)
+            assertFalse("/api/studio/layout" in paths)
         }
-        assertFailsWith<IllegalArgumentException> { layout.copy(order = listOf(1, 2, 3, 4, 5, 6, 6)) }
     }
 
     @Test fun scopeQueriesOnlyItsProviderAndAllKeepsPartialResults() = runTest {

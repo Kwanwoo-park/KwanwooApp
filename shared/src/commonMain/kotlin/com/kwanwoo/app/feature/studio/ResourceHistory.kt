@@ -39,7 +39,7 @@ private fun display(metric: String, value: Double?) = when {
 }
 
 @Composable
-internal fun Studio.ResourceHistory() {
+internal fun StudioPanel.ResourceHistory() {
     var days by remember { mutableIntStateOf(1) }
     var metric by remember { mutableStateOf("usedBytes") }
     Strip {

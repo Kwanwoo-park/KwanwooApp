@@ -1,6 +1,5 @@
 package com.kwanwoo.app.data
 
-import com.kwanwoo.app.core.network.studyUrl
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentDisposition
@@ -14,21 +13,12 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 
-internal enum class FileArea { PORTFOLIO, ADMIN }
-
-internal class StudyFile private constructor(val path: String, val fallbackName: String, val admin: Boolean) {
+internal class AdminFile private constructor(val path: String) {
     companion object {
-        val portfolioPdf = StudyFile("/api/portfolio/pdf", "study-portfolio.pdf", false)
+        private val idPattern = Regex("[a-zA-Z0-9_-]{1,128}")
 
-        fun fromUrl(url: String, page: FileArea): StudyFile? {
-            val path = studyUrl(url)?.encodedPath ?: return null
-            return when {
-                path == portfolioPdf.path -> portfolioPdf
-                page == FileArea.ADMIN && path.matches(Regex("/api/admin/files/[a-zA-Z0-9_-]{1,128}/download")) ->
-                    StudyFile(path, "study-file", true)
-                else -> null
-            }
-        }
+        fun fromId(id: String): AdminFile? =
+            if (idPattern.matches(id)) AdminFile("/api/admin/files/$id/download") else null
     }
 }
 
@@ -45,11 +35,11 @@ internal fun safeDownloadName(name: String?, fallback: String): String = name.or
     .substringAfterLast('/').substringAfterLast('\\').filterNot(Char::isISOControl).trim().take(160)
     .takeIf { it.isNotBlank() && it != "." && it != ".." } ?: fallback
 
-internal suspend fun HttpResponse.cacheStudyFile(file: StudyFile): DownloadedStudyFile = withContext(Dispatchers.Default) {
+internal suspend fun HttpResponse.cacheStudyFile(): DownloadedStudyFile = withContext(Dispatchers.Default) {
     val suggestedName = headers[HttpHeaders.ContentDisposition]?.let {
         runCatching { ContentDisposition.parse(it).parameter(ContentDisposition.Parameters.FileName) }.getOrNull()
     }
-    val name = safeDownloadName(suggestedName, file.fallbackName)
+    val name = safeDownloadName(suggestedName, "study-file")
     val directory = Path(SystemTemporaryDirectory, "study-download-" + Uuid.random())
     val downloaded = DownloadedStudyFile(Path(directory, name), directory, name)
     try {

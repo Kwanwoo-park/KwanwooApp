@@ -1,6 +1,7 @@
 package com.kwanwoo.app.feature.board
 
 import com.kwanwoo.app.design.FeatureItems
+import com.kwanwoo.app.feature.hub.HubScope
 import com.kwanwoo.app.ui.model.Post
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,11 +19,10 @@ class BoardSearchStateTest {
         assertNull(search.pager.request)
 
         search.input = "  C++ & Java  "
-        search.savedInput = true
         assertFalse(search.filters.active)
         assertNull(search.pager.request)
 
-        search.search()
+        search.selectScope(HubScope.SAVED)
         assertEquals(BoardSearchFilters("C++ & Java", savedOnly = true), search.filters)
         assertEquals(0, search.pager.request?.page)
 
@@ -35,13 +35,28 @@ class BoardSearchStateTest {
         assertNull(search.matchPage.group)
         assertEquals(0, search.matchPage.index)
         assertEquals("", search.input)
-        assertFalse(search.savedInput)
+        assertEquals(HubScope.ALL, search.scope)
         assertFalse(search.filters.active)
         assertNull(search.pager.request)
 
-        search.savedInput = true
-        search.search()
+        search.selectScope(HubScope.SAVED)
         assertTrue(search.filters.active)
+        assertEquals(0, search.pager.request?.page)
+    }
+
+    @Test
+    fun changingScopeAppliesTheQueryAndClearsBoardOnlyOptions() {
+        val search = BoardSearchState()
+        search.input = " 공통 검색 "
+        search.selectScope(HubScope.SAVED)
+        search.showMatches(BoardSearchGroup.REPLY, 2)
+        search.selectScope(HubScope.MEMBER)
+        assertEquals("공통 검색", search.filters.query)
+        assertFalse(search.filters.savedOnly)
+        assertNull(search.matchPage.group)
+        assertNull(search.pager.request)
+        search.selectScope(HubScope.BOARD)
+        assertEquals("공통 검색", search.filters.query)
         assertEquals(0, search.pager.request?.page)
     }
 
@@ -49,15 +64,14 @@ class BoardSearchStateTest {
     fun unbookmarkRestartsSearchWithSameFilters() = runTest {
         val search = BoardSearchState()
         search.input = "스터디"
-        search.savedInput = true
-        search.search()
+        search.selectScope(HubScope.SAVED)
         val pager = search.pager
         val post = Post(7, "회원", "스터디 기록", emptyList(), 0, 0, "", bookmarked = true)
         pager.load(requireNotNull(pager.request), Post::id, { error("Unexpected logout") }) {
             FeatureItems(listOf(post), 1)
         }
 
-        search.updatePost(7) { it.copy(liked = true, likeCount = 1) }
+        search.updatePost(7) { it.copy(reaction = "❤️", likeCount = 1) }
         assertSame(pager, search.pager)
         assertEquals(1, search.findPost(7)?.likeCount)
         assertEquals(1, search.pager.nextPage)
@@ -72,15 +86,14 @@ class BoardSearchStateTest {
     @Test
     fun unbookmarkInvalidatesAllGroupPageHits() {
         val search = BoardSearchState()
-        search.savedInput = true
         search.input = "답글"
-        search.search()
+        search.selectScope(HubScope.SAVED)
         search.showMatches(BoardSearchGroup.REPLY, 2)
         val page = search.matchPage
         page.cards = listOf(BoardMatchCard(BoardSearchGroup.REPLY,
             listOf(BoardMatch(7, "회원", "첫 답글"), BoardMatch(7, "회원", "둘째 답글")), false))
         val detail = Post(7, "회원", "본문", emptyList(), 0, 0, "", bookmarked = true)
-        search.updatePost(7, detail) { it.copy(liked = true) }
+        search.updatePost(7, detail) { it.copy(reaction = "❤️") }
         assertSame(page, search.matchPage)
         search.updatePost(7, detail) { it.copy(bookmarked = false) }
         assertNotSame(page, search.matchPage)

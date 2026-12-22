@@ -1,7 +1,5 @@
 package com.kwanwoo.app
 
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.storage.checkSharedItems
@@ -13,8 +11,6 @@ import com.kwanwoo.app.feature.board.BoardDraft
 import com.kwanwoo.app.feature.board.BoardPaymentScreen
 import com.kwanwoo.app.feature.board.PurchasesScreen
 import com.kwanwoo.app.feature.board.PayoutSelection
-import com.kwanwoo.app.feature.board.BoardSearchScreen
-import com.kwanwoo.app.feature.journal.BookReviewsScreen
 import com.kwanwoo.app.feature.journal.CollectionScreen
 import com.kwanwoo.app.feature.journal.DiaryScreen
 import com.kwanwoo.app.feature.member.AppealHistoryScreen
@@ -37,20 +33,14 @@ import com.kwanwoo.app.ui.model.Screen
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boolean, bottomNavigation: @Composable () -> Unit) {
+internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boolean) {
     when (feature) {
         is FeatureRoute.Diary -> DiaryScreen(api, currentMember?.id ?: 0, feature.id, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.Collection -> CollectionScreen(api, openExternalUrl, navigation::closeFeature, ::sessionExpired)
-        FeatureRoute.BookReviews -> BookReviewsScreen(api, currentMember?.role == "ADMIN", navigation::closeFeature, ::sessionExpired)
         is FeatureRoute.Week -> WeekReviewScreen(
             api, feature.offset, { feature.offset = it }, navigation::closeFeature,
             { features.add(FeatureRoute.Diary(it)) }, ::sessionExpired,
         )
-        is FeatureRoute.BoardSearch -> Scaffold(bottomBar = bottomNavigation, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-            BoardSearchScreen(
-                padding, feature.state, api, navigation::back, { navigation.openScreen(Screen.Feed) }, boardActions(), ::sessionExpired,
-            )
-        }
         is FeatureRoute.Purchases -> PurchasesScreen(api, feature.page, { feature.page = it },
             navigation::openPost, navigation::closeFeature, ::sessionExpired)
         is FeatureRoute.BoardPayment -> BoardPaymentScreen(
@@ -101,21 +91,7 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
                 loginError = null
             }, ::sessionExpired,
         )
-        is FeatureRoute.Studio -> StudioScreen(
-            route = feature,
-            api = api,
-            roomsChanged = chats::refresh,
-            bookmarkRemoved = { id -> boards.updatePost(id) { it.copy(bookmarked = false) } },
-            admin = currentMember?.role == "ADMIN",
-            back = navigation::closeFeature,
-            unauthorized = ::sessionExpired,
-            source = ::openTodoSource,
-            external = openExternalUrl,
-            navigate = { features.add(it) },
-            film = ::openVideo,
-            roof = ::openRooftop,
-            watch = { features.add(FeatureRoute.Roof(watch = true)) },
-        )
+        is FeatureRoute.Studio -> Workspace(feature, navigation::closeFeature)
         FeatureRoute.Library -> LocalLibrary()
         FeatureRoute.Compatibility -> CompatibilityScreen(api, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.DeviceLock -> DeviceLockSettings(navigation::closeFeature)
@@ -129,12 +105,10 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
                 ::sessionExpired, openExternalUrl) { features.add(FeatureRoute.Videos(it)) }
         }
         FeatureRoute.Register -> com.kwanwoo.app.feature.auth.RegisterScreen(api, navigation::closeFeature)
-        FeatureRoute.Portfolio -> com.kwanwoo.app.ui.PortfolioScreen(api, navigation::closeFeature, openExternalUrl)
         FeatureRoute.Demo -> PublicDemoScreen(navigation::closeFeature)
         is FeatureRoute.Admin -> if (currentMember?.role == "ADMIN") {
             AdminScreen(api, feature, navigation::closeFeature, ::sessionExpired,
                 videos = { features.add(FeatureRoute.Videos(admin = true)) },
-                operations = { features.add(FeatureRoute.Studio(StudioTab.OPS)) },
                 source = ::openTodoSource, profile = { navigation.openMember(it) })
         }
         is FeatureRoute.Roof -> {
@@ -178,4 +152,23 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
             scope.launch { accounts.load() }
         }, ::sessionExpired)
     }
+}
+
+@Composable
+internal fun AppState.Workspace(feature: FeatureRoute.Studio, back: () -> Unit) {
+    StudioScreen(
+        route = feature,
+        api = api,
+        roomsChanged = chats::refresh,
+        bookmarkRemoved = { id -> boards.updatePost(id) { it.copy(bookmarked = false) } },
+        back = back,
+        unauthorized = ::sessionExpired,
+        source = ::openTodoSource,
+        external = openExternalUrl,
+        navigate = { features.add(it) },
+        film = ::openVideo,
+        roof = ::openRooftop,
+        weekReview = ::openWeekReview,
+        watch = { features.add(FeatureRoute.Roof(watch = true)) },
+    )
 }

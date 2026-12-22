@@ -1,5 +1,6 @@
 package com.kwanwoo.app.feature.admin
 
+import com.kwanwoo.app.core.navigation.traceFormat
 import com.kwanwoo.app.core.network.*
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.feature.studio.*
@@ -10,29 +11,30 @@ import io.ktor.http.*
 import kotlinx.io.Source
 import kotlinx.serialization.json.*
 
-internal enum class Section(val title: String, val path: String, val group: String = "운영") {
+internal enum class Section(val title: String, val path: String, val group: String = "대시보드") {
     STATUS("시스템 현황", "/api/admin/system/status"),
-    AUDIT("서비스 점검", "/admin/service-review"),
+    OPS("운영 도구", "/admin/operations", "운영 도구"),
+    AUDIT("서비스 점검", "/admin/service-review", "서비스 점검"),
     INCIDENTS("미확인 장애", "/api/admin/system/incidents"),
     HISTORY("장애 이력", "/admin/system/incidents"),
     SESSIONS("로그인 세션", "/api/admin/token/sessions"),
     FILES("파일 보관소", "/api/admin/files"),
     LEDGER("계좌 거래", "/admin/account/transactions"),
-    PEOPLE("회원 관리", "/admin/memberCheck", "회원"),
-    ONLINE("접속 회원", "/api/admin/member/online", "회원"),
-    NEW("신규 회원", "/api/admin/member/new", "회원"),
-    ALL_POSTS("전체 게시글", "/board/all", "회원"),
-    POSTS("새 글", "/api/admin/board/new", "회원"),
-    ROOMS("채팅방", "/api/admin/chat/rooms", "회원"),
-    ACTIVE("최근 대화", "/api/admin/chat/active", "회원"),
-    BLOCK("IP · 이메일 차단", "/admin/ip-blocks", "회원"),
-    REPORT("신고 접수", "/api/admin/report/pending", "신고"),
-    REVIEWING("검토 중", "/api/admin/report/reviewing", "신고"),
-    RESOLVED("처리 내역", "/api/admin/report/history", "신고"),
-    APPEAL("상소 심사", "/api/admin/appeal", "신고"),
-    APPEAL_LOG("상소 이력", "/api/admin/appeal", "신고"),
-    BUGS("버그 신고", "/admin/report/bugs", "신고"),
-    WORDS("금칙어", "/admin/forbidden/word/list", "신고"),
+    PEOPLE("회원 관리", "/admin/memberCheck", "회원·콘텐츠"),
+    ONLINE("접속 회원", "/api/admin/member/online", "회원·콘텐츠"),
+    NEW("신규 회원", "/api/admin/member/new", "회원·콘텐츠"),
+    ALL_POSTS("전체 게시글", "/board/all", "회원·콘텐츠"),
+    POSTS("새 글", "/api/admin/board/new", "회원·콘텐츠"),
+    ROOMS("채팅방", "/api/admin/chat/rooms", "회원·콘텐츠"),
+    ACTIVE("최근 대화", "/api/admin/chat/active", "회원·콘텐츠"),
+    BLOCK("IP · 이메일 차단", "/admin/ip-blocks", "회원·콘텐츠"),
+    REPORT("신고 접수", "/api/admin/report/pending", "신고·제재"),
+    REVIEWING("검토 중", "/api/admin/report/reviewing", "신고·제재"),
+    RESOLVED("처리 내역", "/api/admin/report/history", "신고·제재"),
+    APPEAL("상소 심사", "/api/admin/appeal", "신고·제재"),
+    APPEAL_LOG("상소 이력", "/api/admin/appeal", "신고·제재"),
+    BUGS("버그 신고", "/admin/report/bugs", "신고·제재"),
+    WORDS("금칙어", "/admin/forbidden/word/list", "신고·제재"),
     PROCESS("프로세스", "/api/admin/system/processes", "인프라"),
     DISK("디스크", "/api/admin/system/disk", "인프라"),
     REDIS("Redis", "/api/admin/redis/overview", "인프라"),
@@ -68,6 +70,9 @@ internal data class AdminQuery(
             return AdminQuery(section, buildMap {
                 if (section == Section.REPORT || section == Section.REVIEWING) {
                     params.getAll("reportId")?.singleOrNull()?.toLongOrNull()?.takeIf { it > 0 }?.let { put("reportId", "$it") }
+                }
+                if (section == Section.OPS) {
+                    params.getAll("trace")?.singleOrNull()?.takeIf(traceFormat::matches)?.let { put("trace", it) }
                 }
                 if (section == Section.HISTORY) params["id"]?.toLongOrNull()?.takeIf { it > 0 }?.let { put("id", "$it") }
                 if (section == Section.LOGS && params["broker"] in setOf("REDIS", "KAFKA")) put("broker", params["broker"]!!)

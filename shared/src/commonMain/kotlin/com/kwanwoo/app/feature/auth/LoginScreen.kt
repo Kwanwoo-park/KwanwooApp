@@ -61,7 +61,6 @@ fun LoginScreen(
     onRecoverAccount: () -> Unit,
     onAppeal: () -> Unit,
     onDemo: () -> Unit,
-    onPortfolio: () -> Unit,
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -153,9 +152,6 @@ fun LoginScreen(
                     TextButton(onClick = onAppeal, enabled = !isLoading) { Text("계정 차단 이의제기") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = onDemo, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("가입 없이 체험") }
-                        TextButton(onClick = onPortfolio, enabled = !isLoading, modifier = Modifier.weight(1f)) { Text("포트폴리오") }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
                             onClick = { onRooftopLogin(true) },
                             enabled = !isLoading && !rooftopLogin,

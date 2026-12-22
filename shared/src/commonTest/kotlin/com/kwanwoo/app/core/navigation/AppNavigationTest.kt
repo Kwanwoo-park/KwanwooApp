@@ -2,6 +2,7 @@ package com.kwanwoo.app.core.navigation
 
 import com.kwanwoo.app.PostDetail
 import com.kwanwoo.app.Profile
+import com.kwanwoo.app.feature.hub.HubScope
 import com.kwanwoo.app.feature.admin.Section
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.RemoteNotification
@@ -18,7 +19,7 @@ import kotlin.test.assertTrue
 
 class AppNavigationTest {
     @Test
-    fun mobileBarCentersWriteAndKeepsMemosInMore() {
+    fun mobileBarGroupsPersonalRecordsWithoutChangingItsFiveMainActions() {
         assertEquals(listOf(Screen.Feed, Screen.Chats, Screen.Write, Screen.Notifications, null),
             MobileDestination.primary.map { it.screen })
         assertEquals(MobileDestination.MORE, MobileDestination.primary.last())
@@ -26,12 +27,16 @@ class AppNavigationTest {
         assertEquals(MobileDestination.MORE, MobileDestination.selected(Screen.Profile))
         assertEquals(MobileDestination.WRITE, MobileDestination.selected(Screen.Write))
         assertEquals(MobileDestination.MORE, MobileDestination.selected(Screen.Memos))
-        val all = MobileDestination.shortcuts(videos = true, studio = true, diary = true)
-        assertEquals(MobileDestination.MEMOS, all.first())
-        assertEquals(MobileDestination.entries.toSet(), (MobileDestination.primary + all).toSet())
-        assertTrue(all.none { it in MobileDestination.primary })
-        val limited = MobileDestination.shortcuts(videos = false, studio = false, diary = false)
-        assertEquals(listOf(MobileDestination.VIDEOS, MobileDestination.STUDIO, MobileDestination.DIARY), all - limited.toSet())
+        val all = MobileDestination.shortcuts(videos = true, studio = true)
+        assertEquals(MobileDestination.RECORDS, all.first())
+        val records = MobileDestination.records(signedIn = true, monthly = true)
+        assertEquals(listOf(MobileDestination.MEMOS, MobileDestination.DIARY, MobileDestination.WEEKLY, MobileDestination.MONTHLY), records)
+        assertEquals(MobileDestination.entries.toSet(), (MobileDestination.primary + all + records).toSet())
+        assertTrue(all.none { it in MobileDestination.primary || it in records })
+        val limited = MobileDestination.shortcuts(videos = false, studio = false)
+        assertEquals(listOf(MobileDestination.VIDEOS, MobileDestination.STUDIO), all - limited.toSet())
+        assertEquals(records.dropLast(1), MobileDestination.records(signedIn = true, monthly = false))
+        assertEquals(listOf(MobileDestination.MEMOS), MobileDestination.records(signedIn = false, monthly = false))
     }
 
     @Test
@@ -53,7 +58,7 @@ class AppNavigationTest {
     @Test
     fun rooftopOpensOnlyAfterRequestedLogin() {
         val navigation = AppNavigation()
-        navigation.features.add(FeatureRoute.Portfolio)
+        navigation.features.add(FeatureRoute.Demo)
         navigation.afterLogin(enterRooftop = true)
         val rooftop = navigation.features.single() as FeatureRoute.Roof
         assertFalse(rooftop.watch)
@@ -141,10 +146,22 @@ class AppNavigationTest {
     }
 
     @Test
+    fun logoutClearsTheSharedSearch() {
+        val navigation = AppNavigation()
+        navigation.openScreen(Screen.Search)
+        navigation.search.input = "나의 기록"
+        navigation.search.selectScope(HubScope.DIARY)
+        navigation.clearSession()
+        assertEquals("", navigation.search.input)
+        assertEquals(HubScope.ALL, navigation.search.scope)
+        assertFalse(navigation.search.filters.active)
+    }
+
+    @Test
     fun tabSwitchClosesBoardSearch() {
         for (destination in listOf(Screen.Feed, Screen.Chats, Screen.Memos)) {
             val navigation = AppNavigation()
-            navigation.features.add(FeatureRoute.BoardSearch())
+            navigation.openScreen(Screen.Search)
 
             navigation.openScreen(destination)
 
@@ -157,34 +174,35 @@ class AppNavigationTest {
     @Test
     fun returningFromAPostKeepsSearchAndPaging() {
         val navigation = AppNavigation()
-        val search = FeatureRoute.BoardSearch()
-        search.state.input = "스터디"
-        search.state.savedInput = true
-        search.state.search()
-        val pager = search.state.pager
-        navigation.features.add(search)
+        navigation.openScreen(Screen.Search)
+        val search = navigation.search
+        search.input = "스터디"
+        search.selectScope(HubScope.SAVED)
+        val pager = search.pager
 
         navigation.openPost(42)
-        assertSame(search.state, navigation.boardSearch)
+        assertSame(search, navigation.boardSearch)
         navigation.back()
 
-        assertSame(search, navigation.features.single())
-        assertEquals("스터디", search.state.filters.query)
-        assertTrue(search.state.filters.savedOnly)
-        assertSame(pager, search.state.pager)
+        assertEquals(Screen.Search, navigation.screen)
+        assertSame(search, navigation.boardSearch)
+        assertEquals("스터디", search.filters.query)
+        assertTrue(search.filters.savedOnly)
+        assertSame(pager, search.pager)
     }
 
     @Test
     fun closingPostSheetLeavesSearchOpen() {
         val navigation = AppNavigation()
-        val search = FeatureRoute.BoardSearch()
-        navigation.features.add(search)
+        navigation.openScreen(Screen.Search)
+        val search = navigation.search
         navigation.openPostSheet(PostSheet.Favorites(42))
 
         navigation.back()
 
         assertNull(navigation.postSheet)
-        assertSame(search, navigation.features.single())
+        assertEquals(Screen.Search, navigation.screen)
+        assertSame(search, navigation.boardSearch)
     }
 
     @Test
@@ -213,18 +231,18 @@ class AppNavigationTest {
     }
 
     @Test
-    fun incomingCallsKeepPortfolioOnStack() {
+    fun incomingCallsKeepDemoOnStack() {
         val navigation = AppNavigation()
-        val portfolio = FeatureRoute.Portfolio
-        navigation.features.add(portfolio)
+        val demo = FeatureRoute.Demo
+        navigation.features.add(demo)
         assertTrue(navigation.features.lastOrNull().allowsCallPrompt())
-        assertSame(portfolio, navigation.features.single())
+        assertSame(demo, navigation.features.single())
         val rooftop = FeatureRoute.Roof()
         assertFalse(rooftop.guestAccessible())
         navigation.features.add(rooftop)
         assertTrue(rooftop.allowsCallPrompt())
         navigation.back()
-        assertSame(portfolio, navigation.features.single())
+        assertSame(demo, navigation.features.single())
         navigation.features.add(rooftop)
         navigation.openScreen(Screen.Feed)
         assertTrue(navigation.features.isEmpty())

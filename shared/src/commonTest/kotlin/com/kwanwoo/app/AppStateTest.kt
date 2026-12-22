@@ -158,7 +158,7 @@ class AppStateTest {
             assertEquals(0, reads)
             app.setMember(RemoteMember(1, role = "ADMIN"))
             assertNotNull(app.openNotification(alert, notifications)).join()
-            assertEquals(StudioTab.OPS, (app.features.single() as FeatureRoute.Studio).tab)
+            assertEquals(com.kwanwoo.app.feature.admin.Section.OPS, (app.features.single() as FeatureRoute.Admin).query.section)
             assertEquals(1, reads)
         }
     }

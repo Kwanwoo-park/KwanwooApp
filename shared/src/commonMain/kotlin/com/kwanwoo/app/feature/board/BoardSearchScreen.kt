@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +30,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,12 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.feature.hub.HubContents
+import com.kwanwoo.app.feature.hub.HubItem
+import com.kwanwoo.app.feature.hub.HubScope
+import com.kwanwoo.app.feature.member.MemberSearchResults
 import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.FeatureError
@@ -55,15 +64,27 @@ import com.kwanwoo.app.ui.model.toUiPosts
 import com.kwanwoo.app.ui.requestError
 
 @Composable
-internal fun BoardSearchScreen(
+internal fun SearchScreen(
     contentPadding: PaddingValues,
     state: BoardSearchState,
     api: KwanwooApi,
-    onBack: () -> Unit,
     onFeed: () -> Unit,
     actions: BoardActions,
     onUnauthorized: () -> Unit,
+    onMember: (RemoteMember) -> Unit,
+    openItem: suspend (HubItem) -> Unit,
 ) {
+    val supported by api.serverFeatures.collectAsState()
+    val scopes = HubScope.entries.filter { scope ->
+        when (scope) {
+            HubScope.BOARD, HubScope.MEMBER, HubScope.SAVED -> true
+            HubScope.ALL -> MobileFeature.HUB.key in supported || MobileFeature.STUDIO.key in supported
+            else -> MobileFeature.STUDIO.key in supported
+        }
+    }
+    LaunchedEffect(scopes) {
+        if (state.scope !in scopes) state.selectScope(HubScope.BOARD)
+    }
     val focus = LocalFocusManager.current
     fun submit() {
         focus.clearFocus()
@@ -72,14 +93,14 @@ internal fun BoardSearchScreen(
     SystemBackHandler {
         val page = state.matchPage
         when {
-            page.group == null -> onBack()
+            page.group == null -> onFeed()
             page.index > 1 -> state.showMatches(page.group, page.index - 1)
             else -> state.showMatches()
         }
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
         .padding(contentPadding).consumeWindowInsets(contentPadding).imePadding()) {
-        AppHeader("게시글 검색", trailing = {
+        AppHeader("통합 검색", trailing = {
             OutlinedButton(onClick = onFeed, shape = RoundedCornerShape(6.dp)) { Text("게시글 메인") }
         })
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -87,7 +108,11 @@ internal fun BoardSearchScreen(
                 OutlinedTextField(
                     value = state.input,
                     onValueChange = { if (it.length <= 255) state.input = it },
-                    label = { Text("본문·작성자·댓글·답글 검색") },
+                    label = { Text(when (state.scope) {
+                        HubScope.MEMBER -> "회원 닉네임"
+                        HubScope.BOARD, HubScope.SAVED -> "본문·작성자·댓글·답글"
+                        else -> "검색어"
+                    }) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(6.dp),
@@ -97,21 +122,32 @@ internal fun BoardSearchScreen(
                 Button(onClick = ::submit, shape = RoundedCornerShape(6.dp)) { Text("검색") }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).toggleable(state.savedInput, role = Role.Checkbox) { state.savedInput = it },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = state.savedInput, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-                    Text("저장한 글만")
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    scopes.forEach { option ->
+                        FilterChip(state.scope == option, {
+                            focus.clearFocus()
+                            state.selectScope(option)
+                        }, { Text(option.label) })
+                    }
                 }
-                TextButton(onClick = { focus.clearFocus(); state.reset() }) { Text("초기화") }
+                TextButton(onClick = { focus.clearFocus(); state.reset(scopes.first()) }) { Text("초기화") }
             }
         }
         HorizontalDivider()
 
         val filters = state.filters
-        if (!filters.active) {
-            Text("검색어를 입력하거나 저장한 글만 선택해 주세요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.scope == HubScope.MEMBER) {
+            MemberSearchResults(state.input, api::searchMembers, onMember)
+        } else if (!filters.active) {
+            Text("검색어를 입력하거나 저장한 글을 선택해 주세요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (state.scope != HubScope.BOARD && state.scope != HubScope.SAVED) {
+            if (filters.query.length > 120) {
+                Text("이 범위에서는 검색어를 120자 이내로 입력해 주세요.", Modifier.padding(16.dp))
+            } else key(state.matchPage) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    HubContents(api, 0, onUnauthorized, openItem, filters.query, state.scope)
+                }
+            }
         } else if (!state.usePostList) {
             BoardMatchResults(state, api, actions.onOpen, onUnauthorized)
         } else {
@@ -192,7 +228,8 @@ internal data class BoardSearchFilters(val query: String = "", val savedOnly: Bo
 
 internal class BoardSearchState {
     var input by mutableStateOf("")
-    var savedInput by mutableStateOf(false)
+    var scope by mutableStateOf(HubScope.ALL)
+        private set
     var filters by mutableStateOf(BoardSearchFilters())
         private set
     var pager by mutableStateOf(FeaturePagerState<Post>(loadImmediately = false))
@@ -205,15 +242,19 @@ internal class BoardSearchState {
         matchPage = BoardMatchPage(group, page)
     }
 
+    fun selectScope(next: HubScope) {
+        scope = next
+        search()
+    }
+
     fun search() {
-        filters = BoardSearchFilters(input.trim(), savedInput)
+        filters = BoardSearchFilters(input.trim(), scope == HubScope.SAVED)
         reload()
     }
 
-    fun reset() {
+    fun reset(initial: HubScope = HubScope.ALL) {
         input = ""
-        savedInput = false
-        search()
+        selectScope(initial)
     }
 
     fun findPost(id: Long): Post? = pager.entries.firstOrNull { it.id == id }
@@ -240,6 +281,7 @@ internal class BoardSearchState {
 
     private fun reload() {
         showMatches()
-        pager = FeaturePagerState(loadImmediately = filters.active)
+        usePostList = false
+        pager = FeaturePagerState(loadImmediately = filters.active && (scope == HubScope.BOARD || scope == HubScope.SAVED))
     }
 }

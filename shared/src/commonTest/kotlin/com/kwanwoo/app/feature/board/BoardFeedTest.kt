@@ -144,6 +144,47 @@ class BoardFeedTest {
     }
 
     @Test
+    fun swappingAnEmojiKeepsTheCountAndUpdatesDetail() = runTest {
+        val post = """{"id":42,"member":{"id":7}}"""
+        MockEngine { request ->
+            val response = when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> """{"id":3,"features":["memberStudio"]}"""
+                "/api/board/load" -> """{"result":1,"boards":[$post],"reaction":{"42":"😂"},"like_count":{"42":3}}"""
+                "/api/board/detail" -> """{"board":$post,"reaction":"😂","like_count":3}"""
+                "/api/studio/reactions/board/42" -> {
+                    assertEquals(HttpMethod.Put, request.method)
+                    when (request.url.parameters["emoji"]) {
+                        "👏" -> """{"mine":"👏","counts":{"👏":1,"❤️":2}}"""
+                        "" -> """{"mine":null,"counts":{"❤️":2}}"""
+                        else -> error("unexpected reaction")
+                    }
+                }
+                else -> error("Unexpected URL " + request.url)
+            }
+            respond(response, headers = jsonHeaders)
+        }.use { engine ->
+            val nav = AppNavigation()
+            val api = engine.testApi()
+            api.me()
+            val boards = BoardState(api, nav, backgroundScope, {}, { error, _ -> throw error })
+            boards.loadFeed(false) {}
+            assertEquals("😂", boards.posts.single().reaction)
+            nav.openPost(42)
+            val page = assertNotNull(nav.postPage)
+            boards.loadDetail(page)
+            assertNull(boards.setLiked(42, true))
+            val pending = assertNotNull(boards.setReaction(42, "👏"))
+            assertEquals(3, boards.posts.single().likeCount)
+            pending.join()
+            assertEquals("👏", page.detail?.post?.reaction)
+            assertEquals(boards.posts.single(), page.detail?.post)
+            assertNotNull(boards.setLiked(42, false)).join()
+            assertFalse(boards.posts.single().liked)
+            assertEquals(2, page.detail?.post?.likeCount)
+        }
+    }
+
+    @Test
     fun aDoubleTapOnlyLikesAndTheServerCountReachesFeedAndDetail() = runTest {
         val post = """{"id":42,"member":{"id":7}}"""
         val likes = mutableListOf<HttpMethod>()

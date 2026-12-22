@@ -23,7 +23,6 @@ internal data class SavedLocation(
         "week" -> FeatureRoute.Week().also { it.offset = week.coerceIn(0, 52) }
         "saved" -> FeatureRoute.SavedBoards
         "collection" -> FeatureRoute.Collection
-        "reviews" -> FeatureRoute.BookReviews
         "reports" -> FeatureRoute.Reports
         "diary" -> FeatureRoute.Diary()
         else -> null
@@ -53,7 +52,6 @@ internal fun AppNavigation.saveLocation(owner: Long, roomId: String?): String {
         is FeatureRoute.Week -> "week"
         FeatureRoute.SavedBoards -> "saved"
         FeatureRoute.Collection -> "collection"
-        FeatureRoute.BookReviews -> "reviews"
         FeatureRoute.Reports -> "reports"
         is FeatureRoute.Diary -> "diary"
         else -> null

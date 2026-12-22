@@ -80,20 +80,22 @@ internal fun AppState.Profile(padding: PaddingValues) {
             add("앱·서버 호환성" to { features.add(FeatureRoute.Compatibility) })
             add("앱 잠금" to { features.add(FeatureRoute.DeviceLock) })
             add("계좌 조회" to { navigation.screen = Screen.Account })
-            add("컬렉션" to { features.add(FeatureRoute.Collection) })
+            if (MobileFeature.ORGANIZER.key in supported) {
+                add("보관함" to { features.add(FeatureRoute.Studio(StudioTab.FOLDERS)) })
+            } else {
+                add("저장한 게시글" to { features.add(FeatureRoute.SavedBoards) })
+                add("소장본" to { features.add(FeatureRoute.Collection) })
+            }
             if (member?.role == "ADMIN") {
                 add("신고 접수 내역" to { features.add(FeatureRoute.Admin("/admin/report")) })
-            } else add("내 신고 내역 · 금칙어 신청" to { features.add(FeatureRoute.Reports) })
-            add("제재·이의제기 내역" to { features.add(FeatureRoute.AppealHistory) })
-            if (MobileFeature.ORGANIZER.key !in supported) add("저장한 게시글" to { features.add(FeatureRoute.SavedBoards) })
+            }
+            add("고객센터" to { features.add(FeatureRoute.Studio(StudioTab.REPORTS)) })
             add("구매한 글" to { features.add(FeatureRoute.Purchases()) })
-            add("독후감" to { features.add(FeatureRoute.BookReviews) })
             add("주간 회고" to ::openWeekReview)
             if (member != null) {
                 add("프로필 사진 변경" to { dialogs.photoEditorOpen = true })
                 add("전화번호·생년월일" to { features.add(FeatureRoute.Contact) })
             }
-            add("개발 포트폴리오" to { features.add(FeatureRoute.Portfolio) })
         },
     )
 }

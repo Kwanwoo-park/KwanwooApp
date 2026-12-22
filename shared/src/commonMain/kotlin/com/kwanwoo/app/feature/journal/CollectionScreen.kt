@@ -57,7 +57,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun CollectionScreen(
+    api: KwanwooApi,
+    openExternal: (String) -> Unit,
+    onBack: () -> Unit,
+    onUnauthorized: () -> Unit,
+    workspaceTabs: (@Composable () -> Unit)? = null,
+) {
     var creating by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
@@ -108,9 +114,10 @@ internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, o
         else if (pager.nextPage != null || pager.error != null) "불러온 $itemLabel ${pager.entries.size}개"
         else "$itemLabel ${pager.entries.size}개"
     val subtitle = total?.let { "전체 소장본 ${it}개" } ?: count
-    FeaturePage("컬렉션", onBack, subtitle = subtitle, trailing = {
+    FeaturePage("소장본", onBack, subtitle = subtitle, trailing = {
         TextButton(onClick = { creating = true }) { Text("추가") }
     }) {
+        workspaceTabs?.invoke()
         FeatureSearch(searchText, { searchText = it }, "소장본 설명 검색", limit = 255, onClear = {
             searchText = ""
             search("")
@@ -147,7 +154,7 @@ internal fun CollectionScreen(api: KwanwooApi, openExternal: (String) -> Unit, o
                     ) {
                         if (selecting) Checkbox(item.id in selected, onCheckedChange = { toggle() })
                         item.imgSrc?.takeIf { it.isNotBlank() }?.let {
-                            AsyncImage(it.absoluteServerUrl(), "컬렉션 사진", Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                            AsyncImage(it.absoluteServerUrl(), "소장본 사진", Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
                         }
                         Column(Modifier.weight(1f)) {
                             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -227,7 +234,7 @@ private fun CollectionEditor(api: KwanwooApi, onBack: () -> Unit, onSaved: () ->
         }
     }
     val link = safeHttpLink(url)
-    FeaturePage("컬렉션 추가", { if (!busy) onBack() }) {
+    FeaturePage("소장본 추가", { if (!busy) onBack() }) {
         FeatureForm {
             FeatureField(description, { description = it }, "설명", 255, !busy)
             FeatureField(url, { url = it }, "링크 (https://…)", 2048, !busy)
@@ -243,7 +250,7 @@ private fun CollectionEditor(api: KwanwooApi, onBack: () -> Unit, onSaved: () ->
                         api.saveCollection(CollectionDraft(description.trim(), imageUrl, link))
                         onSaved()
                     } catch (exception: Exception) {
-                        error = exception.requestError("컬렉션을 저장하지 못했습니다", onUnauthorized)
+                        error = exception.requestError("소장본을 저장하지 못했습니다", onUnauthorized)
                     } finally {
                         busy = false
                     }

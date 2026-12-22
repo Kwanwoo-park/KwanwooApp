@@ -31,13 +31,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,7 +94,9 @@ internal class BoardActions(
     val onOpen: (Long) -> Unit,
     val onAuthorClick: (Post) -> Unit,
     val onReport: (Post) -> Unit,
-    val onReact: ((Post) -> Unit)? = null,
+    val onReact: ((Long, String) -> Unit)? = null,
+    val onMute: (Long) -> Unit,
+    val onUnauthorized: () -> Unit,
 )
 
 @Composable
@@ -110,7 +110,6 @@ internal fun FeedScreen(
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     actions: BoardActions,
-    onBookReviews: () -> Unit,
     onSavedBoards: () -> Unit,
     onPurchases: () -> Unit,
     onSearch: () -> Unit,
@@ -129,7 +128,7 @@ internal fun FeedScreen(
     }
     Column(Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface)) {
         AppHeader("게시글", trailing = {
-            OutlinedButton(onClick = onSearch, shape = RoundedCornerShape(6.dp)) { Text("게시글 검색") }
+            OutlinedButton(onClick = onSearch, shape = RoundedCornerShape(6.dp)) { Text("통합 검색") }
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "게시글 메뉴") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -141,7 +140,6 @@ internal fun FeedScreen(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            OutlinedButton(onClick = onBookReviews, shape = RoundedCornerShape(6.dp)) { Text("독후감") }
             OutlinedButton(onClick = onSavedBoards, shape = RoundedCornerShape(6.dp)) { Text("저장한 글") }
             OutlinedButton(onClick = onPurchases, shape = RoundedCornerShape(6.dp)) { Text("구매한 글") }
             if (rooftopCount != null) {
@@ -280,13 +278,7 @@ private fun PostCard(
             }
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 FlowRow(modifier = Modifier.fillMaxWidth()) {
-                    IconButton(onClick = { actions.onLikeChange(post.id, !post.liked) }) {
-                        Icon(
-                            if (post.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            if (post.liked) "좋아요 취소" else "좋아요",
-                            tint = if (post.liked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    BoardReactionButton(post, actions)
                     IconButton(onClick = { actions.onComments(post.id) }) { Icon(Icons.Outlined.ChatBubbleOutline, "댓글") }
                     BookmarkButton(post, actions)
                     IconButton(onClick = { actions.onSaveTask(post.id) }) { Icon(Icons.Outlined.CheckBox, "할 일로 저장") }
@@ -296,11 +288,8 @@ private fun PostCard(
                         TextButton(onClick = { actions.onReport(post) }) { Text("신고", color = MaterialTheme.colorScheme.error) }
                     }
                 }
-                actions.onReact?.let { react ->
-                    TextButton(onClick = { react(post) }) { Text("☺ 반응 · 더 보기") }
-                }
                 Text(
-                    "좋아요 ${post.likeCount}개",
+                    "반응 ${post.likeCount}개",
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable(onClick = { actions.onLikes(post.id) }),
                 )

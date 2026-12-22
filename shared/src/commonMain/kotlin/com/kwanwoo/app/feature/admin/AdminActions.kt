@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.data.AdminFile
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.*
 import com.kwanwoo.app.feature.studio.Action
@@ -18,8 +19,7 @@ import io.ktor.client.request.*
 import io.ktor.client.call.body
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.*
-import com.kwanwoo.app.data.FileArea
-import com.kwanwoo.app.data.StudyFile
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun AdminTools(section: Section, page: AdminPage, confirm: (Confirmation) -> Unit) {
@@ -149,6 +149,9 @@ internal fun AdminActions(
             }
         }
         BUGS -> if (id > 0) {
+            row.str("traceId").takeIf(com.kwanwoo.app.core.navigation.traceFormat::matches)?.let { trace ->
+                Action("연결된 요청 추적") { go(AdminQuery(OPS, mapOf("trace" to trace))) }
+            }
             editor("진행 상태 변경")
             if (editing) {
                 var build by remember { mutableStateOf("") }
@@ -177,8 +180,7 @@ internal fun AdminActions(
                 } }
             }
         }
-        FILES -> StudyFile.fromUrl(KwanwooApi.BASE_URL + "/api/admin/files/${row.str("id")}/download", FileArea.ADMIN)
-            ?.let { DownloadButton(api, it, "파일 저장", unauthorized) }
+        FILES -> AdminFile.fromId(row.str("id"))?.let { AdminDownloadButton(api, it, unauthorized) }
         ROOMS -> Action("대화방 열기") { source("/chat/chatRoom?roomId=${row.str("roomId").encoded()}") }
         POSTS, ALL_POSTS -> if (id > 0) Action("게시글 열기") { source("/board/view?id=$id") }
         INCIDENTS, HISTORY, LOGS -> if (id > 0) {
@@ -200,4 +202,25 @@ internal fun AdminActions(
         }
         else -> Unit
     }
+}
+
+@Composable
+private fun AdminDownloadButton(api: KwanwooApi, file: AdminFile, unauthorized: () -> Unit) {
+    val save = rememberFileSaver()
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    TextButton({
+        busy = true
+        status = null
+        scope.launch {
+            try {
+                save(api.downloadAdminFile(file)) { status = it; busy = false }
+            } catch (e: Exception) {
+                busy = false
+                status = e.requestError("파일을 내려받지 못했습니다.", unauthorized)
+            }
+        }
+    }, enabled = !busy) { Text(if (busy) "준비 중…" else "파일 저장") }
+    status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }

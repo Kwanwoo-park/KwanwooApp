@@ -18,8 +18,6 @@ import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.network.safeHttpLink
 import com.kwanwoo.app.feature.studio.studio
 import com.kwanwoo.app.feature.studio.VideoTools
-import com.kwanwoo.app.feature.studio.flag
-import com.kwanwoo.app.feature.studio.num
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 
@@ -114,19 +112,7 @@ private fun MoviePlayer(api: KwanwooApi, movie: Movie, token: ActionToken, at: I
     if (MobileFeature.STUDIO.key in api.serverFeatures.collectAsState().value) {
         val tools = rememberPanel(api, unauthorized)
         var expanded by remember { mutableStateOf(false) }
-        Strip {
-            Action(if (expanded) "접기" else "장면 기록 · 댓글 · 공유", !tools.busy) { expanded = !expanded }
-            tools.Load(movie.id, { studio("/videos?ids=${movie.id}").jsonArray }) { cards ->
-                cards.firstOrNull()?.jsonObject?.let { card ->
-                    val liked = card.flag("liked")
-                    Action((if (liked) "♥ " else "♡ ") + card.num("likes"), !tools.busy) {
-                        tools.submit(if (liked) "좋아요를 취소했습니다." else "좋아요를 눌렀습니다.") {
-                            studio("/videos/${movie.id}/like?liked=${!liked}", "PUT")
-                        }
-                    }
-                }
-            }
-        }
+        Action(if (expanded) "접기" else "장면 기록 · 공유", !tools.busy) { expanded = !expanded }
         if (expanded) {
             if (!native) Text("외부 플레이어의 재생 시점은 직접 입력해 주세요.", style = MaterialTheme.typography.bodySmall)
             val duration = movie.durationSeconds ?: progress?.duration?.takeIf { it > 0 }

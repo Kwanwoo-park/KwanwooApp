@@ -6,7 +6,6 @@ import com.kwanwoo.app.feature.auth.*
 import com.kwanwoo.app.feature.chat.ChatPoll
 import com.kwanwoo.app.feature.organizer.*
 import com.kwanwoo.app.feature.video.*
-import com.kwanwoo.app.ui.portfolioSlides
 import io.ktor.client.engine.mock.*
 import io.ktor.http.*
 import kotlinx.coroutines.test.runTest
@@ -149,12 +148,5 @@ class NativeFeaturesTest {
             assertEquals("1", page.next(0))
             assertNull(page.next(1))
         }
-    }
-
-    @Test fun portfolioShowsReadableArticlesOnly() {
-        val html = """<header>메뉴</header><article data-title="기능"><h2>제목</h2><p>검색 &amp; <b>저장</b></p></article>"""
-        val slide = portfolioSlides(html).single()
-        assertEquals("제목", slide.heading)
-        assertEquals(listOf("검색 & 저장"), slide.lines)
     }
 }

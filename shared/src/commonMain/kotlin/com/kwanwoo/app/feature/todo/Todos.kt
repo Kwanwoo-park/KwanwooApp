@@ -77,6 +77,7 @@ internal fun TodoScreen(
     startAdding: Boolean = false,
     initialDate: String? = null,
     onFocus: (() -> Unit)? = null,
+    workspaceTabs: (@Composable (Boolean) -> Unit)? = null,
 ) {
     val supported by api.serverFeatures.collectAsState()
     val scope = rememberCoroutineScope()
@@ -151,6 +152,7 @@ internal fun TodoScreen(
             },
         )
         if (selectedId == null) {
+            workspaceTabs?.invoke(!changing)
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(TodoFilter.entries) { option ->
                     FilterChip(selected = filter == option, enabled = !changing, onClick = { filter = option }, label = { Text(option.label) })

@@ -43,6 +43,7 @@ import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.feature.notification.rememberNotifications
 import com.kwanwoo.app.feature.studio.MaintenanceNotice
 import com.kwanwoo.app.feature.studio.StudioTab
+import com.kwanwoo.app.feature.studio.studio
 import com.kwanwoo.app.ui.SystemBackHandler
 import com.kwanwoo.app.ui.model.toAuthor
 import kotlinx.coroutines.launch
@@ -120,7 +121,7 @@ private fun AppState.Content(appInForeground: Boolean, notifications: AppNotific
     }
     when {
         feature != null && (loggedIn || feature.guestAccessible()) -> key(feature) {
-            FeatureContent(feature, appInForeground, bottomBar)
+            FeatureContent(feature, appInForeground)
         }
         !loggedIn -> Login()
         else -> MainScreen(appInForeground, notifications, bottomBar)
@@ -133,14 +134,16 @@ private fun AppState.NavigationBar(unread: Int) {
     val shortcuts = MobileDestination.shortcuts(
         videos = MobileFeature.RECOMMENDED_VIDEO.key in supported,
         studio = MobileFeature.STUDIO.key in supported || MobileFeature.ORGANIZER.key in supported,
-        diary = currentMember != null,
     )
-    BottomNavigation(navigation.screen, unread, shortcuts, currentMember?.name.orEmpty(), currentMember?.profile) { item ->
+    val records = MobileDestination.records(currentMember != null, MobileFeature.STUDIO.key in supported)
+    BottomNavigation(navigation.screen, unread, shortcuts, records, currentMember?.name.orEmpty(), currentMember?.profile) { item ->
         when (item) {
             MobileDestination.SETTINGS -> { dialogs.visibilityError = null; dialogs.settingsOpen = true }
             MobileDestination.VIDEOS -> features.add(FeatureRoute.Videos())
             MobileDestination.STUDIO -> features.add(FeatureRoute.Studio())
             MobileDestination.DIARY -> features.add(FeatureRoute.Diary())
+            MobileDestination.WEEKLY -> openWeekReview()
+            MobileDestination.MONTHLY -> features.add(FeatureRoute.Studio(StudioTab.MONTH, review = true))
             else -> item.screen?.let(navigation::openScreen)
         }
     }
@@ -152,10 +155,20 @@ internal fun AppState.boardActions() = BoardActions(
     viewerEmail = currentMember?.email,
     onLikeChange = boards::setLiked,
     onBookmark = boards::toggleBookmark,
-    onReact = if (MobileFeature.STUDIO.key in api.serverFeatures.value && currentMember != null) ({ post ->
-        features.add(FeatureRoute.Studio(StudioTab.REACTIONS, target = "board/${post.id}",
-            author = if (post.memberEmail == currentMember?.email) 0 else post.authorId))
-    }) else null,
+    onReact = if (MobileFeature.STUDIO.key in api.serverFeatures.value && currentMember != null) {
+        { id, emoji -> boards.setReaction(id, emoji) }
+    } else null,
+    onMute = { author ->
+        scope.launch {
+            try {
+                api.studio("/mute/$author?mute=true", "PUT")
+                loadFeed()
+            } catch (error: Exception) {
+                showError(error, "작성자를 숨기지 못했습니다")
+            }
+        }
+    },
+    onUnauthorized = ::sessionExpired,
     onSaveTask = { dialogs.taskBoardId = it },
     onShare = { dialogs.shareBoardId = it },
     onComments = { boards.openComments(it) },
@@ -185,6 +198,5 @@ private fun AppState.Login() {
         onRecoverAccount = { features.add(FeatureRoute.Recover) },
         onAppeal = { features.add(FeatureRoute.Appeal) },
         onDemo = { features.add(FeatureRoute.Demo) },
-        onPortfolio = { features.add(FeatureRoute.Portfolio) },
     )
 }

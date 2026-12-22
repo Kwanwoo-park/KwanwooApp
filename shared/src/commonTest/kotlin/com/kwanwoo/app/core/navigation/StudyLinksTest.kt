@@ -1,6 +1,7 @@
 package com.kwanwoo.app.core.navigation
 
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.feature.admin.Section
 import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.feature.notification.NotificationDestination
 import com.kwanwoo.app.feature.notification.destination
@@ -28,11 +29,19 @@ class StudyLinksTest {
 
     @Test fun onlyAdminCanResolveOperationsAndOnlyTrustedPathsResolve() {
         assertNull(studyFeature("/studio#ops", false))
-        val ops = assertIs<FeatureRoute.Studio>(studyFeature("/studio?trace=$uuid#ops", true))
-        assertEquals(StudioTab.OPS, ops.tab)
-        assertEquals(uuid, ops.target)
+        val ops = assertIs<FeatureRoute.Admin>(studyFeature("/studio?trace=$uuid#ops", true))
+        assertEquals(Section.OPS, ops.query.section)
+        assertEquals(uuid, ops.query.filters["trace"])
+        assertNull(studyFeature("/admin/operations", false))
+        assertEquals(ops.query, assertIs<FeatureRoute.Admin>(studyFeature("/admin/operations?trace=$uuid", true)).query)
+        assertNull(assertIs<FeatureRoute.Admin>(studyFeature("/admin/operations?trace=bad", true)).query.filters["trace"])
+        assertEquals(Section.AUDIT, assertIs<FeatureRoute.Admin>(studyFeature("/admin/service-review", true)).query.section)
+        assertEquals(3, assertIs<FeatureRoute.Week>(studyFeature("/todo/week?weeksAgo=3", false)).offset)
+        assertIs<FeatureRoute.Diary>(studyFeature("/diary/list", false))
+        assertEquals(true, assertIs<FeatureRoute.Studio>(studyFeature("/studio?review=1#month", false)).review)
         val notification = RemoteNotification(1, "", notiGroup = "ADMIN", url = "/studio#ops")
-        assertEquals(NotificationDestination.Operations, notification.destination())
+        assertEquals(NotificationDestination.Admin("/admin/operations"), notification.destination())
+        assertEquals(notification.destination(), notification.copy(url = "/admin/operations").destination())
         assertNull(notification.copy(url = "https://other.invalid/studio#ops").destination())
         for (source in listOf("https://other.invalid/todo?task=1", "/recommendation?id=1&id=3",
             "/recommendation?id=1&t=-1", "/studio?room=a%2Fb&task=77#rooms", "/diary/write?id=-1")) {
@@ -40,10 +49,23 @@ class StudyLinksTest {
         }
     }
 
+    @Test fun workspaceLinksOpenTheSameToolsAsTheMemberMenu() {
+        val tabs = mapOf(
+            "/todo" to StudioTab.TASKS, "/todo#group" to StudioTab.ASSIGNED,
+            "/todo#focus" to StudioTab.FOCUS, "/studio#tasks" to StudioTab.TASKS,
+            "/board/bookmarks" to StudioTab.FOLDERS, "/collection" to StudioTab.COLLECTION,
+            "/bug-report#history" to StudioTab.REPORTS, "/studio#reports" to StudioTab.REPORTS,
+        )
+        tabs.forEach { (url, tab) -> assertEquals(tab, assertIs<FeatureRoute.Studio>(studyFeature(url, false)).tab) }
+        assertNull(studyFeature("/todo?task=1&task=2#group", false))
+        assertIs<FeatureRoute.BugReport>(studyFeature("/bug-report", false))
+        assertIs<FeatureRoute.AppealHistory>(studyFeature("/appeal", false))
+    }
+
     @Test fun studyLinksSelectNativeFeatures() {
         val expected = listOf("$base/studio#week", "$base/diary/write?id=41", "$base/studio?room=r&meeting=33#rooms")
         for (link in expected) assertNotNull(studyFeature(link, false))
-        assertIs<FeatureRoute.Studio>(studyFeature("$base/studio?trace=$uuid#ops", true))
+        assertIs<FeatureRoute.Admin>(studyFeature("$base/studio?trace=$uuid#ops", true))
         assertEquals(StudioTab.MONTH, assertIs<FeatureRoute.Studio>(studyFeature("$base/organizer", false)).tab)
         assertTrue(assertIs<FeatureRoute.Roof>(studyFeature("$base/playground?club=watch", false)).watch)
         assertNull(studyFeature("https://other.invalid/playground", true))

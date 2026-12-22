@@ -10,6 +10,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.navigation.allowsCallPrompt
 import com.kwanwoo.app.core.network.MobileFeature
@@ -219,10 +220,10 @@ internal fun AppState.Settings(callAlerts: CallAlerts, requestPush: (() -> Unit)
                 TextButton(onClick = requestPush) { Text("통화·채팅·할 일 푸시 알림 허용") }
             }
         },
-        onBugReport = if (MobileFeature.BUG_REPORTS.key in supported) ({
+        onSupport = {
             dialogs.settingsOpen = false
-            features.add(FeatureRoute.BugReport)
-        }) else null,
+            features.add(FeatureRoute.Studio(StudioTab.REPORTS))
+        },
         onPassword = { dialogs.settingsOpen = false; features.add(FeatureRoute.Password) },
         onAdmin = if (currentMember?.role == "ADMIN") ({ dialogs.settingsOpen = false; features.add(FeatureRoute.Admin()) }) else null,
         onWithdrawal = { dialogs.settingsOpen = false; dialogs.withdrawDialogOpen = true },

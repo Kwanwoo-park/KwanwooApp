@@ -140,8 +140,8 @@ class JournalApiTest {
         assertFailsWith<ApiException> { parseCollectionTotal("<h1>로그인</h1>") }
 
         val base = KwanwooApi.BASE_URL
-        assertEquals("$base/portfolio/", collectionLink("/portfolio/"))
-        assertEquals("$base/portfolio/", collectionLink("portfolio/"))
+        assertEquals("$base/playground", collectionLink("/playground"))
+        assertEquals("$base/playground", collectionLink("playground"))
         assertEquals("https://example.invalid/item", collectionLink("//example.invalid/item"))
         assertEquals("http://example.invalid/item", collectionLink("http://example.invalid/item"))
         assertNull(collectionLink("javascript:alert(1)"))

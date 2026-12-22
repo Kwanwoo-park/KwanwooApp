@@ -298,7 +298,7 @@ private fun NotificationPeriod.label(): String = when (this) {
 }
 
 private fun NotificationGroup.label(): String = when (this) {
-    NotificationGroup.FAVORITE -> "좋아요"
+    NotificationGroup.FAVORITE -> "반응"
     NotificationGroup.CHAT -> "채팅"
     NotificationGroup.COMMENT -> "댓글"
     NotificationGroup.FOLLOW -> "팔로우"

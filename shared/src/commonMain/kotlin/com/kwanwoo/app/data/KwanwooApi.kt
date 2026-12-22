@@ -393,13 +393,13 @@ class KwanwooApi(
         return authorized.token
     }
 
-    internal suspend fun downloadStudyFile(file: StudyFile): DownloadedStudyFile {
-        val token = if (file.admin) adminDownloadToken() else null
+    internal suspend fun downloadAdminFile(file: AdminFile): DownloadedStudyFile {
+        val token = adminDownloadToken()
         return directClient.prepareGet(BASE_URL + file.path) {
-            token?.let { bearerAuth(it) }
+            bearerAuth(token)
         }.execute { response ->
             if (!response.status.isSuccessful()) throw response.toApiException()
-            response.cacheStudyFile(file)
+            response.cacheStudyFile()
         }
     }
 

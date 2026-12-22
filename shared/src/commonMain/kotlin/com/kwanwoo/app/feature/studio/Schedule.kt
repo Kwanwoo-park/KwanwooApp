@@ -87,23 +87,20 @@ internal fun focusPath(minutes: Int, kind: String, id: Long): String {
 }
 
 @Composable
-internal fun Studio.MyTasks() {
-    Load("/focus/targets") { list ->
-        val targets = list.jsonArray.map { it.jsonObject }
-        for (kind in listOf("TODO", "TASK")) {
-            Tile(if (kind == "TODO") "개인 할 일" else "담당 그룹 할 일") {
-                val rows = targets.filter { it.str("kind") == kind }
-                if (rows.isEmpty()) Text("진행할 일이 없어요.")
-                rows.forEach { row ->
-                    val id = row.num("id")
-                    TextButton({
-                        if (kind == "TODO") navigate(FeatureRoute.SelectedTodo(id))
-                        else navigate(FeatureRoute.Studio(StudioTab.ROOMS, row.str("room"), "TASK/$id"))
-                    }) { Text(row.str("title")) }
-                    Text("이번 주 ${row.num("minutes")}분")
-                    Action("25분 집중", !busy) {
-                        change(focusPath(25, kind, id), "POST") { navigate(FeatureRoute.Studio(StudioTab.FOCUS)) }
-                    }
+internal fun Studio.AssignedTasks() {
+    Tile("내게 배정된 일") {
+        Action("그룹별 관리", !busy) { navigate(FeatureRoute.Studio(StudioTab.ROOMS, target = "TASKS")) }
+        Load("/focus/targets", allowEmpty = true) { list ->
+            val tasks = list.jsonArray.map { it.jsonObject }.filter { it.str("kind") == "TASK" }
+            if (tasks.isEmpty()) Text("진행할 그룹 할 일이 없어요.")
+            tasks.forEach { row ->
+                val id = row.num("id")
+                TextButton({
+                    navigate(FeatureRoute.Studio(StudioTab.ROOMS, row.str("room"), "TASK/$id"))
+                }) { Text(row.str("title")) }
+                Text("이번 주 ${row.num("minutes")}분")
+                Action("25분 집중", !busy) {
+                    change(focusPath(25, "TASK", id), "POST") { navigate(FeatureRoute.Studio(StudioTab.FOCUS)) }
                 }
             }
         }

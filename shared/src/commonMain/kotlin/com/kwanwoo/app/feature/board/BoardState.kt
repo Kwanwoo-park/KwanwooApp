@@ -10,6 +10,7 @@ import com.kwanwoo.app.core.navigation.AppNavigation
 import com.kwanwoo.app.core.navigation.PostPageState
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.storage.PhotoAttachment
 import com.kwanwoo.app.core.storage.uploadPhotos
 import com.kwanwoo.app.data.BoardVisibility
@@ -51,7 +52,7 @@ internal class BoardState(
     val listState = LazyListState()
     private val feed = mutableStateListOf<Post>()
     val posts: List<Post> get() = feed
-    private val pendingLikes = mutableSetOf<Long>()
+    private val pendingReactions = mutableSetOf<Long>()
     private val pendingBookmarks = mutableSetOf<Long>()
     var myGallery by mutableStateOf<ProfilePosts?>(null)
         private set
@@ -131,30 +132,43 @@ internal class BoardState(
     }
 
     fun setLiked(id: Long, liked: Boolean): Job? {
+        // Double-tapping an image must keep an existing emoji.
+        if (findPost(id)?.liked == liked) return null
+        return setReaction(id, if (liked) "❤️" else "")
+    }
+
+    fun setReaction(id: Long, emoji: String): Job? {
         val post = findPost(id) ?: return null
-        if (post.locked || post.liked == liked || !pendingLikes.add(id)) return null
+        if (post.locked || post.reaction == emoji || !pendingReactions.add(id)) return null
 
-        val originalCount = post.likeCount.toLong()
-        fun applyLike(value: Boolean, serverCount: Long? = null) {
-            val total = when {
-                serverCount != null -> serverCount
-                value == post.liked -> originalCount
-                value -> originalCount + 1
-                else -> originalCount - 1
-            }.coerceIn(0, Int.MAX_VALUE.toLong())
-            updatePost(id) { it.copy(liked = value, likeCount = total.toInt()) }
+        fun apply(value: String, serverCount: Long? = null) {
+            val total = serverCount ?: when {
+                value.isNotEmpty() == post.liked -> post.likeCount.toLong()
+                value.isEmpty() -> post.likeCount - 1L
+                else -> post.likeCount + 1L
+            }
+            updatePost(id) { it.copy(reaction = value, likeCount = total.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()) }
         }
-
-        applyLike(liked)
+        apply(emoji)
         return scope.launch {
             try {
-                val confirmed = if (liked) api.likePost(id) else api.unlikePost(id)
-                applyLike(confirmed.liked ?: liked, confirmed.count)
+                if (MobileFeature.STUDIO.key !in api.serverFeatures.value) {
+                    val result = if (emoji.isEmpty()) api.unlikePost(id) else api.likePost(id)
+                    val mine = when (result.liked) {
+                        false -> ""
+                        true -> emoji.ifEmpty { post.reaction }
+                        null -> emoji
+                    }
+                    apply(mine, result.count)
+                } else {
+                    val result = api.boardReactions(id, emoji)
+                    apply(result.mine.orEmpty(), result.counts.values.sum())
+                }
             } catch (exception: Exception) {
-                applyLike(post.liked)
-                showError(exception, "좋아요를 변경하지 못했습니다")
+                apply(post.reaction)
+                showError(exception, "반응을 변경하지 못했습니다")
             } finally {
-                pendingLikes.remove(id)
+                pendingReactions.remove(id)
             }
         }
     }

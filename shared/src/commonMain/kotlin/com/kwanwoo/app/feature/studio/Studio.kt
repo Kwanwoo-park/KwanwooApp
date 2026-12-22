@@ -17,18 +17,16 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 internal class Studio(
-    val api: KwanwooApi,
-    private val scope: CoroutineScope,
-    private val unauthorized: () -> Unit,
+    api: KwanwooApi,
+    scope: CoroutineScope,
+    unauthorized: () -> Unit,
     val source: (String) -> Unit,
     val external: (String) -> Unit,
     val navigate: (FeatureRoute) -> Unit,
     val film: (Long, Int) -> Unit,
     val roof: () -> Unit,
     val watch: () -> Unit,
-) {
-    private var revision by mutableIntStateOf(0)
-    var message by mutableStateOf("")
+) : StudioPanel(api, scope, unauthorized) {
     var dirtyNote by mutableStateOf(false)
     var pendingExit by mutableStateOf<(() -> Unit)?>(null)
 
@@ -36,6 +34,15 @@ internal class Studio(
         if (busy) return
         if (dirtyNote) pendingExit = action else action()
     }
+}
+
+internal open class StudioPanel(
+    val api: KwanwooApi,
+    private val scope: CoroutineScope,
+    private val unauthorized: () -> Unit,
+) {
+    private var revision by mutableIntStateOf(0)
+    var message by mutableStateOf("")
     var busy by mutableStateOf(false)
         private set
 

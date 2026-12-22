@@ -44,7 +44,7 @@ internal class VideoShare {
 }
 
 private enum class Tool(val title: String) {
-    NOTE("장면 기록"), COMMENT("댓글"), SHARE("채팅 공유"), LIST("재생목록")
+    NOTE("장면 기록"), SHARE("채팅 공유")
 }
 
 @Composable
@@ -54,7 +54,6 @@ internal fun RemotePanel.VideoTools(
     var tool by remember(id) { mutableStateOf(Tool.NOTE) }
     var seconds by remember(id) { mutableStateOf(position().toString()) }
     var note by remember(id) { mutableStateOf("") }
-    var comment by remember(id) { mutableStateOf("") }
     val share = remember(id) { VideoShare() }
     val at = videoSecond(seconds, duration)
     Strip {
@@ -63,14 +62,12 @@ internal fun RemotePanel.VideoTools(
         }
     }
     Status()
-    if (tool != Tool.LIST) {
-        FeatureField(seconds, { seconds = it.filter(Char::isDigit) }, "영상 시점 (초)", 7, !busy,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        if (at == null) Text("0~${duration ?: 3_599_999}초 사이로 입력해 주세요.", color = MaterialTheme.colorScheme.error)
-        Strip {
-            if (live) Action("현재 시점 가져오기", !busy) { seconds = position().toString() }
-            Action("이 시점 재생", at != null && !busy) { at?.let(play) }
-        }
+    FeatureField(seconds, { seconds = it.filter(Char::isDigit) }, "영상 시점 (초)", 7, !busy,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+    if (at == null) Text("0~${duration ?: 3_599_999}초 사이로 입력해 주세요.", color = MaterialTheme.colorScheme.error)
+    Strip {
+        if (live) Action("현재 시점 가져오기", !busy) { seconds = position().toString() }
+        Action("이 시점 재생", at != null && !busy) { at?.let(play) }
     }
     when (tool) {
         Tool.NOTE -> {
@@ -89,33 +86,6 @@ internal fun RemotePanel.VideoTools(
                 }
             }
         }
-        Tool.COMMENT -> {
-            var page by remember(id) { mutableIntStateOf(0) }
-            FeatureField(comment, { comment = it }, "공개 댓글", 500, !busy, multiline = true)
-            Action("댓글 등록", !busy && at != null && comment.isNotBlank()) {
-                val stamp = at ?: return@Action
-                val body = comment.trim()
-                submit("댓글을 등록했습니다.", { comment = ""; page = 0 }) {
-                    studio("/videos/$id/comments", "POST", buildJsonObject { put("body", body); put("at", stamp) })
-                }
-            }
-            Load(id to page, { studio("/videos/$id/comments?page=$page").jsonArray }) { comments ->
-                if (comments.isEmpty()) Text("표시할 댓글이 없습니다.")
-                for (item in comments) {
-                    val row = item.jsonObject
-                    val time = row.num("at").toInt()
-                    TextButton({ seconds = time.toString(); play(time) }, enabled = !busy) {
-                        Text("${row.str("name")} · ${time}초  ${row.str("body")}")
-                    }
-                    if (row.flag("removable")) ConfirmAction("댓글 삭제", "이 댓글을 삭제할까요?", !busy) {
-                        submit("댓글을 삭제했습니다.", { if (comments.size == 1 && page > 0) page-- }) {
-                            studio("/comments/" + row.num("id"), "DELETE")
-                        }
-                    }
-                }
-                PageControls(page, comments.size == 30) { if (!busy) page = it }
-            }
-        }
         Tool.SHARE -> Load("rooms", { studio("/rooms").jsonArray }) { rooms ->
             if (rooms.isEmpty()) Text("참여 중인 채팅방이 없습니다.")
             rooms.forEach { item ->
@@ -125,38 +95,6 @@ internal fun RemotePanel.VideoTools(
                     val stamp = at ?: return@ConfirmAction
                     submit("채팅방에 공유했습니다.") { share.send(this, id, stamp, room.str("id")) }
                 }
-            }
-        }
-        Tool.LIST -> AddToPlaylist(id)
-    }
-}
-
-@Composable
-private fun RemotePanel.AddToPlaylist(id: Long) {
-    var title by remember { mutableStateOf("") }
-    FeatureField(title, { title = it }, "새 재생목록 이름", 60, !busy)
-    fun add(name: String, listId: Long? = null, tracks: List<Long> = emptyList()) {
-        submit("재생목록에 추가했습니다.", { if (listId == null) title = "" }) {
-            studio("/playlists", "POST", buildJsonObject {
-                if (listId != null) put("id", listId)
-                put("title", name)
-                putJsonArray("tracks") { (tracks + id).forEach { add(it) } }
-            })
-        }
-    }
-    Action("새 목록에 추가", title.isNotBlank() && !busy) { add(title.trim()) }
-    Load("playlists", { studio("/playlists").jsonArray }) { lists ->
-        lists.forEach { item ->
-            val list = item.jsonObject
-            val tracks = list.tracks()
-            val name = list.str("title")
-            val suffix = when {
-                id in tracks -> "추가됨"
-                tracks.size >= 100 -> "가득 참"
-                else -> "추가"
-            }
-            Action("$name · $suffix", !busy && id !in tracks && tracks.size < 100) {
-                add(name, list.num("id"), tracks)
             }
         }
     }
