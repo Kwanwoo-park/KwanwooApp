@@ -120,12 +120,15 @@ private fun Studio.ChallengeDetails(route: FeatureRoute.Studio, path: String, de
     val ended = c.flag("ended")
     val shared = c.str("scope") != "PRIVATE"
     val clipboard = LocalClipboardManager.current
+    val days = c.num("days").coerceAtLeast(1)
+    fun rate(count: Long) = ((count * 100 + days / 2) / days).toString() + "%"
     Tile(c.str("title")) {
-        Text(scopes[c.str("scope")]+" · "+c.str("starts")+" ~ "+c.str("ends"))
+        val period = if (c.str("ends") < c.str("starts")) "시작 전 종료" else c.str("starts")+" ~ "+c.str("ends")
+        Text(scopes[c.str("scope")]+" · "+period)
         Text(c.str("goal"))
         val dayNames = c.str("weekdays").mapNotNull { "월화수목금토일".getOrNull(it - '1') }.joinToString(" ")
         if (dayNames.isNotBlank()) Text("인증 요일 · $dayNames")
-        if (ended && joined) Text("최종 달성률 " + (history.size * 100 / c.num("days").coerceAtLeast(1)) + "%")
+        if (ended && joined) Text("최종 달성률 " + rate(history.size.toLong()))
         if (ended) Text("종료된 챌린지예요.")
         if (room.isNotBlank()) Action("채팅방 열기") { source("/chat/chatRoom?roomId="+room.encoded()) }
         if (c.str("scope") == "LINK" && !ended) Action("초대 링크 복사") {
@@ -135,7 +138,7 @@ private fun Studio.ChallengeDetails(route: FeatureRoute.Studio, path: String, de
         if (joined) {
             Text("나의 인증 " + history.size + " / " + c.num("days") + "일")
             LinearProgressIndicator(progress = { history.size.toFloat()/c.num("days").coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth())
-            Text("현재 " + streak.num("current") + "일 연속 · 최장 " + streak.num("longest") + "일 연속")
+            Text((if (ended) "최종 " else "현재 ") + streak.num("current") + "일 연속 · 최장 " + streak.num("longest") + "일 연속")
         } else if (!ended) ConfirmAction("참여하기", "이름과 달성 일수, 오늘의 인증을 참여자들과 공유할까요?", !busy) {
             change("$path/participation", data = buildJsonObject { put("join", true) })
         }
@@ -187,9 +190,10 @@ private fun Studio.ChallengeDetails(route: FeatureRoute.Studio, path: String, de
             }
         }
     }
-    if (shared) Tile("함께하는 사람 · " + detail.num("peopleCount")) {
+    if (shared) Tile((if (ended) "최종 결과 · " else "함께하는 사람 · ") + detail.num("peopleCount")) {
         people.forEach { p ->
-            Text(p.str("name")+" · "+p.num("count")+"회 · "+p.num("streak")+"일 연속"+if (p.flag("today")) " · 오늘 완료" else "")
+            Text(p.str("name")+" · "+(if (ended) rate(p.num("count"))+" · " else "")+
+                p.num("count")+"회 · "+p.num("streak")+"일 연속"+if (!ended && p.flag("today")) " · 오늘 완료" else "")
             if (p.str("note").isNotBlank()) Text(p.str("note"))
             if (p.num("boardId") > 0) Action("인증 글") { source("/board/view?id="+p.str("boardId")) }
         }
