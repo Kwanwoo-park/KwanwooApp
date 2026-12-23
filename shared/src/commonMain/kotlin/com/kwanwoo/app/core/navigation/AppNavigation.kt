@@ -217,6 +217,7 @@ internal sealed interface FeatureRoute {
         val review: Boolean = false,
     ) : FeatureRoute {
         var tab by mutableStateOf(initial.forTarget(target))
+        var project by mutableStateOf(if (initial == StudioTab.PROJECTS) target.toLongOrNull() else null)
         var selectedRoom by mutableStateOf(room.ifBlank { null })
         var calendarDay: String? = null
     }

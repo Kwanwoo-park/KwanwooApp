@@ -113,8 +113,9 @@ internal fun StudioScreen(
     val features by api.serverFeatures.collectAsState()
     val organizerEnabled = MobileFeature.ORGANIZER.key in features
     val studioEnabled = MobileFeature.STUDIO.key in features
-    val tabs = remember(studioEnabled, organizerEnabled) {
-        StudioTab.menu(studioEnabled, organizerEnabled)
+    val projectsEnabled = MobileFeature.PROJECTS.key in features
+    val tabs = remember(studioEnabled, organizerEnabled, projectsEnabled) {
+        StudioTab.menu(studioEnabled, organizerEnabled, projectsEnabled)
     }
     val tab = when {
         route.tab in tabs || route.tab == StudioTab.REACTIONS && studioEnabled -> route.tab
@@ -151,6 +152,8 @@ internal fun StudioScreen(
             if (available) studio.leave {
                 if (tab == StudioTab.CHAT && route.room.isEmpty() && route.selectedRoom != null) {
                     route.selectedRoom = null
+                } else if (tab == StudioTab.PROJECTS && route.project != null) {
+                    route.project = null
                 } else back()
             }
         },
@@ -178,7 +181,7 @@ internal fun StudioScreen(
         WorkspaceTabs(tabs, tab, available, ::choose)
         studio.pendingExit?.let { exit ->
             AlertDialog(onDismissRequest = { studio.pendingExit = null },
-                title = { Text("저장하지 않은 메모 내용을 버릴까요?") },
+                title = { Text("저장하지 않은 내용을 버릴까요?") },
                 confirmButton = { TextButton({ studio.pendingExit = null; exit() }) { Text("버리기") } },
                 dismissButton = { TextButton({ studio.pendingExit = null }) { Text("계속 편집") } })
         }
@@ -209,6 +212,7 @@ internal fun StudioScreen(
 @Composable
 private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organizer: RemotePanel?) {
     when (tab) {
+        StudioTab.PROJECTS -> Projects(route)
         StudioTab.MONTH -> Month(route)
         StudioTab.TODAY -> Schedule(route, todayOnly = true)
         StudioTab.WEEK -> Schedule(route, todayOnly = false)

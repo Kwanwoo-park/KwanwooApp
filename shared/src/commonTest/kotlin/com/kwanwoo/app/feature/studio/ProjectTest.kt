@@ -30,4 +30,13 @@ class ProjectTest {
         assertEquals(blocks[2], toggleBlock(blocks[2], false))
         assertEquals("시작\n# 제목", insertBlock("시작\n/", "# 제목"))
     }
+
+    @Test fun movesDoNotOverwriteOtherFields() {
+        val card = Json.parseToJsonElement("""{"body":"내용","state":"OPEN","revision":7}""").jsonObject
+        val payload = moveCard(card, "DOING")
+        assertEquals(setOf("from","state","revision"), payload.keys)
+        assertEquals("OPEN", payload.str("from"))
+        assertEquals("DOING", payload.str("state"))
+        assertEquals(7L, payload.num("revision"))
+    }
 }

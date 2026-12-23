@@ -1,7 +1,7 @@
 package com.kwanwoo.app.feature.studio
 
 internal enum class StudioSection(val label: String) {
-    TODAY("오늘"), CALENDAR("일정"), TASKS("할 일"), ROOMS("모임"), ARCHIVE("보관함")
+    TODAY("오늘"), CALENDAR("일정"), TASKS("할 일"), PROJECTS("프로젝트"), ROOMS("모임"), ARCHIVE("보관함")
 }
 
 internal enum class StudioTab(
@@ -15,6 +15,7 @@ internal enum class StudioTab(
     TASKS("내 할 일", StudioSection.TASKS),
     ASSIGNED("그룹 할 일", StudioSection.TASKS),
     FOCUS("집중 타이머", StudioSection.TASKS),
+    PROJECTS("내 프로젝트", StudioSection.PROJECTS),
     ROOMS("약속", StudioSection.ROOMS),
     ROOM_TASKS("그룹 할 일", StudioSection.ROOMS),
     ROOM_MANAGE("권한·공지", StudioSection.ROOMS),
@@ -42,9 +43,10 @@ internal enum class StudioTab(
     }
 
     companion object {
-        fun menu(studio: Boolean = true, organizer: Boolean = true) = entries.filter {
+        fun menu(studio: Boolean = true, organizer: Boolean = true, projects: Boolean = true) = entries.filter {
             when {
                 it == REACTIONS -> false
+                it.section == StudioSection.PROJECTS -> studio && projects
                 it.organizer -> organizer
                 it == MONTH -> studio || organizer
                 else -> studio
