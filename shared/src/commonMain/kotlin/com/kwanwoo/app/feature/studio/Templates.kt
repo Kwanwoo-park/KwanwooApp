@@ -224,7 +224,7 @@ private fun Studio.Clone(route: FeatureRoute.Studio, doc: JsonObject, templateId
         var show by remember { mutableStateOf(false) }
         Action("복제 결과 미리보기") { show=!show }
         if (show) {
-            val target = if (templateId == null) "key=$shareKey" else "templateId=$templateId"
+            val target = if (templateId == null) "key=$shareKey" else "templateId=$templateId&templateRevision="+doc.num("revision")
             Load("/templates/preview?start=$start&$target",allowEmpty=true) { list ->
                 Text("할 일 "+list.jsonArray.size+"개")
                 list.jsonArray.forEach { raw ->
@@ -234,7 +234,10 @@ private fun Studio.Clone(route: FeatureRoute.Studio, doc: JsonObject, templateId
         }
         CreateProject(route, "내 프로젝트로 복제", true, buildJsonObject {
             put("start", start)
-            if (templateId != null) put("templateId", templateId)
+            if (templateId != null) {
+                put("templateId", templateId)
+                put("templateRevision", doc.num("revision"))
+            }
             if (shareKey != null) put("shareKey", shareKey)
         })
     }
@@ -268,9 +271,17 @@ private fun Studio.TemplateSettings(path: String,t: JsonObject) {
         }
     }
     if(previous.isNotBlank()) Load("$path/versions/$previous") { data ->
-        BlockView(data.jsonObject.str("body"))
-        ConfirmAction("비공개로 복원","현재 판매와 기존 링크를 종료하고 이전 내용으로 복원할까요?",!busy) {
-            change(path,data=data.jsonObject) { open=false }
+        Load(path) { saved ->
+            val current = saved.jsonObject
+            val old = data.jsonObject
+            val matches = current.num("revision") == old.num("revision")
+            Text("현재 버전 · "+current.str("title")+" → 복원할 버전 · "+old.str("title"))
+            Differences(remember(current,old) { compareLines(current.str("body"),old.str("body")) },
+                "현재 버전","복원할 버전")
+            if (!matches) Action("버전이 바뀌었어요. 다시 불러오기") { refresh() }
+            ConfirmAction("비공개로 복원","현재 판매와 기존 링크를 종료하고 이전 내용으로 복원할까요?",matches && !busy) {
+                change(path,data=old) { open=false }
+            }
         }
     }
 }
