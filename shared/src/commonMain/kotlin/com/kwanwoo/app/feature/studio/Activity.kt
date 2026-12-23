@@ -92,6 +92,70 @@ internal fun Studio.Activity(route: FeatureRoute.Studio) {
             Text("한국 시간 기준으로 완료한 할 일과 집중 세션, 게시글과 챌린지 인증을 집계합니다.")
             Strip {
                 Action("챌린지") { route.tab = StudioTab.CHALLENGES }
+                Action("프로필 편집") { route.tab = StudioTab.PROFILE }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ProfileHighlights(api: KwanwooApi, id: Long?, open: (String) -> Unit, unauthorized: () -> Unit) {
+    if (MobileFeature.ACTIVITY.key !in api.serverFeatures.collectAsState().value) return
+    var profile by remember(id) { mutableStateOf<JsonObject?>(null) }
+    var error by remember(id) { mutableStateOf("") }
+    var retry by remember(id) { mutableIntStateOf(0) }
+    LaunchedEffect(id, retry) {
+        try {
+            profile = api.studio(if (id == null) "/profile" else "/profile/$id").jsonObject
+        } catch (failure: Exception) {
+            if ((failure as? ApiException)?.statusCode !in listOf(403,404))
+                error = failure.requestError("프로필을 불러오지 못했어요.", unauthorized)
+        }
+    }
+    if (error.isNotEmpty()) Action("$error · 다시 시도") { error = ""; retry++ }
+    val p = profile ?: return
+    ProfileContent(p,open)
+}
+
+private val profileOrder = listOf("board","project","template","challenge","achievement","activity")
+private fun JsonObject.sectionOrder() = (get("order") as? JsonArray)?.map { it.jsonPrimitive.content } ?: profileOrder
+
+@Composable
+private fun ProfileContent(p: JsonObject, open: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (p.str("intro").isNotBlank()) Text(p.str("intro"))
+        if (p.str("goal").isNotBlank()) Text("지금 목표 · "+p.str("goal"), style = MaterialTheme.typography.titleMedium)
+        p.sectionOrder().forEach { kind ->
+            val items = listOfNotNull(p.child(kind)) + p.list("extras").filter { it.str("kind") == kind }.mapNotNull { it.child("item") }
+            items.forEach { x ->
+                val name = x.str("title")
+                val key = x.str("key")
+                when (kind) {
+                    "board" -> Action("대표 게시글 · $name") { open("/board/view?id=$key") }
+                    "project" -> Tile(name) {
+                        Text("프로젝트 · " + x.num("completed") + " / " + x.num("total") + " 완료")
+                        if (p.flag("own")) Action("열기") { open("/studio#projects/$key") }
+                    }
+                    "template" -> Action((if (x.num("price") > 0) "유료 템플릿 · " else "템플릿 · ") + name) {
+                        open("/studio#templates/$key")
+                    }
+                    "challenge" -> Action("챌린지 · $name") { open("/studio#challenges/$key") }
+                    "achievement" -> Text("$name · "+x.num("completed")+"일 인증")
+                    "activity" -> Tile("챌린지 인증 · 최근 365일") { Heatmap(x,false) }
+                }
+            }
+        }
+        if (p.flag("own")) Action("프로필 편집") { open("/studio#profile") }
+    }
+}
+
+@Composable
+internal fun Studio.EditProfile() {
+    var saved by remember { mutableIntStateOf(0) }
+    key(saved) {
+        Load("/profile") { data ->
+            Load("/profile/options") { options ->
+                ProfileFields(data.jsonObject, options.jsonObject) { saved++ }
             }
         }
     }
@@ -114,5 +178,130 @@ internal fun Studio.MyPostPicker(label: String, choose: (JsonObject) -> Unit) {
             Action("#"+post.str("key")+" · "+post.str("title")) { choose(post); show = false }
         }
         PageControls(page, data.jsonArray.size == 50) { page = it }
+    }
+}
+
+private val slots = mapOf("board" to "대표 게시글", "project" to "개인 프로젝트",
+    "template" to "공유 중인 템플릿", "challenge" to "링크 초대 챌린지")
+
+@Composable
+private fun Studio.ProfileFields(profile: JsonObject, options: JsonObject, onSaved: () -> Unit) {
+    val original = remember { profile }
+    var intro by remember { mutableStateOf(profile.str("intro")) }
+    var goal by remember { mutableStateOf(profile.str("goal")) }
+    var show by remember { mutableStateOf(profile.flag("showActivity")) }
+    val initial = remember(original) { slots.keys.associateWith { original.child(it)?.str("key").orEmpty() } }
+    var picks by remember { mutableStateOf(initial) }
+    var privateChecks by remember { mutableStateOf(original.flag("includePrivate")) }
+    var roomChecks by remember { mutableStateOf(original.flag("includeRoom")) }
+    var order by remember { mutableStateOf(original.sectionOrder()) }
+    var extras by remember { mutableStateOf(original.list("extras")) }
+    var added by remember { mutableStateOf<JsonObject?>(null) }
+    var arrange by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf(false) }
+    val labels = slots + mapOf("achievement" to "챌린지 기록", "activity" to "활동")
+    val changed = privateChecks != original.flag("includePrivate") || roomChecks != original.flag("includeRoom") ||
+        extras != original.list("extras") || order != original.sectionOrder() || intro != original.str("intro") || goal != original.str("goal") || show != original.flag("showActivity") || picks != initial
+    SideEffect { dirtyNote = changed }
+    DisposableEffect(Unit) { onDispose { dirtyNote = false } }
+    val current = profile.num("revision") == original.num("revision")
+    Tile("프로필 편집") {
+        Text("프로필을 볼 수 있는 회원에게 선택한 항목을 보여줘요.")
+        Input("소개", intro, true) { intro = it.take(200) }
+        Input("지금 목표", goal) { goal = it.take(100) }
+        slots.forEach { (slot, title) ->
+            val choices = (options.list(slot+"s") + listOfNotNull(original.child(slot), added.takeIf { slot == "board" })).distinctBy { it.str("key") }
+            var visible by remember { mutableStateOf(false) }
+            Box {
+                val selected = choices.find { it.str("key") == picks[slot] }
+                Action(title+" · "+(selected?.str("title") ?: "표시 안 함")) { visible = true }
+                DropdownMenu(visible, { visible = false }) {
+                    DropdownMenuItem(text = { Text("표시 안 함") }, onClick = {
+                        picks = picks + (slot to ""); visible = false
+                    })
+                    choices.forEach { item ->
+                        DropdownMenuItem(text = { Text(item.str("title")) }, onClick = {
+                            picks = picks + (slot to item.str("key")); visible = false
+                        })
+                    }
+                }
+            }
+        }
+        Text("프로젝트는 이름과 진행률만 표시됩니다. 템플릿과 챌린지 링크도 선택하면 공개돼요.")
+        MyPostPicker("대표 게시글 검색") { post -> added=post; picks=picks+("board" to post.str("key")) }
+        Action("추가 고정 · 종류별 최대 3개") { more = !more }
+        if (more) {
+            extras.forEach { x ->
+                Action("해제 · "+x.child("item")?.str("title")) { extras=extras-x }
+            }
+            labels.filterKeys { it != "activity" }.forEach { (kind,label) ->
+                val chosen = extras.filter { it.str("kind")==kind }.map { it.child("item")?.str("key") }
+                fun add(item: JsonObject) {
+                    if (item.str("key") in chosen || item.str("key")==picks[kind]) return
+                    extras=extras+buildJsonObject { put("kind",kind); put("item",item) }
+                }
+                if (chosen.size < (if (kind=="achievement") 3 else 2)) {
+                    if (kind == "board") MyPostPicker("＋ $label") { add(it) }
+                    else {
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            Action("＋ $label") { menu = !menu }
+                            DropdownMenu(menu,{menu=false}) {
+                                val list=options.list(kind+"s")
+                                if(list.isEmpty()) Text("선택할 항목이 없어요.")
+                                list.forEach { item -> DropdownMenuItem(
+                                    text = { Text(item.str("title")) },onClick = { add(item); menu=false }) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Action("표시 순서") { arrange=!arrange }
+        if (arrange) order.forEachIndexed { i,kind ->
+            Strip {
+                Text(labels[kind].orEmpty())
+                fun move(to: Int) { order=order.toMutableList().apply { add(to,removeAt(i)) } }
+                if (i>0) Action("위") { move(i-1) }
+                if (i<order.lastIndex) Action("아래") { move(i+1) }
+            }
+        }
+        Text("링크 초대 챌린지 인증 횟수 공개")
+        Switch(show, { show = it })
+        if (show) {
+            Strip { Text("개인 인증 포함"); Switch(privateChecks,{privateChecks=it}) }
+            Strip { Text("채팅방 인증 포함"); Switch(roomChecks,{roomChecks=it}) }
+        }
+        Action("저장된 프로필 방문자 미리보기") { preview=!preview }
+        if(preview) Load("/profile/preview") { data ->
+            Tile("방문자 · 비구매자 기준") { ProfileContent(data.jsonObject,source) }
+        }
+        if (!current) Text("다른 화면에서 수정했어요. 작성한 내용을 복사한 후 다시 열어 주세요.")
+        Action("저장", changed && current && !busy) {
+            change("/profile", data = buildJsonObject {
+                put("intro", intro)
+                put("goal", goal)
+                put("showActivity", show)
+                put("includePrivate", privateChecks)
+                put("includeRoom", roomChecks)
+                put("order",buildJsonArray { order.forEach { add(it) } })
+                put("extras",buildJsonArray {
+                    extras.forEach { x -> add(buildJsonObject {
+                        put("kind",x.str("kind"))
+                        put("key",x.child("item")?.str("key"))
+                    }) }
+                })
+                put("boardId", picks["board"]?.toLongOrNull())
+                put("projectId", picks["project"]?.toLongOrNull())
+                put("templateKey", picks["template"]?.takeIf { it.isNotBlank() })
+                put("challengeKey", picks["challenge"]?.takeIf { it.isNotBlank() })
+                put("revision", original.num("revision"))
+            }) {
+                dirtyNote = false
+                onSaved()
+                message = "프로필을 저장했어요."
+            }
+        }
     }
 }

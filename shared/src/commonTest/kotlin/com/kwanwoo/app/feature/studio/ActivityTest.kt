@@ -18,7 +18,7 @@ class ActivityTest {
 
     @Test fun menusAndInviteLinksRespectCapabilities() {
         val old = StudioTab.menu(activity = false)
-        assertFalse(StudioTab.CHALLENGES in old)
+        assertFalse(StudioTab.CHALLENGES in old || StudioTab.PROFILE in old)
         val code = "12345678-aaaa-4bbb-bccc-123456789abc"
         assertEquals(code, challengeCode("[챌린지] /studio#challenges/$code"))
         assertNull(challengeCode("[챌린지] /studio#challenges/$code/more"))

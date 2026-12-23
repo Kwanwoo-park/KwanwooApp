@@ -118,6 +118,7 @@ internal fun ProfileScreen(
     onOpenFollowers: (() -> Unit)?,
     onOpenFollowing: (() -> Unit)?,
     onEditPhoto: (() -> Unit)?,
+    highlights: @Composable () -> Unit,
     menuActions: List<Pair<String, () -> Unit>>,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -161,6 +162,7 @@ internal fun ProfileScreen(
                     Text(info?.let { "팔로잉 ${it.following}명" } ?: "팔로잉")
                 }
             }
+            highlights()
         }
     }
 }

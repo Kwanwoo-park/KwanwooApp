@@ -13,6 +13,7 @@ internal enum class StudioTab(
     TODAY("오늘", StudioSection.TODAY),
     CHALLENGES("챌린지", StudioSection.TODAY),
     ACTIVITY("활동", StudioSection.TODAY),
+    PROFILE("프로필", StudioSection.TODAY),
     WEEK("주간", StudioSection.CALENDAR),
     TASKS("내 할 일", StudioSection.TASKS),
     ASSIGNED("그룹 할 일", StudioSection.TASKS),

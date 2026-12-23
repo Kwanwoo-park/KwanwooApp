@@ -17,6 +17,7 @@ import com.kwanwoo.app.feature.member.FollowListType
 import com.kwanwoo.app.feature.member.FollowProfileActions
 import com.kwanwoo.app.feature.member.MemberDetailScreen
 import com.kwanwoo.app.feature.member.ProfileScreen
+import com.kwanwoo.app.feature.studio.ProfileHighlights
 import com.kwanwoo.app.feature.member.ReportTarget
 import com.kwanwoo.app.feature.member.ReportTargetType
 import com.kwanwoo.app.ui.model.Screen
@@ -69,6 +70,9 @@ internal fun AppState.Profile(padding: PaddingValues) {
         onOpenFollowers = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWERS)) } },
         onOpenFollowing = member?.let { { features.add(FeatureRoute.Follow(it, FollowListType.FOLLOWING)) } },
         onEditPhoto = member?.let { { dialogs.photoEditorOpen = true } },
+        highlights = {
+            if (member != null) ProfileHighlights(api, null, ::openTodoSource, ::sessionExpired)
+        },
         menuActions = buildList {
             if (member != null) add("내 일기" to { features.add(FeatureRoute.Diary()) })
             add("할 일" to { navigation.openScreen(Screen.Todos) })
@@ -123,6 +127,7 @@ internal fun AppState.Member(profile: MemberProfileState) {
         } else null,
         isOpeningChat = chats.openingDirect,
         additionalActions = { info ->
+            if (member.id > 0) ProfileHighlights(api, member.id, ::openTodoSource, ::sessionExpired)
             val viewer = currentMember
             if (viewer != null && member.email.isNotBlank()) {
                 FollowProfileActions(

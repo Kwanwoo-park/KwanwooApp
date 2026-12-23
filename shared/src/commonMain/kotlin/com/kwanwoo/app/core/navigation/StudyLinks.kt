@@ -89,6 +89,7 @@ private fun Url.workspace(): FeatureRoute.Studio? {
     }
     val tab = when (key) {
         "activity" -> StudioTab.ACTIVITY
+        "profile" -> StudioTab.PROFILE
         "challenges" -> StudioTab.CHALLENGES
         "projects" -> StudioTab.PROJECTS
         "templates" -> StudioTab.TEMPLATES

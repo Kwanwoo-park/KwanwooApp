@@ -218,6 +218,7 @@ internal fun StudioScreen(
 private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organizer: RemotePanel?) {
     when (tab) {
         StudioTab.ACTIVITY -> Activity(route)
+        StudioTab.PROFILE -> EditProfile()
         StudioTab.CHALLENGES -> Challenges(route)
         StudioTab.PROJECTS -> Projects(route)
         StudioTab.TEMPLATES -> Templates(route)
