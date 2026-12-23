@@ -11,6 +11,8 @@ import com.kwanwoo.app.ui.requestError
 import kotlin.uuid.Uuid
 import kotlin.uuid.ExperimentalUuidApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,14 +30,14 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
     var key by remember { mutableStateOf(Uuid.random().toString()) }
     var status by remember { mutableStateOf("") }
     var recover by remember { mutableStateOf(false) }
-    var conflict by remember { mutableStateOf(false) }
+    val current = doc == null || revision == doc.num("revision")
     val writes = remember { Mutex() }
     val changed = title != initial?.str("title").orEmpty() || body != initial?.str("body").orEmpty()
     SideEffect { dirtyNote = changed }
     DisposableEffect(path) { onDispose { dirtyNote = false } }
-    if (canRename) Input("이름", title) { title = it.take(120) }
+    if (canRename) Input("이름", title, enabled = !busy) { title = it.take(120) }
     if (template) Text("체크 항목은 복제 시 할 일이 돼요. 끝에 @+2를 적으면 시작일 이틀 뒤가 마감일이에요.")
-    BlockInput("내용", body) { body = it }
+    key(key) { BlockInput("내용", body, enabled = !busy) { body = it } }
     fun draft() = buildJsonObject {
         put("title",title)
         put("body",body)
@@ -43,13 +45,17 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
         put("key",key)
     }
     if (!template) {
-        LaunchedEffect(title,body,key,busy) {
+        LaunchedEffect(title,body,key,busy,revision,current) {
             if (!changed || busy) return@LaunchedEffect
+            val snapshot = draft()
             status = "초안 저장 대기 중"
             delay(1200)
             try {
-                writes.withLock { api.studio("$path/drafts","PUT",draft()) }
-                status = "내 초안 저장됨"
+                // Finish each started request before a newer draft or final save takes the lock.
+                withContext(NonCancellable) {
+                    writes.withLock { api.studio("$path/drafts","PUT",snapshot) }
+                }
+                if (snapshot == draft()) status = "내 초안 저장됨"
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { status = failure.requestError("임시저장에 실패했어요.",unauthorized) }
         }
@@ -69,12 +75,19 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
                 val item = raw.jsonObject
                 Text(item.str("savedAt").shortDate()+" · "+item.str("body").take(80))
                 Strip {
-                    ConfirmAction("복구","편집창에 이 초안을 불러올까요?",!busy) {
-                        key = item.str("key")
-                        if (canRename) title = item.str("title")
-                        body = item.str("body")
-                        conflict = revision != item.num("revision")
-                        recover = false
+                    ConfirmAction("복구", if (changed) "현재 내용을 초안으로 저장한 뒤 불러올까요?" else "이 초안을 불러올까요?", !busy) {
+                        val before = draft()
+                        perform {
+                            if (changed) writes.withLock { studio("$path/drafts","PUT",before) }
+                            // An older snapshot of the open draft must not overwrite the saved input.
+                            key = if (changed && key == item.str("key")) Uuid.random().toString() else item.str("key")
+                            if (canRename) title = item.str("title")
+                            body = item.str("body")
+                            revision = item.num("revision")
+                            recover = false
+                            status = "불러온 초안을 확인하고 저장하세요."
+                            status
+                        }
                     }
                     ConfirmAction("폐기","이 초안을 삭제할까요?",!busy) {
                         change("$path/drafts/"+item.str("key"),"DELETE")
@@ -83,22 +96,20 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
             }
         }
     }
-    val current = !conflict && (doc == null || revision == doc.num("revision"))
-    if (!current && doc != null) {
+    if (!current) {
         Tile("최신 저장본 · 위에는 내 입력이 남아 있어요") {
             Text(doc.str("title"))
             Text(doc.str("body"))
             fun accept() {
                 if (!canRename) title=doc.str("title")
                 revision=doc.num("revision")
-                conflict=false
             }
             Strip {
                 Action("합치기",body.length+doc.str("body").length+2<=20000) {
                     body=doc.str("body")+"\n\n"+body
                     accept()
                 }
-                Action("내 내용 유지") { accept() }
+                Action("내 내용 유지", !busy) { accept() }
             }
         }
     }
@@ -116,7 +127,7 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
                 "저장했어요."
             }
         }
-        Action("닫기") { leave(close) }
+        Action("닫기", !busy) { leave(close) }
     }
 }
 

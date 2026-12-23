@@ -42,10 +42,11 @@ internal fun Tile(title: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun Input(name: String, value: String, multiline: Boolean = false, set: (String) -> Unit) {
+internal fun Input(name: String, value: String, multiline: Boolean = false, enabled: Boolean = true, set: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = set,
+        enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
         label = { Text(name) },
         singleLine = !multiline,
