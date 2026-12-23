@@ -1,6 +1,7 @@
 package com.kwanwoo.app.feature.studio
 
 import androidx.compose.material3.*
+import com.kwanwoo.app.core.network.MobileFeature
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -85,7 +86,9 @@ internal fun Studio.SharedEditor(path: String, note: JsonObject, owner: Boolean)
     var reference by remember(path) { mutableStateOf<NoteRevision?>(null) }
     val conflict = draft.latest
     Input(if (conflict == null) "제목" else "내 입력 · 제목", text.title) { draft.input = draft.input.copy(title = it) }
-    Input("내용", text.content, true) { draft.input = draft.input.copy(content = it) }
+    BlockInput("내용", text.content, showTools = MobileFeature.PROJECTS.key in api.serverFeatures.collectAsState().value) {
+        draft.input = draft.input.copy(content = it)
+    }
     val valid = text.title.isNotBlank() || text.content.isNotBlank()
     if (conflict == null) {
         Action("내용 저장", !busy && valid && draft.dirty) {

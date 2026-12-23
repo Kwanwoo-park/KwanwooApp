@@ -54,7 +54,7 @@ import kotlinx.coroutines.launch
 import kotlin.uuid.Uuid
 
 @Composable
-internal fun MemoScreen(api: KwanwooApi, memberId: Long, onBack: () -> Unit, onUnauthorized: () -> Unit) {
+internal fun MemoScreen(api: KwanwooApi, memberId: Long, onBack: () -> Unit, onUnauthorized: () -> Unit, toPost: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var pinnedOnly by remember { mutableStateOf(false) }
@@ -71,7 +71,7 @@ internal fun MemoScreen(api: KwanwooApi, memberId: Long, onBack: () -> Unit, onU
 
     var local by remember { mutableStateOf<MemoDraft?>(null) }
     if (editorOpen) {
-        MemoEditor(api, selectedMemo, memberId, onUnauthorized, local = local) {
+        MemoEditor(api, selectedMemo, memberId, onUnauthorized, local = local, toPost = toPost) {
             local = null
             editorOpen = false
             selectedMemo = null

@@ -76,6 +76,8 @@ internal fun AppState.MainScreen(
                 api = api,
                 memberId = currentMember?.id ?: 0,
                 share = boardShare,
+                excerpt = views.memoExcerpt,
+                consumeExcerpt = { views.memoExcerpt = null },
                 payout = boards.payout,
                 selectPayout = { features.add(FeatureRoute.BoardPayment()) },
                 clearPayout = { boards.payout = null },
@@ -132,7 +134,10 @@ internal fun AppState.MainScreen(
             }
             Screen.Memos -> {
                 val back = navigation::back
-                MemoAccess(back) { owner -> MemoScreen(api, owner, back, ::sessionExpired) }
+                MemoAccess(back) { owner -> MemoScreen(api, owner, back, ::sessionExpired) { excerpt ->
+                    views.memoExcerpt = excerpt
+                    navigation.openScreen(Screen.Write)
+                } }
             }
         }
     }

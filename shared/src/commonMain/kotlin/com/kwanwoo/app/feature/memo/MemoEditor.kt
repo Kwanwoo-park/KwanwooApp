@@ -26,6 +26,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import com.kwanwoo.app.feature.studio.BlockTools
+import com.kwanwoo.app.feature.studio.ConfirmAction
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +64,7 @@ internal fun MemoEditor(
     onUnauthorized: () -> Unit,
     share: IncomingShare? = null,
     local: MemoDraft? = null,
+    toPost: ((String) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -188,6 +191,19 @@ internal fun MemoEditor(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp),
             )
             val canChangeSettings = !editor.writing && !editor.conflict
+            if (canChangeSettings && MobileFeature.PROJECTS.key in api.serverFeatures.collectAsState().value) {
+                val selection = fields.body.selection
+                val selected = fields.content.substring(selection.min, selection.max)
+                BlockTools(fields.content, api, memoTitle = fields.title,
+                    selected = selected, unauthorized = onUnauthorized, selection = selection,
+                    onCursor = { _, offset -> fields.body.edit { this.selection = androidx.compose.ui.text.TextRange(offset) } }) { value ->
+                    fields.body.edit { replace(0, length, value) }
+                }
+                if (toPost != null && selected.isNotBlank()) {
+                    ConfirmAction("선택한 부분을 게시글로", "선택한 문장만 게시글 작성 화면에 가져갈까요?",
+                        selected.length <= 8000) { toPost(selected) }
+                }
+            }
             PreferenceSwitch("상단 고정", fields.pinned, canChangeSettings) { pinned ->
                 changeSettings(fields.copy(pinned = pinned))
             }

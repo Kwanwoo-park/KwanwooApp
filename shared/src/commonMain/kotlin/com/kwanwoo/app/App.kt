@@ -150,6 +150,7 @@ private fun AppState.NavigationBar(unread: Int) {
 }
 
 internal fun AppState.boardActions() = BoardActions(
+    onBlockLink = ::openTodoSource,
     api = api,
     onPurchase = { features.add(FeatureRoute.BoardPayment(it)) },
     viewerEmail = currentMember?.email,

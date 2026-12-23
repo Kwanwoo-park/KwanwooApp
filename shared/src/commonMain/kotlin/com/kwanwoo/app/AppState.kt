@@ -76,6 +76,7 @@ internal class AppState(
     val dialogs get() = views.dialogs
 
     inner class MemberViews {
+        var memoExcerpt by mutableStateOf<String?>(null)
         val memberLock = Mutex()
         val boards = BoardState(api, navigation, scope, ::sessionExpired, ::showError)
         val accounts = AccountListState(api, ::sessionExpired)

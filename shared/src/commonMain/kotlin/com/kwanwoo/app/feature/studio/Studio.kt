@@ -39,7 +39,7 @@ internal class Studio(
 internal open class StudioPanel(
     val api: KwanwooApi,
     private val scope: CoroutineScope,
-    private val unauthorized: () -> Unit,
+    val unauthorized: () -> Unit,
 ) {
     private var revision by mutableIntStateOf(0)
     var message by mutableStateOf("")

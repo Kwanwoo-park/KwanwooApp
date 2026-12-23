@@ -1,0 +1,292 @@
+package com.kwanwoo.app.feature.studio
+
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.navigation.traceFormat
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.ui.requestError
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.*
+
+private val check = Regex("""^(\s*- \[)([ xX])(]\s+)(.*)$""")
+private val boardLink = Regex("""\[게시글] (/board/view\?id=[1-9]\d*)""")
+private val webLink = Regex("""(!?)\[([^]]*)]\((https?://[^\s]+)\)""")
+private const val CHALLENGE = "[챌린지] /studio#challenges/"
+private const val TEMPLATE = "[템플릿] /studio#templates/"
+private val marker = Regex("""(?m)^(#{1,3} |> |```|---$|\||\s*- \[[ xX]] |!?\[)""")
+
+internal fun hasBlocks(text: String) = marker.containsMatchIn(text)
+internal fun challengeCode(line: String): String? =
+    line.takeIf { it.startsWith(CHALLENGE) }?.removePrefix(CHALLENGE)?.takeIf(traceFormat::matches)
+
+internal fun templateCode(line: String): String? =
+    line.takeIf { it.startsWith(TEMPLATE) }?.removePrefix(TEMPLATE)?.takeIf(traceFormat::matches)
+
+internal fun splitBlocks(text: String): List<String> {
+    val rows = text.lines()
+    val blocks = mutableListOf<String>()
+    var next = 0
+    while (next < rows.size) {
+        val start = next
+        val first = rows[next++]
+        if (first.trimStart().startsWith("```")) {
+            while (next < rows.size) {
+                if (rows[next++].trimStart().startsWith("```")) break
+            }
+        } else if (first.startsWith("|") && first.endsWith("|")) {
+            while (next < rows.size && rows[next].startsWith("|") && rows[next].endsWith("|")) next++
+        }
+        blocks += rows.subList(start, next).joinToString("\n")
+    }
+    return blocks
+}
+
+internal fun toggleBlock(line: String, done: Boolean) = check.replace(line) { match ->
+    match.groupValues[1] + (if (done) "x" else " ") + match.groupValues[3] + match.groupValues[4]
+}
+
+@Composable
+internal fun BlockView(text: String, open: ((String) -> Unit)? = null, collapsed: Boolean = false,
+                       update: ((String) -> Unit)? = null) {
+    val all = remember(text) { splitBlocks(text) }
+    if (all.size > 500) {
+        Text(if (collapsed) text.take(300) else text)
+        if (update != null) Text("500블록을 넘는 글은 본문에서 직접 편집해 주세요.")
+        return
+    }
+    var editing by remember(text) { mutableStateOf<Int?>(null) }
+    val shown = if (collapsed) all.take(6) else all
+    val uri = LocalUriHandler.current
+    fun move(i: Int, into: Int) {
+        val rows = all.toMutableList()
+        rows.add(into, rows.removeAt(i))
+        update?.invoke(rows.joinToString("\n"))
+    }
+    val folded = remember(text) { mutableStateListOf<Int>() }
+    val headings = remember(text) { all.indices.filter { all[it].matches(Regex("#{1,3} .*")) } }
+    val positions = remember(text) { mutableMapOf<Int, Float>() }
+    if (update == null && !collapsed && headings.size > 1) {
+        var menu by remember { mutableStateOf(false) }
+        Action("목차") { menu = !menu }
+        if (menu) {
+            Action("모두 펼치기") { folded.clear() }
+            headings.forEach { target ->
+                Action(all[target].substringAfter(' ')) {
+                    folded.clear()
+                    folded.addAll(headings.filter { it != target })
+                    menu = false
+                }
+            }
+        }
+    }
+    var hidden = false
+    shown.forEachIndexed { index, line ->
+        if (!collapsed && update == null && index in headings) {
+            hidden = index in folded
+            val closed = hidden
+            TextButton(onClick = { if (closed) folded.remove(index) else folded.add(index) }) {
+                Text((if (closed) "▸ " else "▾ ") + line.substringAfter(' '), style = MaterialTheme.typography.titleLarge)
+            }
+            return@forEachIndexed
+        }
+        if (hidden) return@forEachIndexed
+        val task = check.matchEntire(line)
+        val code = templateCode(line)
+        val invite = challengeCode(line)
+        val board = boardLink.matchEntire(line)?.groupValues?.get(1)
+        val web = webLink.matchEntire(line)?.groupValues
+        val display = if (collapsed) line.take(300) else line
+        when {
+            task != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                val done = task.groupValues[2] != " "
+                Checkbox(done, if (update == null) null else { checked ->
+                    val rows = all.toMutableList()
+                    rows[index] = toggleBlock(line, checked)
+                    update(rows.joinToString("\n"))
+                })
+                Text(task.groupValues[4], textDecoration = if (done) TextDecoration.LineThrough else null)
+            }
+            code != null && open != null -> Action("템플릿 열기 · 내 작업실에 복제") { open("/studio#templates/$code") }
+            invite != null && open != null -> Action("챌린지 보기 · 참여하기") { open("/studio#challenges/$invite") }
+            board != null && open != null -> Action("게시글 열기") { open(board) }
+            web != null -> TextButton(onClick = { runCatching { uri.openUri(web[3]) } }) {
+                Text((if (web[1] == "!") "사진 · " else "") + web[2].ifBlank { web[3] })
+            }
+            line.startsWith("# ") || line.startsWith("## ") || line.startsWith("### ") ->
+                Text(display.substringAfter(' '), style = MaterialTheme.typography.titleLarge)
+            line.startsWith("> ") -> Text("│ " + display.drop(2), color = MaterialTheme.colorScheme.primary)
+            line == "---" -> HorizontalDivider()
+            line.trimStart().startsWith("```") || line.startsWith("|") -> Text(
+                display.removePrefix("```\n").removeSuffix("\n```"),
+                modifier = Modifier.horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace)
+            else -> Text(display)
+        }
+        if (update != null) Strip {
+            Text("↕", Modifier.onGloballyPositioned { positions[index] = it.positionInRoot().y }
+                .pointerInput(all, index) {
+                    var delta = 0f
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { delta = 0f },
+                        onDrag = { change, amount -> change.consume(); delta += amount.y },
+                        onDragEnd = {
+                            val target = (positions[index] ?: 0f) + delta
+                            positions.keys.minByOrNull { kotlin.math.abs(positions.getValue(it) - target) }?.let {
+                                if (it != index) move(index,it)
+                            }
+                        },
+                    )
+                }.padding(12.dp))
+            Action("편집") { editing = index }
+            Action("복제", all.size < 500) {
+                update(all.toMutableList().apply { add(index,line) }.joinToString("\n"))
+            }
+            if (index > 0) Action("위") { move(index, index - 1) }
+            if (index < all.lastIndex) Action("아래") { move(index, index + 1) }
+            Action("삭제") { update(all.filterIndexed { i, _ -> i != index }.joinToString("\n")) }
+        }
+    }
+    if (collapsed && all.size > shown.size) Text("…")
+    if (update != null) editing?.let { index ->
+        var replacement by remember(index) { mutableStateOf(all[index]) }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("블록 내용 수정") },
+            text = { Input("블록 내용", replacement, true) { replacement = it } },
+            confirmButton = {
+                TextButton(onClick = {
+                    val rows = all.toMutableList()
+                    rows[index] = replacement
+                    update(rows.joinToString("\n"))
+                    editing = null
+                }) { Text("확인") }
+            },
+            dismissButton = { TextButton({ editing = null }) { Text("취소") } },
+        )
+    }
+}
+
+internal data class BlockInsertion(val text: String, val cursor: Int)
+
+internal fun formatBlock(command: String, snippet: String, selected: String): String {
+    if (selected.isEmpty()) return snippet
+    return when (command) {
+        "텍스트" -> selected
+        "제목" -> "# $selected"
+        "인용문" -> selected.lines().joinToString("\n") { "> $it" }
+        "체크리스트" -> selected.lines().joinToString("\n") { "- [ ] $it" }
+        "할 일", "일정" -> selected.lines().joinToString("\n") { "- [ ] $it @" + snippet.substringAfterLast('@') }
+        "코드" -> "```\n$selected\n```"
+        "링크" -> "[$selected](https://)"
+        "이미지" -> "![$selected](https://)"
+        else -> snippet
+    }
+}
+
+internal fun insertAt(text: String, range: TextRange, block: String): BlockInsertion {
+    val left = text.take(range.min)
+    val before = if (left.substringAfterLast('\n') == "/") left.dropLast(1) else left
+    val after = text.drop(range.max)
+    val inserted = before + (if (before.isEmpty() || before.endsWith('\n')) "" else "\n") + block
+    return BlockInsertion(inserted + (if (after.isEmpty() || after.startsWith('\n')) "" else "\n") + after, inserted.length)
+}
+
+internal fun insertBlock(text: String, value: String) = insertAt(text, TextRange(text.length), value).text
+
+@Composable
+internal fun BlockInput(
+    name: String, value: String, api: KwanwooApi? = null, post: Boolean = false,
+    enabled: Boolean = true, showTools: Boolean = true, modifier: Modifier = Modifier.fillMaxWidth(),
+    unauthorized: () -> Unit = {}, update: (String) -> Unit,
+) {
+    var editor by remember { mutableStateOf(TextFieldValue(value,TextRange(value.length))) }
+    val current = if (editor.text == value) editor else TextFieldValue(value,TextRange(value.length))
+    OutlinedTextField(
+        value = current, enabled = enabled, modifier = modifier, label = { Text(name) }, minLines = 4, maxLines = 12,
+        onValueChange = { next ->
+            if (next.text.length <= (if (post) 8000 else 20000) || next.text.length <= value.length) {
+                editor = next
+                if (next.text != value) update(next.text)
+            }
+        },
+    )
+    if (enabled && showTools) BlockTools(value, api, post = post, selection = current.selection,
+        unauthorized = unauthorized, onCursor = { text, at -> editor = TextFieldValue(text,TextRange(at)) }) { text ->
+        editor = TextFieldValue(text,TextRange(text.length))
+        update(text)
+    }
+}
+
+@Composable
+internal fun BlockTools(value: String, api: KwanwooApi? = null, post: Boolean = false, memoTitle: String? = null,
+                        selected: String = "", unauthorized: () -> Unit = {},
+                        selection: TextRange = TextRange(value.length), onCursor: (String, Int) -> Unit = { _, _ -> },
+                        update: (String) -> Unit) {
+    var expand by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val past = remember { mutableStateListOf<String>() }
+    val future = remember { mutableStateListOf<String>() }
+    fun applyChange(text: String) {
+        if (text == value) return
+        past.add(value)
+        if (past.size > 50) past.removeAt(0)
+        future.clear()
+        update(text)
+    }
+    fun insert(block: String) {
+        val result = insertAt(value, selection, block)
+        val next = result.text
+        if (next.length > (if (post) 8000 else 20000)) {
+            message = "본문 길이를 확인해 주세요."
+            return
+        }
+        applyChange(next)
+        onCursor(next,result.cursor)
+        message = ""
+        expand = false
+    }
+    Strip {
+        Action("＋ 블록") { expand = !expand }
+        if (past.isNotEmpty()) Action("실행 취소") { future.add(value); update(past.removeAt(past.lastIndex)) }
+        if (future.isNotEmpty()) Action("다시 실행") { past.add(value); update(future.removeAt(future.lastIndex)) }
+        Action("미리보기 · 체크", value.isNotBlank()) { preview = !preview }
+    }
+    if (expand || value.take(selection.min).substringAfterLast('\n') == "/") {
+        val commands = listOf("텍스트" to "텍스트", "제목" to "# 제목", "체크리스트" to "- [ ] 확인할 내용",
+            "할 일" to "- [ ] 할 일 @+0", "일정" to "- [ ] 일정 @"+serviceDay(), "인용문" to "> 인용문",
+            "이미지" to "![사진 설명](https://)", "코드" to "```\n코드\n```", "구분선" to "---",
+            "표" to "| 항목 | 내용 |\n| --- | --- |\n| 이름 | 값 |", "링크" to "[링크 이름](https://)",
+            "게시글 첨부" to "[게시글] /board/view?id=번호")
+        Strip {
+            commands.forEach { (key, snippet) ->
+                Action(key) { insert(formatBlock(key, snippet, value.substring(selection.min, selection.max))) }
+            }
+        }
+    }
+    if (preview && value.isNotEmpty()) Tile("블록 편집") {
+        BlockView(value, update = { next ->
+            if (next.length > (if (post) 8000 else 20000)) message = "본문 길이를 확인해 주세요."
+            else {
+                message = ""
+                applyChange(next)
+            }
+        })
+    }
+    if (message.isNotBlank()) Text(message)
+}

@@ -2,6 +2,7 @@ package com.kwanwoo.app.feature.studio
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import com.kwanwoo.app.core.network.MobileFeature
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -56,7 +57,8 @@ import kotlinx.serialization.json.*
             Text(content)
             Action("복원") { change("$path/restore", "POST") }
         } else {
-            Input("본문", content, true) { content = it }
+            BlockInput("본문", content, api, post = true, unauthorized = unauthorized,
+                showTools = MobileFeature.PROJECTS.key in api.serverFeatures.collectAsState().value) { content = it }
             Text(if (public) "공개" else "비공개")
             Switch(public, { public = it })
             Input("예약 시각 · 한국 시간 YYYY-MM-DD HH:mm", at) { at = it }

@@ -52,6 +52,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.feature.studio.BlockTools
+import com.kwanwoo.app.feature.studio.BlockView
+import com.kwanwoo.app.feature.studio.hasBlocks
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +87,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal class BoardActions(
+    val onBlockLink: (String) -> Unit,
     val api: KwanwooApi,
     val onPurchase: (Long) -> Unit,
     val viewerEmail: String?,
@@ -293,7 +299,9 @@ private fun PostCard(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable(onClick = { actions.onLikes(post.id) }),
                 )
-                if (onOpen == null) {
+                if (hasBlocks(post.content)) {
+                    BlockView(post.content, actions.onBlockLink, collapsed = onOpen != null)
+                } else if (onOpen == null) {
                     Text(post.content)
                 } else {
                     Text(post.content, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable(onClick = onOpen))
@@ -390,7 +398,11 @@ internal fun PostDetailScreen(
             title = { Text(if (moderating) "관리자 · ${post.author}님의 글 수정" else "게시글 수정") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(content, { content = it }, label = { Text("내용") }, enabled = !saving)
+                    com.kwanwoo.app.feature.studio.BlockInput(
+                        "내용", content, actions.api, post = true, enabled = !saving,
+                        showTools = MobileFeature.PROJECTS.key in actions.api.serverFeatures.collectAsState().value,
+                        unauthorized = actions.onUnauthorized,
+                    ) { content = it }
                     VisibilityPicker(visibility, !saving) { visibility = it }
                     actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }

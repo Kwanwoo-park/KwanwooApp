@@ -25,6 +25,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import com.kwanwoo.app.feature.studio.Action
+import com.kwanwoo.app.feature.studio.Strip
+import com.kwanwoo.app.feature.studio.BlockTools
+import androidx.compose.runtime.collectAsState
+import com.kwanwoo.app.core.network.MobileFeature
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +59,8 @@ internal fun WriteScreen(
     api: KwanwooApi,
     memberId: Long,
     share: IncomingShare?,
+    excerpt: String?,
+    consumeExcerpt: () -> Unit,
     payout: PayoutSelection?,
     selectPayout: () -> Unit,
     clearPayout: () -> Unit,
@@ -93,7 +100,7 @@ internal fun WriteScreen(
 
     val terms = boardDraft.sale
     fun canPublish(): Boolean =
-        canEdit && photos.isNotEmpty() && draft.text.content.isNotBlank() &&
+        canEdit && photos.isNotEmpty() && draft.text.content.length <= 8000 && draft.text.content.isNotBlank() &&
             (terms == null || (terms.valid() && payout != null))
 
     var confirmation by remember(terms, payout) { mutableStateOf<(() -> Unit)?>(null) }
@@ -158,14 +165,21 @@ internal fun WriteScreen(
             if (photos.isEmpty()) {
                 Text("본문을 작성하려면 먼저 사진을 선택해 주세요.", style = MaterialTheme.typography.bodySmall)
             }
-            OutlinedTextField(
-                value = content,
-                onValueChange = { draft.update(draft.text.copy(content = it)) },
-                enabled = canEdit && photos.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().height(170.dp),
-                label = { Text("본문") },
-                shape = RoundedCornerShape(6.dp),
-            )
+            com.kwanwoo.app.feature.studio.BlockInput(
+                "본문", content, api, post = true, enabled = canEdit && photos.isNotEmpty(),
+                showTools = MobileFeature.PROJECTS.key in api.serverFeatures.collectAsState().value,
+                modifier = Modifier.fillMaxWidth().height(170.dp), unauthorized = onUnauthorized,
+            ) { draft.update(draft.text.copy(content = it)) }
+            if (excerpt != null) {
+                Strip {
+                    val merged = listOf(content, excerpt).filter { it.isNotEmpty() }.joinToString("\n")
+                    Action("메모 발췌문 추가", canEdit && photos.isNotEmpty() && merged.length <= 8000) {
+                        draft.update(draft.text.copy(content = merged))
+                        consumeExcerpt()
+                    }
+                    Action("취소", canEdit, consumeExcerpt)
+                }
+            }
             VisibilityPicker(visibility, canEdit) { draft.update(draft.text.copy(visibility = it)) }
             SaleFields(terms, payout, canEdit, change = {
                 if (terms == null || it == null) clearPayout()
