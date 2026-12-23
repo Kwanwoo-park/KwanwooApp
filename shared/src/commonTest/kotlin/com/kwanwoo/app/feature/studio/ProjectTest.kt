@@ -6,6 +6,12 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class ProjectTest {
+    @Test fun mergeKeepsSharedLinesOnceAndPreservesBothEdits() {
+        val diff = compareLines("제목\n최신\n공통\n마지막","제목\n내 글\n공통\n추가\n마지막")
+        assertEquals("제목\n최신\n\n내 글\n공통\n추가\n마지막", diff.merged)
+        assertEquals("한 줄", compareLines("한 줄","한 줄").merged)
+    }
+
     @Test fun typingAndBlockEditsShareUndoHistory() {
         val history = BlockHistory("처음")
         history.record("# 처음")

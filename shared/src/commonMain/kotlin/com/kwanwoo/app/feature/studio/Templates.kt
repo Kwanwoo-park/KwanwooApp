@@ -99,14 +99,17 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
     if (!current) {
         Tile("최신 저장본 · 위에는 내 입력이 남아 있어요") {
             Text(doc.str("title"))
-            Text(doc.str("body"))
+            val latest = doc.str("body")
+            val diff = remember(latest, body) { compareLines(latest,body) }
+            Differences(diff,"최신 저장본","내 초안")
+            if (diff.merged.length > 20000) Text("합친 내용이 20,000자를 넘어요. 초안을 줄여 주세요.")
             fun accept() {
                 if (!canRename) title=doc.str("title")
                 revision=doc.num("revision")
             }
             Strip {
-                Action("합치기",body.length+doc.str("body").length+2<=20000) {
-                    body=doc.str("body")+"\n\n"+body
+                Action("합치기", !busy && diff.merged.length <= 20000) {
+                    body=diff.merged
                     accept()
                 }
                 Action("내 내용 유지", !busy) { accept() }
