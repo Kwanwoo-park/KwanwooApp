@@ -6,6 +6,20 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class ProjectTest {
+    @Test fun typingAndBlockEditsShareUndoHistory() {
+        val history = BlockHistory("처음")
+        history.record("# 처음")
+        history.record("# 처음에", typing = true)
+        history.record("# 처음에 입력", typing = true)
+        assertEquals("# 처음", history.undo())
+        assertEquals("# 처음에 입력", history.redo())
+        assertEquals("# 처음", history.undo())
+        history.record("다른 내용", typing = true)
+        assertFalse(history.canRedo)
+        assertEquals("# 처음", history.undo())
+        assertEquals("처음", history.undo())
+    }
+
     @Test fun insertAtMiddleAndReplaceSelection() {
         val inMiddle = insertAt("처음\n/\n마지막", androidx.compose.ui.text.TextRange(4), "# 제목")
         assertEquals("처음\n# 제목\n마지막",inMiddle.text)

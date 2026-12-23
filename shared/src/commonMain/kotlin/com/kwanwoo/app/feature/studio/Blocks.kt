@@ -208,6 +208,36 @@ internal fun insertAt(text: String, range: TextRange, block: String): BlockInser
 
 internal fun insertBlock(text: String, value: String) = insertAt(text, TextRange(text.length), value).text
 
+internal class BlockHistory(initial: String) {
+    private val past = mutableStateListOf<String>()
+    private val future = mutableStateListOf<String>()
+    private var last = initial
+    private var typedAt: kotlin.time.TimeMark? = null
+    val canUndo get() = past.isNotEmpty()
+    val canRedo get() = future.isNotEmpty()
+
+    fun record(text: String, typing: Boolean = false) {
+        if (last == text) return
+        if (!typing || typedAt?.elapsedNow()?.inWholeMilliseconds?.let { it < 800 } != true) {
+            past.add(last)
+            if (past.size > 50) past.removeAt(0)
+        }
+        typedAt = if (typing) kotlin.time.TimeSource.Monotonic.markNow() else null
+        future.clear()
+        last = text
+    }
+
+    private fun step(from: MutableList<String>, to: MutableList<String>): String {
+        if (from.isEmpty()) return last
+        typedAt = null
+        to.add(last)
+        last = from.removeAt(from.lastIndex)
+        return last
+    }
+    fun undo() = step(past, future)
+    fun redo() = step(future, past)
+}
+
 @Composable
 internal fun BlockInput(
     name: String, value: String, api: KwanwooApi? = null, post: Boolean = false,
@@ -225,7 +255,8 @@ internal fun BlockInput(
             }
         },
     )
-    if (enabled && showTools) BlockTools(value, api, post = post, selection = current.selection,
+    val history = remember { BlockHistory(value) }
+    if (enabled && showTools) BlockTools(value, api, history = history, post = post, selection = current.selection,
         unauthorized = unauthorized, onCursor = { text, at -> editor = TextFieldValue(text,TextRange(at)) }) { text ->
         editor = TextFieldValue(text,TextRange(text.length))
         update(text)
@@ -234,7 +265,7 @@ internal fun BlockInput(
 
 @Composable
 internal fun BlockTools(value: String, api: KwanwooApi? = null, post: Boolean = false, memoTitle: String? = null,
-                        selected: String = "", unauthorized: () -> Unit = {},
+                        selected: String = "", history: BlockHistory = remember { BlockHistory(value) }, unauthorized: () -> Unit = {},
                         selection: TextRange = TextRange(value.length), onCursor: (String, Int) -> Unit = { _, _ -> },
                         update: (String) -> Unit) {
     var expand by remember { mutableStateOf(false) }
@@ -242,13 +273,10 @@ internal fun BlockTools(value: String, api: KwanwooApi? = null, post: Boolean = 
     var attachment by remember { mutableStateOf<String?>(null) }
     var creating by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    val past = remember { mutableStateListOf<String>() }
-    val future = remember { mutableStateListOf<String>() }
+    SideEffect { history.record(value, typing = true) }
     fun applyChange(text: String) {
         if (text == value) return
-        past.add(value)
-        if (past.size > 50) past.removeAt(0)
-        future.clear()
+        history.record(text)
         update(text)
     }
     fun insert(block: String) {
@@ -266,8 +294,8 @@ internal fun BlockTools(value: String, api: KwanwooApi? = null, post: Boolean = 
     }
     Strip {
         Action("＋ 블록") { expand = !expand }
-        if (past.isNotEmpty()) Action("실행 취소") { future.add(value); update(past.removeAt(past.lastIndex)) }
-        if (future.isNotEmpty()) Action("다시 실행") { past.add(value); update(future.removeAt(future.lastIndex)) }
+        if (history.canUndo) Action("실행 취소") { update(history.undo()) }
+        if (history.canRedo) Action("다시 실행") { update(history.redo()) }
         Action("미리보기 · 체크", value.isNotBlank()) { preview = !preview }
         if (post && api != null) {
             Action("템플릿 첨부") { attachment = if (attachment == TEMPLATE) null else TEMPLATE }
