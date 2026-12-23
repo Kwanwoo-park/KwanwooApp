@@ -6,6 +6,13 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class ProjectTest {
+    @Test fun subheadingsRespectAncestorsAndTablesKeepCells() {
+        val rows = splitBlocks("# 첫째\n## 중간\n### 아래\n개요\n## 다음\n# 둘째")
+        assertEquals(mapOf(0 to emptyList(),1 to listOf(0),2 to listOf(0,1),4 to listOf(0),5 to emptyList()), headingParents(rows))
+        assertEquals(listOf(listOf("이름","상태"),listOf("일","완료")),
+            tableRows("|이름|상태|\n|---|---|\n| 일 | 완료 |"))
+    }
+
     @Test fun mergeKeepsSharedLinesOnceAndPreservesBothEdits() {
         val diff = compareLines("제목\n최신\n공통\n마지막","제목\n내 글\n공통\n추가\n마지막")
         assertEquals("제목\n최신\n\n내 글\n공통\n추가\n마지막", diff.merged)

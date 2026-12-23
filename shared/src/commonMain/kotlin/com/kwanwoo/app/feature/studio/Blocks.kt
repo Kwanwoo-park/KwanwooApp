@@ -1,5 +1,8 @@
 package com.kwanwoo.app.feature.studio
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -61,6 +64,47 @@ internal fun toggleBlock(line: String, done: Boolean) = check.replace(line) { ma
     match.groupValues[1] + (if (done) "x" else " ") + match.groupValues[3] + match.groupValues[4]
 }
 
+internal fun tableRows(block: String): List<List<String>> = block.lines()
+    .filterNot { it.matches(Regex("[| :\\-]+")) }
+    .map { row -> row.drop(1).dropLast(1).split('|').map { it.trim() } }
+
+@Composable
+private fun BlockTable(block: String) {
+    val rows = remember(block) { tableRows(block) }
+    val columns = rows.maxOfOrNull { it.size } ?: 0
+    if (columns == 0 || columns > 32 || rows.size * columns > 1000) {
+        Text(block, Modifier.horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace)
+        return
+    }
+    Column(Modifier.horizontalScroll(rememberScrollState()).width((columns * 148).dp)) {
+        rows.forEachIndexed { index, cells ->
+            val header = index == 0
+            Row(if (header) Modifier.background(MaterialTheme.colorScheme.surfaceVariant) else Modifier) {
+                repeat(columns) { column ->
+                    Text(cells.getOrNull(column).orEmpty(), Modifier.width(148.dp).padding(8.dp),
+                        style = if (header) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+internal fun headingParents(rows: List<String>): Map<Int,List<Int>> {
+    val parents = mutableListOf<Int>()
+    val result = mutableMapOf<Int,List<Int>>()
+    val heading = Regex("#{1,3} .*")
+    rows.forEachIndexed { index, line ->
+        if (heading.matches(line)) {
+            val level = line.indexOf(' ')
+            while (parents.isNotEmpty() && rows[parents.last()].indexOf(' ') >= level) parents.removeAt(parents.lastIndex)
+            result[index] = parents.toList()
+            parents.add(index)
+        }
+    }
+    return result
+}
+
 @Composable
 internal fun BlockView(text: String, open: ((String) -> Unit)? = null, collapsed: Boolean = false,
                        onCheck: ((String) -> Unit)? = null, update: ((String) -> Unit)? = null) {
@@ -79,18 +123,24 @@ internal fun BlockView(text: String, open: ((String) -> Unit)? = null, collapsed
         update?.invoke(rows.joinToString("\n"))
     }
     val folded = remember(text) { mutableStateListOf<Int>() }
-    val headings = remember(text) { all.indices.filter { all[it].matches(Regex("#{1,3} .*")) } }
+    val headings = remember(text) { headingParents(all) }
+    val anchors = remember(text) { headings.keys.associateWith { BringIntoViewRequester() } }
+    val scope = rememberCoroutineScope()
     val positions = remember(text) { mutableMapOf<Int, Float>() }
     if (update == null && !collapsed && headings.size > 1) {
         var menu by remember { mutableStateOf(false) }
         Action("목차") { menu = !menu }
         if (menu) {
             Action("모두 펼치기") { folded.clear() }
-            headings.forEach { target ->
+            headings.forEach { (target, parents) ->
                 Action(all[target].substringAfter(' ')) {
-                    folded.clear()
-                    folded.addAll(headings.filter { it != target })
+                    folded.removeAll(parents.toSet())
+                    folded.remove(target)
                     menu = false
+                    scope.launch {
+                        withFrameNanos { }
+                        anchors.getValue(target).bringIntoView()
+                    }
                 }
             }
         }
@@ -98,9 +148,12 @@ internal fun BlockView(text: String, open: ((String) -> Unit)? = null, collapsed
     var hidden = false
     shown.forEachIndexed { index, line ->
         if (!collapsed && update == null && index in headings) {
-            hidden = index in folded
-            val closed = hidden
-            TextButton(onClick = { if (closed) folded.remove(index) else folded.add(index) }) {
+            val inside = headings.getValue(index).any { it in folded }
+            val closed = index in folded
+            hidden = inside || closed
+            if (inside) return@forEachIndexed
+            TextButton(modifier = Modifier.bringIntoViewRequester(anchors.getValue(index)),
+                onClick = { if (closed) folded.remove(index) else folded.add(index) }) {
                 Text((if (closed) "▸ " else "▾ ") + line.substringAfter(' '), style = MaterialTheme.typography.titleLarge)
             }
             return@forEachIndexed
@@ -133,6 +186,7 @@ internal fun BlockView(text: String, open: ((String) -> Unit)? = null, collapsed
                 Text(display.substringAfter(' '), style = MaterialTheme.typography.titleLarge)
             line.startsWith("> ") -> Text("│ " + display.drop(2), color = MaterialTheme.colorScheme.primary)
             line == "---" -> HorizontalDivider()
+            !collapsed && line.startsWith("|") && line.endsWith("|") && line.length > 1 -> BlockTable(line)
             line.trimStart().startsWith("```") || line.startsWith("|") -> Text(
                 display.removePrefix("```\n").removeSuffix("\n```"),
                 modifier = Modifier.horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace)
