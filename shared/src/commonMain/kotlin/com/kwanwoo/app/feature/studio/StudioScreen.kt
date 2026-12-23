@@ -154,6 +154,8 @@ internal fun StudioScreen(
                     route.selectedRoom = null
                 } else if (tab == StudioTab.PROJECTS && route.project != null) {
                     route.project = null
+                } else if (tab == StudioTab.TEMPLATES && route.templateKey.isNotEmpty()) {
+                    route.templateKey = ""
                 } else back()
             }
         },
@@ -213,6 +215,7 @@ internal fun StudioScreen(
 private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organizer: RemotePanel?) {
     when (tab) {
         StudioTab.PROJECTS -> Projects(route)
+        StudioTab.TEMPLATES -> Templates(route)
         StudioTab.MONTH -> Month(route)
         StudioTab.TODAY -> Schedule(route, todayOnly = true)
         StudioTab.WEEK -> Schedule(route, todayOnly = false)

@@ -75,12 +75,17 @@ private fun Url.workspace(): FeatureRoute.Studio? {
         "folders", "trash", "quiet", "reports" -> legacy
         else -> "month"
     } else fragment
+    if (key.startsWith("templates/")) {
+        val code = key.substringAfter('/').takeIf(traceFormat::matches) ?: return null
+        return FeatureRoute.Studio(StudioTab.TEMPLATES, target = code)
+    }
     if (key.startsWith("projects/")) {
         val id = key.substringAfter('/').toLongOrNull()?.takeIf { it > 0 } ?: return null
         return FeatureRoute.Studio(StudioTab.PROJECTS, target = id.toString())
     }
     val tab = when (key) {
         "projects" -> StudioTab.PROJECTS
+        "templates" -> StudioTab.TEMPLATES
         "", "today" -> StudioTab.TODAY
         "month" -> StudioTab.MONTH
         "week" -> StudioTab.WEEK

@@ -29,6 +29,7 @@ internal fun Studio.CreateProject(route: FeatureRoute.Studio, label: String, ena
             }
             val id = studio("/projects", "POST", data).jsonPrimitive.long
             route.project = id
+            route.templateKey = ""
             route.tab = StudioTab.PROJECTS
             "프로젝트를 만들었어요."
         }
@@ -49,6 +50,7 @@ internal fun Studio.Projects(route: FeatureRoute.Studio) {
     var adding by remember { mutableStateOf(false) }
     Strip {
         Action(if (adding) "닫기" else "새 프로젝트") { adding = !adding }
+        Action("템플릿으로 시작") { route.tab = StudioTab.TEMPLATES }
     }
     if (adding) Tile("새 프로젝트") {
         var title by remember { mutableStateOf("") }
@@ -111,12 +113,22 @@ private fun Studio.ProjectDetail(route: FeatureRoute.Studio, path: String, p: Js
         LinearProgressIndicator(progress = { done.toFloat() / cards.size.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth())
     }
     if (editing) return
+    var export by remember { mutableStateOf(false) }
+    if(export) {
+        Load("$path/template") { doc ->
+            Tile("개인 템플릿 · 이름과 내용을 확인해 주세요.") {
+                DocumentEditor(doc.jsonObject,"/templates",true) { export=false }
+            }
+        }
+        return
+    }
     var history by remember { mutableStateOf(false) }
     Strip {
         if (p.flag("manage")) {
             Action(if(p.flag("archived")) "보관 해제" else "보관하기",!busy) {
                 change("$path/archive",data=buildJsonObject { put("archived",!p.flag("archived")) })
             }
+            Action("템플릿으로 저장") { export=true }
         }
         Action("변경 이력") { history=!history }
     }

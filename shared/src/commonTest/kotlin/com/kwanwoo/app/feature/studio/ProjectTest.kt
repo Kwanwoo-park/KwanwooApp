@@ -21,6 +21,21 @@ class ProjectTest {
         assertEquals("> 하나\n> 둘", formatBlock("인용문", "> 인용문", "하나\n둘"))
     }
 
+    @Test fun privateWorkspacesAreGatedAndLinksAreValidated() {
+        assertFalse(StudioTab.PROJECTS in StudioTab.menu(projects = false))
+        assertTrue(StudioTab.TEMPLATES in StudioTab.menu(projects = true))
+        val key = "e18e6ba5-1234-4a76-8aca-6bf3c70a9ad6"
+        val path = "/studio#templates/$key"
+        val route = assertIs<FeatureRoute.Studio>(studyFeature(path, false))
+        assertEquals(key, route.templateKey)
+        assertEquals(StudioTab.TEMPLATES, route.tab)
+        assertNull(studyFeature("$path/more", false))
+        assertNull(studyFeature("/studio#projects/-4", false))
+        assertEquals(95L, assertIs<FeatureRoute.Studio>(studyFeature("/studio#projects/95", false)).project)
+        assertEquals(key, templateCode("[템플릿] $path"))
+        assertNull(templateCode("[템플릿] https://example.test$path"))
+    }
+
     @Test fun markdownStaysLosslessAndCodeIsNotATask() {
         val original = "# 계획\n- [ ] 신청 @+1\n```\n- [x] 코드\n```\n| A | B |\n| --- | --- |"
         val blocks = splitBlocks(original)

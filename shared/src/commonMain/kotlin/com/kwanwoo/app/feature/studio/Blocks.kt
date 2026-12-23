@@ -239,6 +239,8 @@ internal fun BlockTools(value: String, api: KwanwooApi? = null, post: Boolean = 
                         update: (String) -> Unit) {
     var expand by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
+    var attachment by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val past = remember { mutableStateListOf<String>() }
     val future = remember { mutableStateListOf<String>() }
@@ -260,12 +262,17 @@ internal fun BlockTools(value: String, api: KwanwooApi? = null, post: Boolean = 
         onCursor(next,result.cursor)
         message = ""
         expand = false
+        attachment = null
     }
     Strip {
         Action("＋ 블록") { expand = !expand }
         if (past.isNotEmpty()) Action("실행 취소") { future.add(value); update(past.removeAt(past.lastIndex)) }
         if (future.isNotEmpty()) Action("다시 실행") { past.add(value); update(future.removeAt(future.lastIndex)) }
         Action("미리보기 · 체크", value.isNotBlank()) { preview = !preview }
+        if (post && api != null) {
+            Action("템플릿 첨부") { attachment = if (attachment == TEMPLATE) null else TEMPLATE }
+        }
+        if (memoTitle != null && api != null) Action("템플릿 저장") { creating = !creating }
     }
     if (expand || value.take(selection.min).substringAfterLast('\n') == "/") {
         val commands = listOf("텍스트" to "텍스트", "제목" to "# 제목", "체크리스트" to "- [ ] 확인할 내용",
@@ -287,6 +294,52 @@ internal fun BlockTools(value: String, api: KwanwooApi? = null, post: Boolean = 
                 applyChange(next)
             }
         })
+    }
+    val prefix = attachment
+    if (prefix != null && api != null) {
+        val challenge = prefix == CHALLENGE
+        var list by remember(prefix) { mutableStateOf<List<JsonObject>?>(null) }
+        LaunchedEffect(api, prefix) {
+            message = ""
+            try {
+                val path = if (challenge) "/challenges" else "/templates"
+                list = api.studio(path).jsonArray.map { it.jsonObject }.filter {
+                    if (challenge) it.flag("owner") && it.str("scope") == "LINK" && !it.flag("ended")
+                    else it.str("shareKey").isNotBlank()
+                }
+            } catch (failure: Exception) { message = failure.requestError("첨부 목록을 불러오지 못했어요.", unauthorized) }
+        }
+        if (list?.isEmpty() == true) Text(if (challenge) "내 작업실에서 링크 초대 챌린지를 만들어 주세요."
+            else "내 작업실에서 먼저 템플릿 링크를 공유해 주세요.")
+        list?.forEach { item ->
+            val label = if (!challenge && item.num("price") > 0) "유료 · " else ""
+            Action(label + item.str("title")) { insert(prefix + item.str(if (challenge) "code" else "shareKey")) }
+        }
+    }
+    if (creating && memoTitle != null && api != null) {
+        val scope = rememberCoroutineScope()
+        var title by remember { mutableStateOf(memoTitle) }
+        val body = remember { selected.ifBlank { value } }
+        var busy by remember { mutableStateOf(false) }
+        Tile("비공개 템플릿") {
+            Input("이름", title) { title = it.take(120) }
+            Text(body)
+            Action("사본 저장", !busy && title.isNotBlank() && body.isNotBlank()) {
+                busy = true
+                scope.launch {
+                    try {
+                        api.studio("/templates", "POST", buildJsonObject {
+                            put("title", title)
+                            put("body", body)
+                            put("revision", 0)
+                        })
+                        message = "내 템플릿에 저장했어요."
+                        creating = false
+                    } catch (failure: Exception) { message = failure.requestError("저장하지 못했어요.", unauthorized) }
+                    finally { busy = false }
+                }
+            }
+        }
     }
     if (message.isNotBlank()) Text(message)
 }

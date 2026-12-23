@@ -119,3 +119,140 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
         Action("닫기") { leave(close) }
     }
 }
+
+@Suppress("DEPRECATION")
+@Composable
+internal fun Studio.Templates(route: FeatureRoute.Studio) {
+    val code = route.templateKey
+    if (code.isNotEmpty()) {
+        Action("내 템플릿") { route.templateKey = "" }
+        Load("/templates/shared/$code") { doc ->
+            val item = doc.jsonObject
+            if (item.flag("locked")) Text("구매 후 열 수 있어요.")
+            else {
+                if (item.flag("purchased")) {
+                    Text("구매한 버전")
+                }
+                Clone(route, item, shareKey = code)
+            }
+        }
+        return
+    }
+    var creating by remember { mutableStateOf(false) }
+    var selected by remember { mutableLongStateOf(0L) }
+    var editing by remember { mutableStateOf(false) }
+    if (creating) {
+        Tile("새 템플릿") { DocumentEditor(null, "/templates", true) { creating = false } }
+        return
+    }
+    if (selected > 0) {
+        val path = "/templates/$selected"
+        Action("목록으로") { leave { selected = 0L } }
+        Load(path) { doc ->
+            if (editing) DocumentEditor(doc.jsonObject, path, true) { selected = 0L }
+            else Clone(route, doc.jsonObject, templateId = selected)
+        }
+        return
+    }
+    Action("비공개 템플릿 만들기") { creating = true }
+    Text("링크를 공유하면 회원이 볼 수 있고 게시글에도 첨부할 수 있어요.")
+    val clipboard = LocalClipboardManager.current
+    var query by remember { mutableStateOf("") }
+    Input("이름·태그 검색",query) { query=it }
+    Load("/templates") { result ->
+        result.jsonArray.filter { (it.jsonObject.str("title")+" "+it.jsonObject.str("tags")).contains(query.trim(),true) }.forEach { value ->
+            val t = value.jsonObject
+            val id = t.num("id")
+            val path = "/templates/$id"
+            val token = t.str("shareKey")
+            val shared = token.isNotBlank()
+            key(id) {
+                Tile((if(t.flag("starred")) "★ " else "")+t.str("title")) {
+                    val price = t.num("price")
+                    Text(if (t.flag("paused")) "판매 일시정지" else if (price > 0) "판매 중 · ${price}원" else if (shared) "링크 공유 중" else "비공개")
+                    TemplateSettings(path,t)
+                    Strip {
+                        Action("열기 · 복제") { editing = false; selected = id }
+                        Action("수정") { editing = true; selected = id }
+                        ConfirmAction("삭제", "템플릿과 공유 링크를 삭제할까요?", !busy) { change(path, "DELETE") }
+                    }
+                    Strip {
+                        if (shared) Action("링크 복사") {
+                            clipboard.setText(AnnotatedString(KwanwooApi.BASE_URL + "/studio#templates/$token"))
+                            message = "링크를 복사했어요."
+                        }
+                        ConfirmAction(if (price > 0) "판매 종료" else if (shared) "공유 중지" else "링크 공유",
+                            if (shared) "기존 링크를 만료할까요? 구매본과 복제본은 유지돼요." else "링크가 있는 모든 회원이 보고 복제할 수 있도록 공유할까요?",
+                            !busy) {
+                            change("$path/share", data = buildJsonObject {
+                                put("shared", !shared)
+                                put("revision", t.num("revision"))
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Studio.Clone(route: FeatureRoute.Studio, doc: JsonObject, templateId: Long? = null, shareKey: String? = null) {
+    var start by remember { mutableStateOf<String?>(serviceDay()) }
+    Tile(doc.str("title")) {
+        BlockView(doc.str("body"), source)
+        Text("체크 표시를 초기화한 개인 할 일과 프로젝트 메모로 복사해요.")
+        DateChoice("시작일", start, busy) { start = it ?: serviceDay() }
+        var show by remember { mutableStateOf(false) }
+        Action("복제 결과 미리보기") { show=!show }
+        if (show) {
+            val target = if (templateId == null) "key=$shareKey" else "templateId=$templateId"
+            Load("/templates/preview?start=$start&$target",allowEmpty=true) { list ->
+                Text("할 일 "+list.jsonArray.size+"개")
+                list.jsonArray.forEach { raw ->
+                    Text(raw.jsonObject.str("body")+" · "+raw.jsonObject.str("due").ifBlank { "마감일 없음" })
+                }
+            }
+        }
+        CreateProject(route, "내 프로젝트로 복제", true, buildJsonObject {
+            put("start", start)
+            if (templateId != null) put("templateId", templateId)
+            if (shareKey != null) put("shareKey", shareKey)
+        })
+    }
+}
+
+@Composable
+private fun Studio.TemplateSettings(path: String,t: JsonObject) {
+    var open by remember { mutableStateOf(false) }
+    Text(t.str("tags")+" · 복제 "+t.num("copies")+"회")
+    Action("태그 · 즐겨찾기 · 이전 버전") { open=!open }
+    if(!open)return
+    var tags by remember(t) { mutableStateOf(t.str("tags")) }
+    var starred by remember(t) { mutableStateOf(t.flag("starred")) }
+    Input("카테고리·태그",tags) { tags=it.take(120) }
+    Strip {
+        FilterChip(starred,{starred=!starred},label={Text("즐겨찾기")})
+        Action("설정 저장",!busy) {
+            change("$path/settings",data=buildJsonObject {
+                put("tags",tags)
+                put("starred",starred)
+                put("revision",t.num("revision"))
+            }) { open=false }
+        }
+    }
+    var previous by remember { mutableStateOf("") }
+    Load("$path/versions",allowEmpty=true) { list ->
+        list.jsonArray.forEach { row ->
+            Action(row.jsonObject.str("savedAt").shortDate()+" · "+row.jsonObject.str("title")) {
+                previous=row.jsonObject.str("id")
+            }
+        }
+    }
+    if(previous.isNotBlank()) Load("$path/versions/$previous") { data ->
+        BlockView(data.jsonObject.str("body"))
+        ConfirmAction("비공개로 복원","현재 판매와 기존 링크를 종료하고 이전 내용으로 복원할까요?",!busy) {
+            change(path,data=data.jsonObject) { open=false }
+        }
+    }
+}

@@ -16,6 +16,7 @@ internal enum class StudioTab(
     ASSIGNED("그룹 할 일", StudioSection.TASKS),
     FOCUS("집중 타이머", StudioSection.TASKS),
     PROJECTS("내 프로젝트", StudioSection.PROJECTS),
+    TEMPLATES("템플릿", StudioSection.PROJECTS),
     ROOMS("약속", StudioSection.ROOMS),
     ROOM_TASKS("그룹 할 일", StudioSection.ROOMS),
     ROOM_MANAGE("권한·공지", StudioSection.ROOMS),
