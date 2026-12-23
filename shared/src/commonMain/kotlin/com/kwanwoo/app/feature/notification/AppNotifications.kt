@@ -205,6 +205,7 @@ internal fun RemoteNotification.callTarget(): CallTarget? {
 internal sealed interface NotificationDestination {
     data object Followers : NotificationDestination
     data object TodoReminder : NotificationDestination
+    data class Challenge(val key: String) : NotificationDestination
     data class Post(val id: Long, val showComments: Boolean, val commentId: Long? = null, val replyId: Long? = null) : NotificationDestination
     data class Todo(val id: Long) : NotificationDestination
     data class Collaboration(val room: String, val target: String) : NotificationDestination
@@ -247,6 +248,11 @@ internal fun RemoteNotification.destination(): NotificationDestination? {
                 ?: NotificationDestination.TodoReminder
             val address = secureStudyUrl(target) ?: return null
             val path = address.encodedPath
+            if (path == "/studio" && address.fragment.startsWith("challenges/")) {
+                val key = address.fragment.removePrefix("challenges/")
+                if (com.kwanwoo.app.core.navigation.traceFormat.matches(key)) return NotificationDestination.Challenge(key)
+                return null
+            }
             if (path == "/admin/operations" || path == "/studio" && address.fragment == "ops") {
                 return NotificationDestination.Admin(address.adminOperationsPath())
             }

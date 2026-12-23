@@ -271,6 +271,8 @@ internal fun BlockTools(value: String, api: KwanwooApi? = null, post: Boolean = 
         Action("미리보기 · 체크", value.isNotBlank()) { preview = !preview }
         if (post && api != null) {
             Action("템플릿 첨부") { attachment = if (attachment == TEMPLATE) null else TEMPLATE }
+            if (MobileFeature.ACTIVITY.key in api.serverFeatures.collectAsState().value)
+                Action("챌린지 첨부") { attachment = if (attachment == CHALLENGE) null else CHALLENGE }
         }
         if (memoTitle != null && api != null) Action("템플릿 저장") { creating = !creating }
     }

@@ -114,8 +114,9 @@ internal fun StudioScreen(
     val organizerEnabled = MobileFeature.ORGANIZER.key in features
     val studioEnabled = MobileFeature.STUDIO.key in features
     val projectsEnabled = MobileFeature.PROJECTS.key in features
-    val tabs = remember(studioEnabled, organizerEnabled, projectsEnabled) {
-        StudioTab.menu(studioEnabled, organizerEnabled, projectsEnabled)
+    val activityEnabled = MobileFeature.ACTIVITY.key in features
+    val tabs = remember(studioEnabled, organizerEnabled, projectsEnabled, activityEnabled) {
+        StudioTab.menu(studioEnabled, organizerEnabled, projectsEnabled, activityEnabled)
     }
     val tab = when {
         route.tab in tabs || route.tab == StudioTab.REACTIONS && studioEnabled -> route.tab
@@ -152,6 +153,8 @@ internal fun StudioScreen(
             if (available) studio.leave {
                 if (tab == StudioTab.CHAT && route.room.isEmpty() && route.selectedRoom != null) {
                     route.selectedRoom = null
+                } else if (tab == StudioTab.CHALLENGES && route.challengeKey.isNotEmpty()) {
+                    route.challengeKey = ""
                 } else if (tab == StudioTab.PROJECTS && route.project != null) {
                     route.project = null
                 } else if (tab == StudioTab.TEMPLATES && route.templateKey.isNotEmpty()) {
@@ -214,6 +217,8 @@ internal fun StudioScreen(
 @Composable
 private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organizer: RemotePanel?) {
     when (tab) {
+        StudioTab.ACTIVITY -> Activity(route)
+        StudioTab.CHALLENGES -> Challenges(route)
         StudioTab.PROJECTS -> Projects(route)
         StudioTab.TEMPLATES -> Templates(route)
         StudioTab.MONTH -> Month(route)

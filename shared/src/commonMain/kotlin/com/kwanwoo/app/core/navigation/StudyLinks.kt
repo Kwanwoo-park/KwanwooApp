@@ -75,6 +75,10 @@ private fun Url.workspace(): FeatureRoute.Studio? {
         "folders", "trash", "quiet", "reports" -> legacy
         else -> "month"
     } else fragment
+    if (key.startsWith("challenges/")) {
+        val code = key.substringAfter('/').takeIf(traceFormat::matches) ?: return null
+        return FeatureRoute.Studio(StudioTab.CHALLENGES, target = code)
+    }
     if (key.startsWith("templates/")) {
         val code = key.substringAfter('/').takeIf(traceFormat::matches) ?: return null
         return FeatureRoute.Studio(StudioTab.TEMPLATES, target = code)
@@ -84,6 +88,8 @@ private fun Url.workspace(): FeatureRoute.Studio? {
         return FeatureRoute.Studio(StudioTab.PROJECTS, target = id.toString())
     }
     val tab = when (key) {
+        "activity" -> StudioTab.ACTIVITY
+        "challenges" -> StudioTab.CHALLENGES
         "projects" -> StudioTab.PROJECTS
         "templates" -> StudioTab.TEMPLATES
         "", "today" -> StudioTab.TODAY

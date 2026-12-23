@@ -218,6 +218,7 @@ internal sealed interface FeatureRoute {
     ) : FeatureRoute {
         var tab by mutableStateOf(initial.forTarget(target))
         var project by mutableStateOf(if (initial == StudioTab.PROJECTS) target.toLongOrNull() else null)
+        var challengeKey by mutableStateOf(if (initial == StudioTab.CHALLENGES) target else "")
         var templateKey by mutableStateOf(if (initial == StudioTab.TEMPLATES) target else "")
         var selectedRoom by mutableStateOf(room.ifBlank { null })
         var calendarDay: String? = null

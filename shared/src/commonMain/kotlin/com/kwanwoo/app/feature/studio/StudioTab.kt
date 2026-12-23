@@ -11,6 +11,8 @@ internal enum class StudioTab(
 ) {
     MONTH("월간", StudioSection.CALENDAR),
     TODAY("오늘", StudioSection.TODAY),
+    CHALLENGES("챌린지", StudioSection.TODAY),
+    ACTIVITY("활동", StudioSection.TODAY),
     WEEK("주간", StudioSection.CALENDAR),
     TASKS("내 할 일", StudioSection.TASKS),
     ASSIGNED("그룹 할 일", StudioSection.TASKS),
@@ -44,9 +46,11 @@ internal enum class StudioTab(
     }
 
     companion object {
-        fun menu(studio: Boolean = true, organizer: Boolean = true, projects: Boolean = true) = entries.filter {
+        fun menu(studio: Boolean = true, organizer: Boolean = true, projects: Boolean = true,
+                 activity: Boolean = true) = entries.filter {
             when {
                 it == REACTIONS -> false
+                it.section == StudioSection.TODAY && it != TODAY -> studio && activity
                 it.section == StudioSection.PROJECTS -> studio && projects
                 it.organizer -> organizer
                 it == MONTH -> studio || organizer

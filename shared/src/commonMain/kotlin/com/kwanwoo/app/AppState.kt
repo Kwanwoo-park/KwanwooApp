@@ -317,6 +317,7 @@ internal class AppState(
                 features.add(FeatureRoute.Follow(member, FollowListType.FOLLOWERS))
             }
             is NotificationDestination.Todo -> features.add(FeatureRoute.SelectedTodo(destination.id))
+            is NotificationDestination.Challenge -> features.add(FeatureRoute.Studio(StudioTab.CHALLENGES,target=destination.key))
             NotificationDestination.TodoReminder -> features.add(FeatureRoute.TodoReminder)
             is NotificationDestination.Post -> {
                 if (!boards.openLinkedPost(destination.id, stillHere)) return false
