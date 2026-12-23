@@ -63,7 +63,7 @@ internal suspend fun KwanwooApi.setFollowing(email: String, following: Boolean):
 
 @Serializable
 internal enum class ReportTargetType(val label: String) {
-    MEMBER("회원"), BOARD("게시글"), COMMENT("댓글"), CHAT_MESSAGE("채팅 메시지"), FORBIDDEN_WORD("금칙어 신청"),
+    MEMBER("회원"), BOARD("게시글"), TEMPLATE("템플릿"), COMMENT("댓글"), CHAT_MESSAGE("채팅 메시지"), FORBIDDEN_WORD("금칙어 신청"),
 }
 
 @Serializable

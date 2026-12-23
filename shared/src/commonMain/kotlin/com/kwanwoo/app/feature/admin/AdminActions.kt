@@ -129,7 +129,7 @@ internal fun AdminActions(
                 Field(until, "임시 정지 종료 시각 (YYYY-MM-DD HH:MM)") { until = it }
                 Strip {
                     mapOf("REVIEWING" to "검토 중", "REJECTED" to "반려", "NONE" to "처리 완료",
-                        "WARNING" to "경고", "CONTENT_DELETE" to "콘텐츠 삭제", "TEMPORARY_SUSPEND" to "임시 정지",
+                        "WARNING" to "경고", "CONTENT_DELETE" to (if (row.str("targetType") == "TEMPLATE") "해당 버전 판매 및 공유 종료" else "콘텐츠 삭제"), "TEMPORARY_SUSPEND" to "임시 정지",
                         "PERMANENT_BAN" to "영구 차단").forEach { (code, title) ->
                         val temporary = code == "TEMPORARY_SUSPEND"
                         Action(title, !temporary || Regex("""\d{4}-\d\d-\d\d \d\d:\d\d""").matches(until)) {

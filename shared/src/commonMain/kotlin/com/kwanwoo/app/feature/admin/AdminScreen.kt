@@ -220,7 +220,7 @@ private val values = mapOf(
     "SPAM" to "스팸", "ABUSE" to "욕설", "HATE" to "혐오 표현", "SEXUAL" to "음란물", "FRAUD" to "사기",
     "PERSONAL_INFO" to "개인정보", "COPYRIGHT" to "저작권", "ETC" to "기타", "BOARD" to "게시글",
     "COMMENT" to "댓글", "MEMBER" to "회원", "CHAT_MESSAGE" to "채팅 메시지", "NONE" to "없음",
-    "FORBIDDEN_WORD" to "금칙어 신청", "REGISTER_WORD" to "금칙어 등록",
+    "TEMPLATE" to "템플릿", "FORBIDDEN_WORD" to "금칙어 신청", "REGISTER_WORD" to "금칙어 등록",
     "CONTENT_DELETE" to "콘텐츠 삭제", "WARNING" to "경고", "TEMPORARY_SUSPEND" to "임시 정지",
     "PERMANENT_BAN" to "영구 차단", "PROPOSAL" to "신청", "EXAMINE" to "검토", "APPROVAL" to "승인",
     "LOW" to "낮음", "MIDDLE" to "보통", "HIGH" to "높음", "PUBLIC" to "전체 공개", "PRIVATE" to "비공개",

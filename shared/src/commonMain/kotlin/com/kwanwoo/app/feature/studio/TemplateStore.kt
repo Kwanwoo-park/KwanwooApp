@@ -6,6 +6,9 @@ import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.feature.board.PurchaseAccount
 import com.kwanwoo.app.feature.board.checkout
+import com.kwanwoo.app.feature.member.ReportDialog
+import com.kwanwoo.app.feature.member.ReportTarget
+import com.kwanwoo.app.feature.member.ReportTargetType
 import com.kwanwoo.app.ui.requestError
 import kotlinx.serialization.json.*
 
@@ -154,9 +157,13 @@ internal fun Studio.SettlementSettings(t: JsonObject) {
 @Composable
 internal fun Studio.TemplateInfo(code: String,doc: JsonObject) {
     var reviews by remember(code) { mutableStateOf(false) }
+    var report by remember(code) { mutableStateOf(false) }
     Strip {
         Action("구매자 리뷰") { reviews=!reviews }
+        if (doc.num("sourceId")>0) Action("템플릿 신고") { report=true }
     }
+    if (report) ReportDialog(api, ReportTarget(ReportTargetType.TEMPLATE,code,doc.str("title")),
+        { report=false },{ report=false; message="신고를 접수했어요." },unauthorized)
     if (reviews) {
         var page by remember { mutableIntStateOf(0) }
         Load("/templates/shared/$code/reviews?page=$page",allowEmpty=true) { list ->
