@@ -115,8 +115,9 @@ internal fun StudioScreen(
     val studioEnabled = MobileFeature.STUDIO.key in features
     val projectsEnabled = MobileFeature.PROJECTS.key in features
     val activityEnabled = MobileFeature.ACTIVITY.key in features
-    val tabs = remember(studioEnabled, organizerEnabled, projectsEnabled, activityEnabled) {
-        StudioTab.menu(studioEnabled, organizerEnabled, projectsEnabled, activityEnabled)
+    val storeEnabled = MobileFeature.TEMPLATE_STORE.key in features
+    val tabs = remember(studioEnabled, organizerEnabled, projectsEnabled, activityEnabled, storeEnabled) {
+        StudioTab.menu(studioEnabled, organizerEnabled, projectsEnabled, activityEnabled, storeEnabled)
     }
     val tab = when {
         route.tab in tabs || route.tab == StudioTab.REACTIONS && studioEnabled -> route.tab
@@ -220,6 +221,7 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organi
         StudioTab.ACTIVITY -> Activity(route)
         StudioTab.PROFILE -> EditProfile()
         StudioTab.CHALLENGES -> Challenges(route)
+        StudioTab.STORE -> TemplateStore()
         StudioTab.PROJECTS -> Projects(route)
         StudioTab.TEMPLATES -> Templates(route)
         StudioTab.MONTH -> Month(route)

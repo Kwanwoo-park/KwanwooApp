@@ -128,10 +128,11 @@ internal fun Studio.Templates(route: FeatureRoute.Studio) {
         Action("내 템플릿") { route.templateKey = "" }
         Load("/templates/shared/$code") { doc ->
             val item = doc.jsonObject
-            if (item.flag("locked")) Text("구매 후 열 수 있어요.")
+            if (item.flag("locked")) BuyTemplate(code, item)
             else {
                 if (item.flag("purchased")) {
                     Text("구매한 버전")
+                    TemplateInfo(code,item)
                 }
                 Clone(route, item, shareKey = code)
             }
@@ -154,6 +155,7 @@ internal fun Studio.Templates(route: FeatureRoute.Studio) {
         }
         return
     }
+    val store = MobileFeature.TEMPLATE_STORE.key in api.serverFeatures.collectAsState().value
     Action("비공개 템플릿 만들기") { creating = true }
     Text("링크를 공유하면 회원이 볼 수 있고 게시글에도 첨부할 수 있어요.")
     val clipboard = LocalClipboardManager.current
@@ -170,6 +172,8 @@ internal fun Studio.Templates(route: FeatureRoute.Studio) {
                 Tile((if(t.flag("starred")) "★ " else "")+t.str("title")) {
                     val price = t.num("price")
                     Text(if (t.flag("paused")) "판매 일시정지" else if (price > 0) "판매 중 · ${price}원" else if (shared) "링크 공유 중" else "비공개")
+                    if (store && price == 0L) SellTemplate(t)
+                    if (store && price > 0L) SettlementSettings(t)
                     TemplateSettings(path,t)
                     Strip {
                         Action("열기 · 복제") { editing = false; selected = id }

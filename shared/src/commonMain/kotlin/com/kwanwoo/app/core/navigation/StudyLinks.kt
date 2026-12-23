@@ -91,6 +91,7 @@ private fun Url.workspace(): FeatureRoute.Studio? {
         "activity" -> StudioTab.ACTIVITY
         "profile" -> StudioTab.PROFILE
         "challenges" -> StudioTab.CHALLENGES
+        "store" -> StudioTab.STORE
         "projects" -> StudioTab.PROJECTS
         "templates" -> StudioTab.TEMPLATES
         "", "today" -> StudioTab.TODAY

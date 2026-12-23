@@ -127,7 +127,12 @@ private fun RemoteTransaction.typeLabel(): String = when (transactionType) {
     "TRANSFER" -> "이체"
     "DEPOSIT" -> "입금"
     "WITHDRAWAL" -> "출금"
-    "PAYMENT" -> "결제"
+    "PAYMENT" -> when {
+        paymentPurpose == "TEMPLATE_REFUND" -> if (withdrawalAccount!=null) "템플릿 환불 지급" else "템플릿 환불 입금"
+        paymentPurpose != "TEMPLATE" -> "결제"
+        withdrawalAccount != null -> "템플릿 구매"
+        else -> "템플릿 판매 정산"
+    }
     "REFUND" -> "환불"
     "FEE" -> "수수료"
     "CANCEL" -> "취소"

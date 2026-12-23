@@ -18,6 +18,7 @@ internal data class RemoteTransaction(
     val counterpartyName: String? = null,
     val transactionTime: String = "",
     val cancelable: Boolean = false,
+    val paymentPurpose: String? = null,
 )
 
 @Serializable

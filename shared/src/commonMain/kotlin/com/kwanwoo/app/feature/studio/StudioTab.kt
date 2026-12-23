@@ -20,6 +20,7 @@ internal enum class StudioTab(
     FOCUS("집중 타이머", StudioSection.TASKS),
     PROJECTS("내 프로젝트", StudioSection.PROJECTS),
     TEMPLATES("템플릿", StudioSection.PROJECTS),
+    STORE("스토어", StudioSection.PROJECTS),
     ROOMS("약속", StudioSection.ROOMS),
     ROOM_TASKS("그룹 할 일", StudioSection.ROOMS),
     ROOM_MANAGE("권한·공지", StudioSection.ROOMS),
@@ -48,10 +49,11 @@ internal enum class StudioTab(
 
     companion object {
         fun menu(studio: Boolean = true, organizer: Boolean = true, projects: Boolean = true,
-                 activity: Boolean = true) = entries.filter {
+                 activity: Boolean = true, store: Boolean = true) = entries.filter {
             when {
                 it == REACTIONS -> false
                 it.section == StudioSection.TODAY && it != TODAY -> studio && activity
+                it == STORE -> studio && projects && store
                 it.section == StudioSection.PROJECTS -> studio && projects
                 it.organizer -> organizer
                 it == MONTH -> studio || organizer
