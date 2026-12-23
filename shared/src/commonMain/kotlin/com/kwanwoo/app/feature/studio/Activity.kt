@@ -19,6 +19,8 @@ import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.ui.requestError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 import kotlin.time.Instant
 
@@ -122,6 +124,10 @@ private fun JsonObject.sectionOrder() = (get("order") as? JsonArray)?.map { it.j
 
 @Composable
 private fun ProfileContent(p: JsonObject, open: (String) -> Unit) {
+    if (p.flag("hidden")) {
+        Text("프로필 공개 범위에 따라 이 방문자에게는 보이지 않아요.")
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (p.str("intro").isNotBlank()) Text(p.str("intro"))
         if (p.str("goal").isNotBlank()) Text("지금 목표 · "+p.str("goal"), style = MaterialTheme.typography.titleMedium)
@@ -136,7 +142,7 @@ private fun ProfileContent(p: JsonObject, open: (String) -> Unit) {
                         Text("프로젝트 · " + x.num("completed") + " / " + x.num("total") + " 완료")
                         if (p.flag("own")) Action("열기") { open("/studio#projects/$key") }
                     }
-                    "template" -> Action((if (x.num("price") > 0) "유료 템플릿 · " else "템플릿 · ") + name) {
+                    "template" -> Action((if (x.flag("paused")) "판매 일시정지 · " else if (x.num("price") > 0) "유료 템플릿 · " else "템플릿 · ") + name) {
                         open("/studio#templates/$key")
                     }
                     "challenge" -> Action("챌린지 · $name") { open("/studio#challenges/$key") }
@@ -199,7 +205,11 @@ private fun Studio.ProfileFields(profile: JsonObject, options: JsonObject, onSav
     var added by remember { mutableStateOf<JsonObject?>(null) }
     var arrange by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<Boolean?>(null) }
+    fun primary(slot: String, key: String) {
+        picks = picks + (slot to key)
+        extras = extras.filterNot { it.str("kind") == slot && it.child("item")?.str("key") == key }
+    }
     val labels = slots + mapOf("achievement" to "챌린지 기록", "activity" to "활동")
     val changed = privateChecks != original.flag("includePrivate") || roomChecks != original.flag("includeRoom") ||
         extras != original.list("extras") || order != original.sectionOrder() || intro != original.str("intro") || goal != original.str("goal") || show != original.flag("showActivity") || picks != initial
@@ -218,18 +228,18 @@ private fun Studio.ProfileFields(profile: JsonObject, options: JsonObject, onSav
                 Action(title+" · "+(selected?.str("title") ?: "표시 안 함")) { visible = true }
                 DropdownMenu(visible, { visible = false }) {
                     DropdownMenuItem(text = { Text("표시 안 함") }, onClick = {
-                        picks = picks + (slot to ""); visible = false
+                        primary(slot, ""); visible = false
                     })
                     choices.forEach { item ->
                         DropdownMenuItem(text = { Text(item.str("title")) }, onClick = {
-                            picks = picks + (slot to item.str("key")); visible = false
+                            primary(slot, item.str("key")); visible = false
                         })
                     }
                 }
             }
         }
         Text("프로젝트는 이름과 진행률만 표시됩니다. 템플릿과 챌린지 링크도 선택하면 공개돼요.")
-        MyPostPicker("대표 게시글 검색") { post -> added=post; picks=picks+("board" to post.str("key")) }
+        MyPostPicker("대표 게시글 검색") { post -> added=post; primary("board",post.str("key")) }
         Action("추가 고정 · 종류별 최대 3개") { more = !more }
         if (more) {
             extras.forEach { x ->
@@ -238,7 +248,10 @@ private fun Studio.ProfileFields(profile: JsonObject, options: JsonObject, onSav
             labels.filterKeys { it != "activity" }.forEach { (kind,label) ->
                 val chosen = extras.filter { it.str("kind")==kind }.map { it.child("item")?.str("key") }
                 fun add(item: JsonObject) {
-                    if (item.str("key") in chosen || item.str("key")==picks[kind]) return
+                    if (item.str("key") in chosen || item.str("key")==picks[kind]) {
+                        message = "이미 고정한 항목이에요."
+                        return
+                    }
                     extras=extras+buildJsonObject { put("kind",kind); put("item",item) }
                 }
                 if (chosen.size < (if (kind=="achievement") 3 else 2)) {
@@ -273,31 +286,54 @@ private fun Studio.ProfileFields(profile: JsonObject, options: JsonObject, onSav
             Strip { Text("개인 인증 포함"); Switch(privateChecks,{privateChecks=it}) }
             Strip { Text("채팅방 인증 포함"); Switch(roomChecks,{roomChecks=it}) }
         }
-        Action("저장된 프로필 방문자 미리보기") { preview=!preview }
-        if(preview) Load("/profile/preview") { data ->
-            Tile("방문자 · 비구매자 기준") { ProfileContent(data.jsonObject,source) }
+        val payload = buildJsonObject {
+            put("intro", intro)
+            put("goal", goal)
+            put("showActivity", show)
+            put("includePrivate", privateChecks)
+            put("includeRoom", roomChecks)
+            put("order",buildJsonArray { order.forEach { add(it) } })
+            put("extras",buildJsonArray {
+                extras.forEach { x -> add(buildJsonObject {
+                    put("kind",x.str("kind"))
+                    put("key",x.child("item")?.str("key"))
+                }) }
+            })
+            put("boardId", picks["board"]?.toLongOrNull())
+            put("projectId", picks["project"]?.toLongOrNull())
+            put("templateKey", picks["template"]?.takeIf { it.isNotBlank() })
+            put("challengeKey", picks["challenge"]?.takeIf { it.isNotBlank() })
+            put("revision", original.num("revision"))
+        }
+        Strip {
+            Action("비팔로워 미리보기") { preview=false }
+            Action("팔로워 미리보기") { preview=true }
+            if (preview != null) Action("미리보기 닫기") { preview=null }
+        }
+        preview?.let { follower ->
+            var result by remember(payload,follower) { mutableStateOf<JsonObject?>(null) }
+            var error by remember(payload,follower) { mutableStateOf<String?>(null) }
+            LaunchedEffect(payload,follower) {
+                delay(400)
+                try {
+                    result = api.studio("/profile/preview?follower=$follower","POST",payload).jsonObject
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = failure.requestError("미리보기를 불러오지 못했어요.",unauthorized)
+                }
+            }
+            Tile((if (follower) "팔로워" else "비팔로워")+" · 비구매자 기준") {
+                val data = result
+                if (data == null) Text(error ?: "미리보기를 불러오는 중…")
+                else if (!data.flag("hidden") && data.str("intro").isBlank() && data.str("goal").isBlank() &&
+                    data.list("extras").isEmpty() && profileOrder.none { data.child(it) != null }) Text("표시할 항목이 없어요.")
+                else ProfileContent(data,source)
+            }
         }
         if (!current) Text("다른 화면에서 수정했어요. 작성한 내용을 복사한 후 다시 열어 주세요.")
         Action("저장", changed && current && !busy) {
-            change("/profile", data = buildJsonObject {
-                put("intro", intro)
-                put("goal", goal)
-                put("showActivity", show)
-                put("includePrivate", privateChecks)
-                put("includeRoom", roomChecks)
-                put("order",buildJsonArray { order.forEach { add(it) } })
-                put("extras",buildJsonArray {
-                    extras.forEach { x -> add(buildJsonObject {
-                        put("kind",x.str("kind"))
-                        put("key",x.child("item")?.str("key"))
-                    }) }
-                })
-                put("boardId", picks["board"]?.toLongOrNull())
-                put("projectId", picks["project"]?.toLongOrNull())
-                put("templateKey", picks["template"]?.takeIf { it.isNotBlank() })
-                put("challengeKey", picks["challenge"]?.takeIf { it.isNotBlank() })
-                put("revision", original.num("revision"))
-            }) {
+            change("/profile", data = payload) {
                 dirtyNote = false
                 onSaved()
                 message = "프로필을 저장했어요."
