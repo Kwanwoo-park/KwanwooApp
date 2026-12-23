@@ -63,7 +63,7 @@ internal fun toggleBlock(line: String, done: Boolean) = check.replace(line) { ma
 
 @Composable
 internal fun BlockView(text: String, open: ((String) -> Unit)? = null, collapsed: Boolean = false,
-                       update: ((String) -> Unit)? = null) {
+                       onCheck: ((String) -> Unit)? = null, update: ((String) -> Unit)? = null) {
     val all = remember(text) { splitBlocks(text) }
     if (all.size > 500) {
         Text(if (collapsed) text.take(300) else text)
@@ -115,10 +115,11 @@ internal fun BlockView(text: String, open: ((String) -> Unit)? = null, collapsed
         when {
             task != null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 val done = task.groupValues[2] != " "
-                Checkbox(done, if (update == null) null else { checked ->
+                val toggle = update ?: onCheck
+                Checkbox(done, if (toggle == null) null else { checked ->
                     val rows = all.toMutableList()
                     rows[index] = toggleBlock(line, checked)
-                    update(rows.joinToString("\n"))
+                    toggle(rows.joinToString("\n"))
                 })
                 Text(task.groupValues[4], textDecoration = if (done) TextDecoration.LineThrough else null)
             }

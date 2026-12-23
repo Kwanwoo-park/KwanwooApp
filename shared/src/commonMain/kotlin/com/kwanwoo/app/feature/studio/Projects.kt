@@ -192,16 +192,26 @@ private fun Studio.ProjectDetail(route: FeatureRoute.Studio, path: String, p: Js
                         Text(card.str("assignee") + " · " + card.str("due").ifBlank { "마감일 없음" })
                         val cardPath = "$path/cards/"+card.num("id")
                         var describing by remember { mutableStateOf(false) }
-                        if (card.str("description").isNotBlank()) BlockView(card.str("description"),source)
-                        if (card.flag("editable")) Action("설명 수정") { describing=!describing }
-                        if(describing) {
+                        fun saveDescription(text: String, revision: Long) {
+                            change("$cardPath/description",data=buildJsonObject {
+                                put("description",text)
+                                put("itemRevision",revision)
+                            }) { describing=false }
+                        }
+                        val editable = card.flag("editable")
+                        val version = card.num("itemRevision")
+                        if (!describing && card.str("description").isNotBlank()) {
+                            BlockView(card.str("description"), source,
+                                onCheck = if (editable && !busy) { next -> saveDescription(next,version) } else null)
+                        }
+                        if (editable) Action(if (describing) "설명 닫기" else "설명 수정", !busy) { describing=!describing }
+                        if (describing && editable) {
                             var description by remember { mutableStateOf(card.str("description")) }
-                            BlockInput("설명 · 4,000자",description) { description=it }
-                            Action("설명 저장",!busy && description.length<=4000) {
-                                change("$cardPath/description",data=buildJsonObject {
-                                    put("description",description)
-                                    put("itemRevision",card.num("itemRevision"))
-                                }) { describing=false }
+                            val base = remember { version }
+                            BlockInput("설명 · 4,000자",description, enabled = !busy) { description=it }
+                            if (base != version) Text("다른 사람이 설명을 바꿨어요. 내 입력을 복사하고 다시 열어 주세요.")
+                            Action("설명 저장",!busy && base == version && description.length<=4000) {
+                                saveDescription(description,base)
                             }
                         }
                         if(p.flag("manage")) Row {
