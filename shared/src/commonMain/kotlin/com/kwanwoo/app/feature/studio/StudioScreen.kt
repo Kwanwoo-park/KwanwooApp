@@ -221,7 +221,7 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organi
         StudioTab.ACTIVITY -> Activity(route)
         StudioTab.PROFILE -> EditProfile()
         StudioTab.CHALLENGES -> Challenges(route)
-        StudioTab.STORE -> TemplateStore()
+        StudioTab.STORE -> TemplateStore(route.target)
         StudioTab.PROJECTS -> Projects(route)
         StudioTab.TEMPLATES -> Templates(route)
         StudioTab.MONTH -> Month(route)

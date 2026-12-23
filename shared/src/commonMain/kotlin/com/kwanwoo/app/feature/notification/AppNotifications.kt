@@ -205,6 +205,7 @@ internal fun RemoteNotification.callTarget(): CallTarget? {
 internal sealed interface NotificationDestination {
     data object Followers : NotificationDestination
     data object TodoReminder : NotificationDestination
+    data class TemplateOrders(val sales: Boolean) : NotificationDestination
     data class Challenge(val key: String) : NotificationDestination
     data class Post(val id: Long, val showComments: Boolean, val commentId: Long? = null, val replyId: Long? = null) : NotificationDestination
     data class Todo(val id: Long) : NotificationDestination
@@ -242,7 +243,10 @@ internal fun RemoteNotification.destination(): NotificationDestination? {
                 ?: secureStudyUrl(target)?.takeIf { it.encodedPath == "/chat/chatRoom" }?.parameters?.get("roomId")
             roomId?.takeIf(roomIdPattern::matches)?.let { NotificationDestination.Chat(it, targetId?.takeIf(roomIdPattern::matches)) }
         }
-        "TRAN" -> target.takeIf(String::isNotBlank)?.let { NotificationDestination.Account(it) }
+        "TRAN" -> when (target) {
+            "template-sales", "template-orders" -> NotificationDestination.TemplateOrders(target == "template-sales")
+            else -> target.takeIf(String::isNotBlank)?.let { NotificationDestination.Account(it) }
+        }
         "ADMIN" -> {
             if (isTodoReminder()) return targetId?.toLongOrNull()?.takeIf { it > 0 }?.let { NotificationDestination.Todo(it) }
                 ?: NotificationDestination.TodoReminder

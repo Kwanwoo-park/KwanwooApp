@@ -317,6 +317,8 @@ internal class AppState(
                 features.add(FeatureRoute.Follow(member, FollowListType.FOLLOWERS))
             }
             is NotificationDestination.Todo -> features.add(FeatureRoute.SelectedTodo(destination.id))
+            is NotificationDestination.TemplateOrders -> features.add(FeatureRoute.Studio(StudioTab.STORE,
+                target = if (destination.sales) "sales" else "purchases"))
             is NotificationDestination.Challenge -> features.add(FeatureRoute.Studio(StudioTab.CHALLENGES,target=destination.key))
             NotificationDestination.TodoReminder -> features.add(FeatureRoute.TodoReminder)
             is NotificationDestination.Post -> {

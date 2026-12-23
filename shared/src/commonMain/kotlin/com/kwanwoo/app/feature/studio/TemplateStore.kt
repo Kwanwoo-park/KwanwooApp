@@ -95,8 +95,12 @@ internal fun Studio.BuyTemplate(code: String, doc: JsonObject) {
 }
 
 @Composable
-internal fun Studio.TemplateStore() {
-    var mode by remember { mutableIntStateOf(0) }
+internal fun Studio.TemplateStore(target: String?) {
+    var mode by remember(target) { mutableIntStateOf(when (target) {
+        "sales" -> 2
+        "purchases" -> 1
+        else -> 0
+    }) }
     var page by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
@@ -181,6 +185,16 @@ private fun Studio.OrderActions(order: JsonObject, buyer: Boolean) {
     val id=order.str("transactionId")
     val price=order.num("price")
     Text(order.str("boughtAt").shortDate()+" · 거래번호 "+id)
+    var history by remember { mutableStateOf(false) }
+    Action(if (history) "이력 닫기" else "환불 처리 이력") { history = !history }
+    if (history) Load("/templates/orders/$id/refund", allowEmpty = true) { data ->
+        val labels = mapOf("REQUEST" to "요청", "CANCEL" to "취소", "APPROVE" to "승인", "DECLINE" to "거절")
+        if (data.jsonArray.isEmpty()) Text("처리 이력이 없어요.")
+        data.jsonArray.forEach {
+            val e = it.jsonObject
+            Text(e.str("happenedAt").shortDate()+" · "+labels[e.str("action")]+" "+e.str("reason"))
+        }
+    }
     if (order.num("refundId")>0) {
         Text("환불 완료 · 거래번호 "+order.str("refundId"))
         return
@@ -188,13 +202,14 @@ private fun Studio.OrderActions(order: JsonObject, buyer: Boolean) {
     var reviewing by remember { mutableStateOf(false) }
     var requesting by remember { mutableStateOf(false) }
     var approving by remember { mutableStateOf(false) }
+    var declining by remember { mutableStateOf(false) }
     val pending=order.str("refundReason")
     fun refund(action: String,account: String?=null,reason: String?=null) {
         change("/templates/orders/$id/refund","POST",buildJsonObject {
             put("action",action)
             put("account",account)
             put("reason",reason)
-        }) { requesting=false; approving=false }
+        }) { requesting=false; approving=false; declining=false }
     }
     if(buyer) {
         Strip {
@@ -232,8 +247,15 @@ private fun Studio.OrderActions(order: JsonObject, buyer: Boolean) {
         if(buyer) Action("요청 취소",!busy) { refund("CANCEL") }
         else {
             Strip {
-                Action("환불 승인") { approving=!approving }
-                ConfirmAction("거절","환불 요청을 거절할까요?",!busy) { refund("DECLINE") }
+                Action("환불 승인") { approving=!approving; declining=false }
+                Action("거절") { declining=!declining; approving=false }
+            }
+            if (declining) {
+                var reason by remember { mutableStateOf("") }
+                Input("거절 사유",reason) { reason=it.take(200) }
+                ConfirmAction("거절 확정","환불 요청을 거절할까요?",!busy && reason.isNotBlank()) {
+                    refund("DECLINE",reason=reason)
+                }
             }
             if (approving) SettlementAccount(price,false,true,"구매자에게 환불") { refund("APPROVE",it) }
         }
