@@ -171,8 +171,8 @@ internal fun Studio.Templates(route: FeatureRoute.Studio) {
             key(id) {
                 Tile((if(t.flag("starred")) "★ " else "")+t.str("title")) {
                     val price = t.num("price")
-                    Text(if (t.flag("paused")) "판매 일시정지" else if (price > 0) "판매 중 · ${price}원" else if (shared) "링크 공유 중" else "비공개")
-                    if (store && price == 0L) SellTemplate(t)
+                    Text(if (t.flag("restricted")) "운영 정책으로 이 버전의 공유 및 판매가 제한됐어요" else if (t.flag("paused")) "판매 일시정지" else if (price > 0) "판매 중 · ${price}원" else if (shared) "링크 공유 중" else "비공개")
+                    if (store && !t.flag("restricted") && price == 0L) SellTemplate(t)
                     if (store && price > 0L) SettlementSettings(t)
                     TemplateSettings(path,t)
                     Strip {
@@ -185,7 +185,7 @@ internal fun Studio.Templates(route: FeatureRoute.Studio) {
                             clipboard.setText(AnnotatedString(KwanwooApi.BASE_URL + "/studio#templates/$token"))
                             message = "링크를 복사했어요."
                         }
-                        ConfirmAction(if (price > 0) "판매 종료" else if (shared) "공유 중지" else "링크 공유",
+                        if (shared || !t.flag("restricted")) ConfirmAction(if (price > 0) "판매 종료" else if (shared) "공유 중지" else "링크 공유",
                             if (shared) "기존 링크를 만료할까요? 구매본과 복제본은 유지돼요." else "링크가 있는 모든 회원이 보고 복제할 수 있도록 공유할까요?",
                             !busy) {
                             change("$path/share", data = buildJsonObject {
