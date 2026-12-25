@@ -65,6 +65,8 @@ private struct Created: Decodable {
 
 struct AdminChallenge: Decodable, Error, Identifiable {
     let challenge: String
+    let emailSent: Bool?
+    let recoveryAvailable: Bool?
     var id: String { challenge }
 }
 

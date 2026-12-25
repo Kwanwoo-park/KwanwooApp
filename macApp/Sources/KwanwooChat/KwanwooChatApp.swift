@@ -74,7 +74,7 @@ struct RootView: View {
                     }
                 }
                 .sheet(item: $challenge) { pending in
-                    AdminLoginSheet { code in
+                    AdminLoginSheet(ticket: pending) { code in
                         let api = try await ChatAPI.verifyAdmin(pending, code: code, transport: Self.network,
                                                                 rememberIn: rememberAdmin ? Self.keychain : nil)
                         if automatic && !rememberAdmin { try? Self.keychain.clear() }
@@ -141,6 +141,15 @@ struct RootView: View {
 }
 
 private struct AdminLoginSheet: View {
+    let ticket: AdminChallenge
+    @State private var useRecovery = false
+    private var recovering: Bool { useRecovery || ticket.emailSent == false }
+    private var normalized: String { code.replacingOccurrences(of: "-", with: "").replacingOccurrences(of: " ", with: "") }
+    private var valid: Bool {
+        if recovering { return normalized.count == 32 && normalized.allSatisfy { $0.isASCII && $0.isHexDigit } }
+        return code.count == 6 && code.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
     let verify: (String) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
@@ -149,21 +158,36 @@ private struct AdminLoginSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("관리자 이메일 인증").font(.title2.bold())
-            Text("가입 이메일로 받은 인증번호를 5분 안에 입력하세요.")
-            TextField("인증번호 6자리", text: $code).textContentType(.oneTimeCode)
+            Text(recovering ? "관리자 계정 복구" : "관리자 이메일 인증").font(.title2.bold())
+            if ticket.emailSent == false { Text("인증 메일을 보낼 수 없습니다.") }
+            if recovering {
+                Text("5분 안에 코드 하나를 입력하세요. 성공하면 기존 로그인이 모두 종료됩니다.")
+                SecureField("일회용 복구 코드 32자", text: $code)
+            } else {
+                Text("가입 이메일로 받은 인증번호를 5분 안에 입력하세요.")
+                TextField("인증번호 6자리", text: $code).textContentType(.oneTimeCode)
+            }
+            if ticket.recoveryAvailable == true && ticket.emailSent != false {
+                Button(recovering ? "이메일 인증번호 사용" : "복구 코드 사용") {
+                    code = ""
+                    message = ""
+                    useRecovery.toggle()
+                }.buttonStyle(.link)
+            }
             if !message.isEmpty { Text(message).foregroundStyle(.red) }
             HStack {
                 Button("다시 로그인") { dismiss() }
                 Spacer()
-                Button("인증하기") {
+                Button(recovering ? "복구하고 로그인" : "인증하기") {
                     busy = true
+                    let submitted = normalized
+                    code = ""
                     Task {
                         defer { busy = false }
-                        do { try await verify(code) }
-                        catch { code = ""; message = errorText(error) }
+                        do { try await verify(submitted) }
+                        catch { message = errorText(error) }
                     }
-                }.keyboardShortcut(.defaultAction).disabled(code.count != 6)
+                }.keyboardShortcut(.defaultAction).disabled(!valid)
             }
         }.padding(24).frame(width: 370).disabled(busy).interactiveDismissDisabled(busy)
     }

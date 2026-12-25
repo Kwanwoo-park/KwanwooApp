@@ -1,6 +1,10 @@
 package com.kwanwoo.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -183,31 +187,50 @@ internal fun AppState.boardActions() = BoardActions(
 @Composable
 private fun AppState.Login() {
     adminTicket?.let { ticket ->
-        val digits = remember(ticket) { mutableStateOf("") }
+        val input = remember(ticket) { mutableStateOf("") }
+        val recover = remember(ticket) { mutableStateOf(!ticket.emailSent) }
         val cancel = { if (!loginLoading) { adminTicket = null; loginError = null } }
+        val code = input.value.replace("-", "").replace(" ", "")
+        val valid = if (recover.value) code.matches(Regex("[a-fA-F0-9]{32}")) else code.matches(Regex("[0-9]{6}"))
         androidx.compose.material3.AlertDialog(
             onDismissRequest = cancel,
-            title = { androidx.compose.material3.Text("관리자 이메일 인증") },
+            title = { androidx.compose.material3.Text(if (recover.value) "관리자 계정 복구" else "관리자 이메일 인증") },
             text = {
-                androidx.compose.material3.OutlinedTextField(
-                    value = digits.value,
-                    onValueChange = { input: String -> digits.value = input.filter { c -> c in '0'..'9' }.take(6) },
-                    label = { androidx.compose.material3.Text("인증번호 6자리") },
-                    supportingText = {
-                        androidx.compose.material3.Text(loginError ?: "가입 이메일로 보낸 코드를 5분 안에 입력해 주세요.")
-                    },
-                    isError = loginError != null, enabled = !loginLoading, singleLine = true,
-                )
+                Column {
+                    if (!ticket.emailSent) androidx.compose.material3.Text("인증 메일을 보낼 수 없습니다.")
+                    androidx.compose.material3.OutlinedTextField(
+                        value = input.value,
+                        onValueChange = { value ->
+                            input.value = if (recover.value) value.take(64) else value.filter { it in '0'..'9' }.take(6)
+                            loginError = null
+                        },
+                        label = { androidx.compose.material3.Text(if (recover.value) "일회용 복구 코드 32자" else "인증번호 6자리") },
+                        keyboardOptions = KeyboardOptions(keyboardType = if (recover.value) KeyboardType.Password else KeyboardType.Number),
+                        visualTransformation = if (recover.value) PasswordVisualTransformation() else VisualTransformation.None,
+                        supportingText = {
+                            androidx.compose.material3.Text(loginError ?: if (recover.value)
+                                "5분 안에 코드 하나를 입력하세요. 성공하면 기존 로그인이 모두 종료됩니다."
+                            else "가입 이메일로 보낸 코드를 5분 안에 입력해 주세요.")
+                        },
+                        isError = loginError != null, enabled = !loginLoading, singleLine = true,
+                    )
+                    if (ticket.emailSent && ticket.recoveryAvailable) {
+                        androidx.compose.material3.TextButton(enabled = !loginLoading, onClick = {
+                            input.value = ""
+                            loginError = null
+                            recover.value = !recover.value
+                        }) { androidx.compose.material3.Text(if (recover.value) "이메일 인증번호 사용" else "복구 코드 사용") }
+                    }
+                }
             },
             confirmButton = {
                 androidx.compose.material3.Button(
-                    enabled = digits.value.length == 6 && !loginLoading,
+                    enabled = valid && !loginLoading,
                     onClick = {
-                        val code = digits.value
-                        digits.value = ""
-                        scope.launch { signIn("인증번호를 확인해 주세요.") { api.verifyAdmin(ticket, code) } }
+                        input.value = ""
+                        scope.launch { signIn("코드를 확인해 주세요.") { api.verifyAdmin(ticket.challenge, code) } }
                     },
-                ) { androidx.compose.material3.Text("인증하기") }
+                ) { androidx.compose.material3.Text(if (recover.value) "복구하고 로그인" else "인증하기") }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = cancel, enabled = !loginLoading) {

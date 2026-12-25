@@ -136,7 +136,7 @@ class KwanwooApi(
             loginInstallId?.let { header("X-Study-Device", it) }
             configure()
         }
-        if (response.status.value == 202) throw AdminCodeRequired(response.body<AdminChallenge>().challenge)
+        if (response.status.value == 202) throw AdminCodeRequired(response.body<AdminChallenge>())
         val login = response.body<LoginResponse>()
         session.start(login)
         featureMutex.withLock { cacheFeatures(login.member.features) }

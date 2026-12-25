@@ -52,7 +52,7 @@ internal class AppState(
     private var pendingLocation: String? = null,
 ) {
     val api = host.api.also { it.loginInstallId = pushInstallId }
-    var adminTicket by mutableStateOf<String?>(null)
+    var adminTicket by mutableStateOf<com.kwanwoo.app.data.AdminChallenge?>(null)
     val calls get() = host.calls
     val navigation = AppNavigation()
     val features get() = navigation.features
