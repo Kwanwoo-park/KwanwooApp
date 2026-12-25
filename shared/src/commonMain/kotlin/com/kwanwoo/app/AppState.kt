@@ -52,6 +52,7 @@ internal class AppState(
     private var pendingLocation: String? = null,
 ) {
     val api = host.api
+    var adminTicket by mutableStateOf<String?>(null)
     val calls get() = host.calls
     val navigation = AppNavigation()
     val features get() = navigation.features
@@ -217,11 +218,14 @@ internal class AppState(
         loginError = null
         try {
             val member = authenticate()
+            adminTicket = null
             host.selectMember(member.id)
             setMember(member)
             navigation.afterLogin(rooftopLogin)
             rooftopLogin = false
             loggedIn = true
+        } catch (pending: com.kwanwoo.app.data.AdminCodeRequired) {
+            adminTicket = pending.ticket
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (exception: Exception) {

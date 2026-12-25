@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -181,6 +182,41 @@ internal fun AppState.boardActions() = BoardActions(
 
 @Composable
 private fun AppState.Login() {
+    adminTicket?.let { ticket ->
+        val digits = remember(ticket) { mutableStateOf("") }
+        val cancel = { if (!loginLoading) { adminTicket = null; loginError = null } }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = cancel,
+            title = { androidx.compose.material3.Text("관리자 이메일 인증") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = digits.value,
+                    onValueChange = { input: String -> digits.value = input.filter { c -> c in '0'..'9' }.take(6) },
+                    label = { androidx.compose.material3.Text("인증번호 6자리") },
+                    supportingText = {
+                        androidx.compose.material3.Text(loginError ?: "가입 이메일로 보낸 코드를 5분 안에 입력해 주세요.")
+                    },
+                    isError = loginError != null, enabled = !loginLoading, singleLine = true,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    enabled = digits.value.length == 6 && !loginLoading,
+                    onClick = {
+                        val code = digits.value
+                        digits.value = ""
+                        scope.launch { signIn("인증번호를 확인해 주세요.") { api.verifyAdmin(ticket, code) } }
+                    },
+                ) { androidx.compose.material3.Text("인증하기") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = cancel, enabled = !loginLoading) {
+                    androidx.compose.material3.Text("다시 로그인")
+                }
+            },
+        )
+        return
+    }
     LoginScreen(
         isLoading = loginLoading,
         errorMessage = loginError,

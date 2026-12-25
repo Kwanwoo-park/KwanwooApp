@@ -9,6 +9,14 @@ import kotlin.time.Instant
 data class LoginRequest(val email: String, val password: String)
 
 @Serializable
+internal data class AdminCodeRequest(val challenge: String, val code: String)
+
+@Serializable
+internal data class AdminChallenge(val challenge: String)
+
+internal class AdminCodeRequired(val ticket: String) : Exception("관리자 이메일 인증이 필요합니다.")
+
+@Serializable
 data class RefreshRequest(val refreshToken: String)
 
 @Serializable

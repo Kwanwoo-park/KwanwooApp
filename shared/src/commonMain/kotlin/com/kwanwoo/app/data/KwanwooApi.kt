@@ -126,8 +126,13 @@ class KwanwooApi(
 
     suspend fun logout() = session.logout()
 
+    internal suspend fun verifyAdmin(ticket: String, code: String): RemoteMember =
+        startSession("/api/mobile/auth/admin-login") { setBody(AdminCodeRequest(ticket, code)) }
+
     private suspend fun startSession(path: String, configure: HttpRequestBuilder.() -> Unit): RemoteMember {
-        val login = publicRequest(path, HttpMethod.Post, configure).body<LoginResponse>()
+        val response = publicRequest(path, HttpMethod.Post, configure)
+        if (response.status.value == 202) throw AdminCodeRequired(response.body<AdminChallenge>().challenge)
+        val login = response.body<LoginResponse>()
         session.start(login)
         featureMutex.withLock { cacheFeatures(login.member.features) }
         return login.member

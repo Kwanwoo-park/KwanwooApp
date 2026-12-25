@@ -22,6 +22,8 @@ extension Color {
 
 struct RootView: View {
     @State private var inbox: Inbox?
+    @State private var challenge: AdminChallenge?
+    @State private var rememberAdmin = false
     @State private var notice: String?
     @State private var starting = true
     @State private var fallback: OfflineStore?
@@ -49,12 +51,18 @@ struct RootView: View {
             } else {
                 LoginView(notice: $notice) { email, password, code, remember in
                     let api: ChatAPI
-                    if let code {
-                        api = try await ChatAPI.exchange(code: code, transport: Self.network,
-                                                         rememberIn: remember ? Self.keychain : nil)
-                    } else {
-                        api = try await ChatAPI.login(email: email, password: password, transport: Self.network,
-                                                      rememberIn: remember ? Self.keychain : nil)
+                    do {
+                        if let code {
+                            api = try await ChatAPI.exchange(code: code, transport: Self.network,
+                                                             rememberIn: remember ? Self.keychain : nil)
+                        } else {
+                            api = try await ChatAPI.login(email: email, password: password, transport: Self.network,
+                                                          rememberIn: remember ? Self.keychain : nil)
+                        }
+                    } catch let pending as AdminChallenge {
+                        rememberAdmin = remember
+                        challenge = pending
+                        return
                     }
                     if automatic && !remember { try? Self.keychain.clear() }
                     automatic = remember
@@ -63,6 +71,16 @@ struct RootView: View {
                 .overlay(alignment: .bottomTrailing) {
                     if fallback != nil {
                         Button("오프라인 대화 보기") { readingOffline = true }.padding(16)
+                    }
+                }
+                .sheet(item: $challenge) { pending in
+                    AdminLoginSheet { code in
+                        let api = try await ChatAPI.verifyAdmin(pending, code: code, transport: Self.network,
+                                                                rememberIn: rememberAdmin ? Self.keychain : nil)
+                        if automatic && !rememberAdmin { try? Self.keychain.clear() }
+                        automatic = rememberAdmin
+                        challenge = nil
+                        await openSession(api)
                     }
                 }
                 .sheet(isPresented: $readingOffline) { if let fallback { OfflineReader(store: fallback) } }
@@ -119,6 +137,35 @@ struct RootView: View {
                 if inbox == nil { notice = "기기에서 로그아웃했습니다. 서버의 세션 종료는 확인하지 못했습니다." }
             }
         }
+    }
+}
+
+private struct AdminLoginSheet: View {
+    let verify: (String) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var code = ""
+    @State private var message = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("관리자 이메일 인증").font(.title2.bold())
+            Text("가입 이메일로 받은 인증번호를 5분 안에 입력하세요.")
+            TextField("인증번호 6자리", text: $code).textContentType(.oneTimeCode)
+            if !message.isEmpty { Text(message).foregroundStyle(.red) }
+            HStack {
+                Button("다시 로그인") { dismiss() }
+                Spacer()
+                Button("인증하기") {
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        do { try await verify(code) }
+                        catch { code = ""; message = errorText(error) }
+                    }
+                }.keyboardShortcut(.defaultAction).disabled(code.count != 6)
+            }
+        }.padding(24).frame(width: 370).disabled(busy).interactiveDismissDisabled(busy)
     }
 }
 

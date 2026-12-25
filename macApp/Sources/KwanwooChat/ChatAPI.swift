@@ -63,6 +63,11 @@ private struct Created: Decodable {
     let room: Reference
 }
 
+struct AdminChallenge: Decodable, Error, Identifiable {
+    let challenge: String
+    var id: String { challenge }
+}
+
 struct Reply: Sendable {
     let data: Data
     let status: Int
@@ -158,7 +163,15 @@ actor ChatAPI {
         return try await authenticated(server: server, response: response, store: store)
     }
 
+    static func verifyAdmin(_ pending: AdminChallenge, code: String, transport: any Transport,
+                            rememberIn store: (any SessionStore)?) async throws -> ChatAPI {
+        let server = Server(transport: transport)
+        let response = try await server.request("/api/mobile/auth/admin-login", body: ["challenge": pending.challenge, "code": code])
+        return try await authenticated(server: server, response: response, store: store)
+    }
+
     private static func authenticated(server: Server, response: Reply, store: (any SessionStore)?) async throws -> ChatAPI {
+        if response.status == 202 { throw try JSONDecoder().decode(AdminChallenge.self, from: response.data) }
         let auth = try JSONDecoder().decode(Tokens.self, from: response.data)
         guard let member = auth.member, !member.email.isEmpty, !auth.accessToken.isEmpty,
               !auth.refreshToken.isEmpty else { throw ChatError.invalidResponse }
