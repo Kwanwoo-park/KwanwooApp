@@ -16,6 +16,22 @@ jobs:
       - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - run: bash gradlew :shared:testAndroidHostTest :androidApp:lintDebug :androidApp:assembleDebug
       - run: bash gradlew :shared:testAndroidHostTest :androidApp:assembleDebug -PstudyEnvironment=test -PstudyHost=staging.example.test
+      - name: Resolve the release runtime dependency graph
+        run: |
+          echo 'allprojects { dependencyLocking { lockAllConfigurations() } }' > "$RUNNER_TEMP/lock.gradle"
+          bash gradlew -I "$RUNNER_TEMP/lock.gradle" :androidApp:dependencies --configuration releaseRuntimeClasspath --write-locks
+          grep -q '=releaseRuntimeClasspath' androidApp/gradle.lockfile
+          mkdir -p build/dependency-scan
+          cp androidApp/gradle.lockfile build/dependency-scan/
+      - name: Check release dependencies including shared code
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: build/dependency-scan
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
   ios:
     runs-on: macos-latest
     steps:
