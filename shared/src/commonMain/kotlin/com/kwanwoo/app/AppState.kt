@@ -97,6 +97,7 @@ internal class AppState(
     }
 
     private fun clearMember() {
+        api.paymentPrompt.value?.answer?.complete(null)
         calls.end()
         backgroundLock()
         // Cancel member actions before replacing their caches and pending dialogs.

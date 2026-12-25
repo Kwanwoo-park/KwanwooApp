@@ -17,11 +17,43 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToJsonElement
 
 class AccountApiTest {
+    @Test
+    fun emailApprovalResubmitsTheSameTransferOnlyAfterConfirmation() = runTest {
+        val bodies = mutableListOf<String>()
+        MockEngine { request ->
+            if (request.url.encodedPath == "/api/mobile/auth/me") return@MockEngine respond("{}", headers = jsonHeaders)
+            assertEquals("/api/account/tran", request.url.encodedPath)
+            bodies += request.body.toByteArray().decodeToString()
+            val code = request.headers["X-Study-Payment-Code"]
+            if (bodies.size == 1) {
+                assertEquals(null, code)
+                respond("""{"result":-428,"code":"PAYMENT_APPROVAL","message":"승인 요청"}""",
+                    HttpStatusCode.fromValue(428), jsonHeaders)
+            } else {
+                assertEquals("012345", code)
+                respond("""{"result":10}""", headers = jsonHeaders)
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            val transfer = async { api.moveAccountFunds("123", 100000L, "456", "same-key") }
+            val prompt = api.paymentPrompt.first { it != null }!!
+            assertEquals("승인 요청", prompt.message)
+            assertEquals(1, bodies.size)
+            prompt.answer.complete("012345")
+            assertEquals(10L, transfer.await().result)
+            assertEquals(null, api.paymentPrompt.value)
+            assertEquals(2, bodies.size)
+            assertEquals(bodies.first(), bodies.last())
+        }
+    }
+
     @Test
     fun accountLabelsAndPermissionsWorkWithBothResponseFormats() = runTest {
         MockEngine { request ->

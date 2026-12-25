@@ -421,16 +421,39 @@ class KwanwooApi(
             }
         }
 
+    internal class PaymentPrompt(val message: String) {
+        val answer = kotlinx.coroutines.CompletableDeferred<String?>()
+    }
+
+    private val pendingPayment = MutableStateFlow<PaymentPrompt?>(null)
+    internal val paymentPrompt = pendingPayment.asStateFlow()
+
     internal suspend fun authorizedRequest(
         path: String,
         method: HttpMethod = HttpMethod.Get,
         retryBurst: Boolean = false,
         configure: HttpRequestBuilder.() -> Unit = {},
     ): HttpResponse = session.execute(retryBurst = retryBurst && method == HttpMethod.Get) { token ->
-        client.request(path) {
+        suspend fun send(approval: String? = null) = client.request(path) {
             this.method = method
             bearerAuth(token)
             configure()
+            if (approval != null) header("X-Study-Payment-Code", approval)
         }
+        val response = send()
+        if (response.status.value != 428 || method == HttpMethod.Get) return@execute response
+        val error = response.body<ErrorResponse>()
+        if (error.code != "PAYMENT_APPROVAL" || error.message.isNullOrBlank()) throw response.toApiException()
+        if (session.current().token != token) throw ApiException("로그인 세션이 변경되었습니다")
+        val prompt = PaymentPrompt(error.message)
+        if (!pendingPayment.compareAndSet(null, prompt)) throw ApiException("진행 중인 승인을 먼저 마쳐 주세요.")
+        val code = try {
+            kotlinx.coroutines.withTimeoutOrNull(300_000L) { prompt.answer.await() }
+        } finally {
+            pendingPayment.compareAndSet(prompt, null)
+        }
+        if (code == null) throw ApiException("거래 승인이 취소되었거나 만료됐습니다.", 400)
+        if (session.current().token != token) throw ApiException("로그인 세션이 변경되었습니다")
+        send(code)
     }
 }

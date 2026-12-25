@@ -111,10 +111,46 @@ private fun AppState.Session(foreground: Boolean, dark: Boolean) {
                     CallOverlay(foreground, notifications)
                     Banner(foreground, notifications, Modifier.align(Alignment.TopCenter))
                     if (dialogs.settingsOpen) Settings(callAlerts, requestPush)
+                    PaymentApprovalDialog()
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AppState.PaymentApprovalDialog() {
+    val pending by api.paymentPrompt.collectAsState()
+    val prompt = pending ?: return
+    val code = remember(prompt) { mutableStateOf("") }
+    fun finish(answer: String?) {
+        code.value = ""
+        prompt.answer.complete(answer)
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { finish(null) },
+        title = { androidx.compose.material3.Text("거래 승인") },
+        text = {
+            Column {
+                androidx.compose.material3.Text(prompt.message)
+                androidx.compose.material3.OutlinedTextField(
+                    value = code.value,
+                    onValueChange = { text -> code.value = text.filter { it in '0'..'9' }.take(6) },
+                    label = { androidx.compose.material3.Text("이메일 승인번호 6자리") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = code.value.length == 6, onClick = { finish(code.value) }) {
+                androidx.compose.material3.Text("승인")
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { finish(null) }) { androidx.compose.material3.Text("취소") }
+        },
+    )
 }
 
 @Composable
