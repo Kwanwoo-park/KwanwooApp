@@ -126,9 +126,12 @@ internal class ApiSession(
     suspend fun execute(
         allowRedirect: Boolean = false,
         retryBurst: Boolean = false,
+        expectedVersion: Long? = null,
+        allowChallenge: Boolean = false,
         request: suspend (String) -> HttpResponse,
     ): HttpResponse {
         var auth = validToken()
+        if (expectedVersion != null && expectedVersion != auth.version) throw ApiException("로그인 세션이 변경되었습니다")
         var canRetry = retryBurst
         suspend fun send(): HttpResponse {
             val response = request(auth.token)
@@ -156,6 +159,7 @@ internal class ApiSession(
                 tokenStore.clear()
             }
         }
+        if (allowChallenge && response.status.value == 428) return response
         val redirect = allowRedirect && response.status.value in 300..399
         if (!response.status.isSuccessful() && !redirect) {
             val trace = response.headers["X-Study-Request"]?.takeIf(traceFormat::matches)

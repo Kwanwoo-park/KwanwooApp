@@ -17,6 +17,8 @@ Android와 iOS에서 공통 Kotlin 코드와 Compose Multiplatform UI를 공유�
 - `GET /api/mobile/auth/oauth/{google|naver}`
 - `POST /api/mobile/auth/oauth/exchange`
 
+Android와 iOS에서 결제 승인번호를 입력하는 동안 토큰이 갱신되면 같은 로그인 세션에서 최신 토큰으로 승인합니다. 로그아웃하거나 계정을 바꾸면 이전 거래를 재전송하지 않습니다.
+
 Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{registrationId}`로 돌아옵니다. 앱에서 시작한 로그인인 경우 서버가 2분 동안 한 번만 사용할 수 있는 Redis 교환 코드를 생성하고 `kwanwooapp://oauth/callback`으로 앱을 다시 엽니다. JWT는 URL에 넣지 않고 앱이 교환 API를 호출할 때만 발급됩니다.
 
 ## iOS · Android · Mac 채팅

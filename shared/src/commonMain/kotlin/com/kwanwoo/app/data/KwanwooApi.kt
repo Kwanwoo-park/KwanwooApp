@@ -433,18 +433,27 @@ class KwanwooApi(
         method: HttpMethod = HttpMethod.Get,
         retryBurst: Boolean = false,
         configure: HttpRequestBuilder.() -> Unit = {},
-    ): HttpResponse = session.execute(retryBurst = retryBurst && method == HttpMethod.Get) { token ->
-        suspend fun send(approval: String? = null) = client.request(path) {
-            this.method = method
-            bearerAuth(token)
-            configure()
-            if (approval != null) header("X-Study-Payment-Code", approval)
+    ): HttpResponse {
+        val read = method == HttpMethod.Get
+        val version = if (read) null else session.revision()
+        // Both sends may refresh their access token, but must belong to the original login.
+        suspend fun send(approval: String? = null) = session.execute(
+            retryBurst = retryBurst && read,
+            expectedVersion = version,
+            allowChallenge = !read && approval == null,
+        ) { token ->
+            client.request(path) {
+                this.method = method
+                bearerAuth(token)
+                configure()
+                if (approval != null) header("X-Study-Payment-Code", approval)
+            }
         }
         val response = send()
-        if (response.status.value != 428 || method == HttpMethod.Get) return@execute response
+        if (response.status.value != 428 || read) return response
         val error = response.body<ErrorResponse>()
         if (error.code != "PAYMENT_APPROVAL" || error.message.isNullOrBlank()) throw response.toApiException()
-        if (session.current().token != token) throw ApiException("로그인 세션이 변경되었습니다")
+        if (session.revision() != version) throw ApiException("로그인 세션이 변경되었습니다")
         val prompt = PaymentPrompt(error.message)
         if (!pendingPayment.compareAndSet(null, prompt)) throw ApiException("진행 중인 승인을 먼저 마쳐 주세요.")
         val code = try {
@@ -453,7 +462,6 @@ class KwanwooApi(
             pendingPayment.compareAndSet(prompt, null)
         }
         if (code == null) throw ApiException("거래 승인이 취소되었거나 만료됐습니다.", 400)
-        if (session.current().token != token) throw ApiException("로그인 세션이 변경되었습니다")
-        send(code)
+        return send(code)
     }
 }

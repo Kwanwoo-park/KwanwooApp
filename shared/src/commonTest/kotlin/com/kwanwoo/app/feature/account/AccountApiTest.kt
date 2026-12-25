@@ -1,6 +1,8 @@
 package com.kwanwoo.app.feature.account
 
 import com.kwanwoo.app.core.network.studyHost
+import com.kwanwoo.app.data.AuthTokens
+import com.kwanwoo.app.data.MemoryTokens
 import com.kwanwoo.app.data.RemoteAccount
 import com.kwanwoo.app.data.TransferRecipient
 import com.kwanwoo.app.data.jsonHeaders
@@ -25,6 +27,32 @@ import kotlinx.serialization.json.encodeToJsonElement
 
 class AccountApiTest {
     @Test
+    fun approvalStopsIfLoginChangesBeforeConfirmation() = runTest {
+        var attempts = 0
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/logout", "/api/mobile/auth/me" -> respond("{}", headers = jsonHeaders)
+                else -> {
+                    attempts++
+                    respond("""{"code":"PAYMENT_APPROVAL","message":"승인 요청"}""",
+                        HttpStatusCode.fromValue(428), jsonHeaders)
+                }
+            }
+        }.use { engine ->
+            // No refresh token, so logout changes the session synchronously without a network wait.
+            val tokens = MemoryTokens(refresh = null)
+            val api = engine.testApi(tokens)
+            val result = async { runCatching { api.moveAccountFunds("123", 100000L, "456", "same-key") } }
+            val prompt = api.paymentPrompt.first { it != null }!!
+            api.logout()
+            tokens.save(AuthTokens("other", "other-refresh"))
+            prompt.answer.complete("123456")
+            assertEquals("로그인 세션이 변경되었습니다", result.await().exceptionOrNull()?.message)
+            assertEquals(1, attempts)
+        }
+    }
+
+    @Test
     fun emailApprovalResubmitsTheSameTransferOnlyAfterConfirmation() = runTest {
         val bodies = mutableListOf<String>()
         MockEngine { request ->
@@ -38,14 +66,17 @@ class AccountApiTest {
                     HttpStatusCode.fromValue(428), jsonHeaders)
             } else {
                 assertEquals("012345", code)
+                assertEquals("Bearer renewed", request.headers[HttpHeaders.Authorization])
                 respond("""{"result":10}""", headers = jsonHeaders)
             }
         }.use { engine ->
-            val api = engine.testApi()
+            val tokens = MemoryTokens()
+            val api = engine.testApi(tokens)
             val transfer = async { api.moveAccountFunds("123", 100000L, "456", "same-key") }
             val prompt = api.paymentPrompt.first { it != null }!!
             assertEquals("승인 요청", prompt.message)
             assertEquals(1, bodies.size)
+            tokens.save(AuthTokens("renewed", "rotated"))
             prompt.answer.complete("012345")
             assertEquals(10L, transfer.await().result)
             assertEquals(null, api.paymentPrompt.value)
