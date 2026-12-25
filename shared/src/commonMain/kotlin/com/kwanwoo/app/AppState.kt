@@ -51,7 +51,7 @@ internal class AppState(
     pendingRooftop: MutableState<Boolean>,
     private var pendingLocation: String? = null,
 ) {
-    val api = host.api
+    val api = host.api.also { it.loginInstallId = pushInstallId }
     var adminTicket by mutableStateOf<String?>(null)
     val calls get() = host.calls
     val navigation = AppNavigation()

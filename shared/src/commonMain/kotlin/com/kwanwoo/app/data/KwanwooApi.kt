@@ -126,11 +126,16 @@ class KwanwooApi(
 
     suspend fun logout() = session.logout()
 
+    internal var loginInstallId: String? = null
+
     internal suspend fun verifyAdmin(ticket: String, code: String): RemoteMember =
         startSession("/api/mobile/auth/admin-login") { setBody(AdminCodeRequest(ticket, code)) }
 
     private suspend fun startSession(path: String, configure: HttpRequestBuilder.() -> Unit): RemoteMember {
-        val response = publicRequest(path, HttpMethod.Post, configure)
+        val response = publicRequest(path, HttpMethod.Post) {
+            loginInstallId?.let { header("X-Study-Device", it) }
+            configure()
+        }
         if (response.status.value == 202) throw AdminCodeRequired(response.body<AdminChallenge>().challenge)
         val login = response.body<LoginResponse>()
         session.start(login)

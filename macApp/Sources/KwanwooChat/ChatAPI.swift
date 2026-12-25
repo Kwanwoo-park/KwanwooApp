@@ -91,6 +91,12 @@ private struct Server: Sendable {
         guard let endpoint = url.url else { throw ChatError.invalidResponse }
         var request = URLRequest(url: endpoint)
         request.setValue("MACOS", forHTTPHeaderField: "X-Chat-Platform")
+        if ["/api/mobile/auth/login", "/api/mobile/auth/oauth/exchange", "/api/mobile/auth/admin-login"].contains(path) {
+            let key = "security.installation"
+            let installation = UserDefaults.standard.string(forKey: key) ?? UUID().uuidString
+            UserDefaults.standard.set(installation, forKey: key)
+            request.setValue(installation, forHTTPHeaderField: "X-Study-Device")
+        }
         request.setValue(path.contains("/files/") ? "*/*" : "application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
