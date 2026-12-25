@@ -224,16 +224,17 @@ internal fun AppState.boardActions() = BoardActions(
 private fun AppState.Login() {
     adminTicket?.let { ticket ->
         val input = remember(ticket) { mutableStateOf("") }
-        val recover = remember(ticket) { mutableStateOf(!ticket.emailSent) }
+        val primary = ticket.emailSent || ticket.authenticator
+        val recover = remember(ticket) { mutableStateOf(!primary) }
         val cancel = { if (!loginLoading) { adminTicket = null; loginError = null } }
         val code = input.value.replace("-", "").replace(" ", "")
         val valid = if (recover.value) code.matches(Regex("[a-fA-F0-9]{32}")) else code.matches(Regex("[0-9]{6}"))
         androidx.compose.material3.AlertDialog(
             onDismissRequest = cancel,
-            title = { androidx.compose.material3.Text(if (recover.value) "관리자 계정 복구" else "관리자 이메일 인증") },
+            title = { androidx.compose.material3.Text(if (recover.value) "관리자 계정 복구" else if (ticket.authenticator) "관리자 인증 앱 확인" else "관리자 이메일 인증") },
             text = {
                 Column {
-                    if (!ticket.emailSent) androidx.compose.material3.Text("인증 메일을 보낼 수 없습니다.")
+                    if (!primary) androidx.compose.material3.Text("인증 메일을 보낼 수 없습니다.")
                     androidx.compose.material3.OutlinedTextField(
                         value = input.value,
                         onValueChange = { value ->
@@ -246,16 +247,17 @@ private fun AppState.Login() {
                         supportingText = {
                             androidx.compose.material3.Text(loginError ?: if (recover.value)
                                 "5분 안에 코드 하나를 입력하세요. 성공하면 기존 로그인이 모두 종료됩니다."
+                            else if (ticket.authenticator) "인증 앱에서 Kwanwoo Study의 현재 번호를 입력해 주세요."
                             else "가입 이메일로 보낸 코드를 5분 안에 입력해 주세요.")
                         },
                         isError = loginError != null, enabled = !loginLoading, singleLine = true,
                     )
-                    if (ticket.emailSent && ticket.recoveryAvailable) {
+                    if (primary && ticket.recoveryAvailable) {
                         androidx.compose.material3.TextButton(enabled = !loginLoading, onClick = {
                             input.value = ""
                             loginError = null
                             recover.value = !recover.value
-                        }) { androidx.compose.material3.Text(if (recover.value) "이메일 인증번호 사용" else "복구 코드 사용") }
+                        }) { androidx.compose.material3.Text(if (!recover.value) "복구 코드 사용" else if (ticket.authenticator) "인증 앱 사용" else "이메일 인증번호 사용") }
                     }
                 }
             },

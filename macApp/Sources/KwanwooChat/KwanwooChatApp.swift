@@ -143,7 +143,8 @@ struct RootView: View {
 private struct AdminLoginSheet: View {
     let ticket: AdminChallenge
     @State private var useRecovery = false
-    private var recovering: Bool { useRecovery || ticket.emailSent == false }
+    private var primary: Bool { ticket.authenticator == true || ticket.emailSent != false }
+    private var recovering: Bool { useRecovery || !primary }
     private var normalized: String { code.replacingOccurrences(of: "-", with: "").replacingOccurrences(of: " ", with: "") }
     private var valid: Bool {
         if recovering { return normalized.count == 32 && normalized.allSatisfy { $0.isASCII && $0.isHexDigit } }
@@ -158,17 +159,18 @@ private struct AdminLoginSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(recovering ? "관리자 계정 복구" : "관리자 이메일 인증").font(.title2.bold())
-            if ticket.emailSent == false { Text("인증 메일을 보낼 수 없습니다.") }
+            Text(recovering ? "관리자 계정 복구" : (ticket.authenticator == true ? "관리자 인증 앱 확인" : "관리자 이메일 인증")).font(.title2.bold())
+            if !primary { Text("인증 메일을 보낼 수 없습니다.") }
             if recovering {
                 Text("5분 안에 코드 하나를 입력하세요. 성공하면 기존 로그인이 모두 종료됩니다.")
                 SecureField("일회용 복구 코드 32자", text: $code)
             } else {
-                Text("가입 이메일로 받은 인증번호를 5분 안에 입력하세요.")
+                Text(ticket.authenticator == true ? "인증 앱에서 Kwanwoo Study의 현재 번호를 입력하세요." :
+                     "가입 이메일로 받은 인증번호를 5분 안에 입력하세요.")
                 TextField("인증번호 6자리", text: $code).textContentType(.oneTimeCode)
             }
-            if ticket.recoveryAvailable == true && ticket.emailSent != false {
-                Button(recovering ? "이메일 인증번호 사용" : "복구 코드 사용") {
+            if ticket.recoveryAvailable == true && primary {
+                Button(recovering ? (ticket.authenticator == true ? "인증 앱 사용" : "이메일 인증번호 사용") : "복구 코드 사용") {
                     code = ""
                     message = ""
                     useRecovery.toggle()

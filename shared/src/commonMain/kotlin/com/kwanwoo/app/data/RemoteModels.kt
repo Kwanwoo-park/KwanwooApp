@@ -16,6 +16,7 @@ internal class AdminChallenge(
     val challenge: String,
     val emailSent: Boolean = true,
     val recoveryAvailable: Boolean = false,
+    val authenticator: Boolean = false,
 )
 
 internal class AdminCodeRequired(val ticket: AdminChallenge) : Exception("관리자 인증이 필요합니다.")
