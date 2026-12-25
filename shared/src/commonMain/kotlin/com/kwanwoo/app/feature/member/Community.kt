@@ -343,7 +343,7 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
             }, "가입 이메일", 254, !steps.busy && proof == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
             if (proof == null) {
                 Text(
-                    "인증번호는 5분 동안 유효합니다. 5회 잘못 입력하면 이 이메일 주소의 인증이 영구 차단됩니다.",
+                    "인증번호는 5분간 유효합니다. 5회 틀리면 5분간 인증이 제한되며, 반복하면 15분, 최대 60분까지 늘어납니다.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (normalizedEmail.isNotEmpty() && !validEmail) FeatureError("이메일 형식을 확인해 주세요")

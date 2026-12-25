@@ -66,7 +66,7 @@ internal fun RegisterScreen(api: KwanwooApi, back: () -> Unit) {
             when (step) {
                 Step.EMAIL -> Button(::send, enabled = !panel.busy && '@' in email) { Text("인증번호 받기") }
                 Step.CODE -> {
-                    Text("인증번호는 5분간 유효합니다. 5회 틀리면 이 주소의 이메일 인증이 영구 차단됩니다.")
+                    Text("인증번호는 5분간 유효합니다. 5회 틀리면 5분간 인증이 제한되며, 반복하면 15분, 최대 60분까지 늘어납니다.")
                     FeatureField(code, { code = it.trim() }, "인증번호 8자리", 8, !panel.busy)
                     Strip {
                         Button({ panel.submit("5분 이내에 회원가입을 완료해 주세요.", { code = ""; step = Step.PROFILE }) {
