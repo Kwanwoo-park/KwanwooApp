@@ -5,7 +5,8 @@ struct NewChatView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var mode: Mode = .direct
     @State private var value = ""
-    @State private var results: [Member]?
+    @State private var results: [MemberSearchHit]?
+    @State private var nextBeforeId: Int?
     @State private var profile: Member?
     @State private var busy = false
     @State private var problem: String?
@@ -59,20 +60,17 @@ struct NewChatView: View {
                 .onChange(of: value) { reset() }
                 .onSubmit { submit() }
             if let results {
-                if results.isEmpty {
+                if results.isEmpty && nextBeforeId == nil {
                     Text("검색 결과가 없습니다.").foregroundStyle(.secondary)
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 4) {
                             ForEach(results) { member in
                                 HStack(spacing: 10) {
-                                    Button { profile = member } label: {
+                                    Button { submit(member, showProfile: true) } label: {
                                         HStack {
-                                            Avatar(title: member.displayName, size: 34, path: member.profile)
-                                            VStack(alignment: .leading, spacing: 3) {
-                                                Text(member.displayName).font(.headline)
-                                                Text(member.email).font(.caption).foregroundStyle(.secondary)
-                                            }.lineLimit(1)
+                                            Avatar(title: member.name, size: 34, path: member.profile)
+                                            Text(member.name).font(.headline).lineLimit(1)
                                             Spacer()
                                         }.contentShape(Rectangle())
                                     }.buttonStyle(.plain).help("프로필 보기")
@@ -81,6 +79,9 @@ struct NewChatView: View {
                             }
                         }
                     }.frame(height: min(188, CGFloat(results.count) * 48))
+                    if let nextBeforeId {
+                        Button("더 보기") { submit(beforeId: nextBeforeId) }
+                    }
                 }
             }
             if let problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
@@ -103,10 +104,11 @@ struct NewChatView: View {
 
     private func reset() {
         results = nil
+        nextBeforeId = nil
         problem = nil
     }
 
-    private func submit(_ member: Member? = nil) {
+    private func submit(_ member: MemberSearchHit? = nil, showProfile: Bool = false, beforeId: Int? = nil) {
         guard !busy, valid else { return }
         busy = true
         problem = nil
@@ -115,10 +117,18 @@ struct NewChatView: View {
             do {
                 switch mode {
                 case .direct:
-                    if let member { try await inbox.direct(member.email) }
+                    if let member {
+                        let target = try await inbox.api.resolveMember(member)
+                        if showProfile { profile = target; return }
+                        try await inbox.direct(target.email)
+                    }
                     else if email { try await inbox.direct(value) }
                     else {
-                        results = try await inbox.api.searchMembers(value)
+                        let page = try await inbox.api.searchMembers(value, beforeId: beforeId)
+                        let previous = beforeId == nil ? [] : (results ?? [])
+                        var seen = Set(previous.map(\.id))
+                        results = previous + page.list.filter { seen.insert($0.id).inserted }
+                        nextBeforeId = page.nextBeforeId
                         return
                     }
                 case .group: try await inbox.createGroup(value)
@@ -158,7 +168,7 @@ struct ProfileView: View {
             Avatar(title: member.displayName, size: 96, path: member.profile)
             VStack(spacing: 5) {
                 Text(member.displayName).font(.title2.bold()).lineLimit(2)
-                Text(member.email).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                if me { Text(member.email).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
             }
             if let stats {
                 HStack(spacing: 26) {

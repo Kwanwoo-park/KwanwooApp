@@ -241,10 +241,22 @@ class KwanwooApi(
         return response.copy(list = entries.values.toList(), following = following)
     }
 
-    suspend fun searchMembers(name: String): List<RemoteMember> = authorizedGet(
-        path = "/api/member/search",
-        parameters = mapOf("name" to name),
-    ).body<MemberSearchResponse>().list
+    internal suspend fun searchMembers(name: String, beforeId: Long? = null): MemberSearchResponse {
+        val keyword = name.trim()
+        if (keyword.length !in 1..255 || (beforeId != null && beforeId <= 0)) {
+            throw ApiException("회원 검색 조건을 확인해 주세요.")
+        }
+        val page = authorizedRequest("/api/member/search") {
+            parameter("name", keyword)
+            beforeId?.let { parameter("beforeId", it) }
+        }.body<MemberSearchResponse>()
+        val next = page.nextBeforeId
+        if (page.result != 10L || page.list.any { it.id <= 0 } ||
+            (next != null && (next <= 0 || (beforeId != null && next >= beforeId)))) {
+            throw ApiException("회원 검색 결과를 불러오지 못했습니다.")
+        }
+        return page
+    }
 
     suspend fun loadAccounts(): AccountListResponse = authorizedGet("/api/account/list").body()
 

@@ -80,6 +80,9 @@ class MobileContractTest {
         }
         engine.use {
             val api = engine.testApi()
+            val members = api.searchMembers("소연")
+            assertEquals(MemberSearchHit(4, "소연", "/img/friend.png"), members.list.single())
+            assertEquals(null, members.nextBeforeId)
             val profile = api.loadProfileInfo("me@example.test", true)
             assertEquals(12L, profile.followers)
             assertFalse(profile.canTransfer)

@@ -31,6 +31,18 @@ struct ProfileStats: Decodable {
     let following: Int
 }
 
+struct MemberSearchHit: Decodable, Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let profile: String?
+}
+
+struct MemberSearchPage: Decodable, Sendable {
+    let result: Int
+    let list: [MemberSearchHit]
+    let nextBeforeId: Int?
+}
+
 extension ChatAPI {
     func createGroup(_ name: String) async throws -> String {
         struct CreatedRoom: Decodable { let result: Int; let roomId: String }
@@ -48,10 +60,33 @@ extension ChatAPI {
         guard value.result == 1 else { throw ChatError.invalidResponse }
     }
 
-    func searchMembers(_ name: String) async throws -> [Member] {
-        struct Matches: Decodable { let list: [Member] }
-        let response: Matches = try await call("/api/member/search", query: ["name": name.trimmed])
-        return response.list.filter { $0.email != member.email }
+    func searchMembers(_ name: String, beforeId: Int? = nil) async throws -> MemberSearchPage {
+        guard (1...255).contains(name.trimmed.utf16.count) else {
+            throw ChatError.rejected(400, "회원 이름을 1~255자로 입력해 주세요.")
+        }
+        var query = ["name": name.trimmed]
+        if let beforeId {
+            guard beforeId > 0 else { throw ChatError.invalidResponse }
+            query["beforeId"] = String(beforeId)
+        }
+        let page: MemberSearchPage = try await call("/api/member/search", query: query)
+        guard page.result == 10, page.list.allSatisfy({ $0.id > 0 }) else { throw ChatError.invalidResponse }
+        if let next = page.nextBeforeId, next <= 0 || (beforeId.map { next >= $0 } ?? false) {
+            throw ChatError.invalidResponse
+        }
+        return MemberSearchPage(result: page.result, list: page.list.filter { $0.id != member.number },
+                                nextBeforeId: page.nextBeforeId)
+    }
+
+    func resolveMember(_ hit: MemberSearchHit) async throws -> Member {
+        guard hit.id > 0, hit.id != member.number else { throw ChatError.invalidResponse }
+        let reply = try await request("/member/search/detail", query: ["id": String(hit.id)])
+        // The web profile checks visibility before providing the target for email-based actions.
+        let page = try XMLDocument(data: reply.data, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever])
+        let owner = try page.nodes(forXPath: "//div[@id='studio-profile-card']/@data-owner").first?.stringValue
+        let email = try page.nodes(forXPath: "//div/@data-member-email").first?.stringValue?.nonempty
+        guard owner == String(hit.id), let email, email != member.email else { throw ChatError.invalidResponse }
+        return Member(email: email, name: hit.name, profile: hit.profile, number: hit.id)
     }
 
     func profile(_ member: Member) async throws -> ProfileStats {

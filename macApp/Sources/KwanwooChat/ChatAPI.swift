@@ -100,7 +100,8 @@ private struct Server: Sendable {
             UserDefaults.standard.set(installation, forKey: key)
             request.setValue(installation, forHTTPHeaderField: "X-Study-Device")
         }
-        request.setValue(path.contains("/files/") ? "*/*" : "application/json", forHTTPHeaderField: "Accept")
+        let accept = path == "/member/search/detail" ? "text/html" : (path.contains("/files/") ? "*/*" : "application/json")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         if let binary {
@@ -119,6 +120,12 @@ private struct Server: Sendable {
         }
         let (data, response) = try await transport.fetch(request)
         let status = response.statusCode
+        if path == "/member/search/detail", (300...399).contains(status),
+           let location = response.value(forHTTPHeaderField: "Location"),
+           URL(string: location, relativeTo: endpoint)?.path == "/member/login" {
+            // The HTML detail route redirects on expiry. Reuse the normal token refresh and retry.
+            throw ChatError.rejected(401, "로그인이 필요합니다.")
+        }
         guard (200...299).contains(status) else {
             let parsed = try? JSONDecoder().decode(ResultBody.self, from: data)
             let seconds = Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0

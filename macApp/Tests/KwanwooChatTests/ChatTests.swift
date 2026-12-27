@@ -26,7 +26,7 @@ actor Peer: Socket {
 }
 
 private let loginJSON = """
-{"result":42,"member":{"email":"me@example.invalid","name":"테스터"},"accessToken":"old","refreshToken":"first"}
+{"result":42,"member":{"id":42,"email":"me@example.invalid","name":"테스터"},"accessToken":"old","refreshToken":"first"}
 """
 let sampleRooms = """
 {"result":1,"list":[

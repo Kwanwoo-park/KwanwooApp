@@ -13,13 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,64 +38,70 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.data.MemberSearchHit
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.Avatar
-import kotlinx.coroutines.CancellationException
+import com.kwanwoo.app.design.FeatureError
+import com.kwanwoo.app.design.FeatureItems
+import com.kwanwoo.app.design.FeaturePager
+import com.kwanwoo.app.design.FeaturePagerState
+import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
+internal class MemberSearchState(val keyword: String) {
+    val pager = FeaturePagerState<MemberSearchHit>(loadImmediately = keyword.isNotEmpty())
+    private var beforeId: Long? = null
+
+    suspend fun load(api: KwanwooApi, page: Int): FeatureItems<MemberSearchHit> {
+        if (page == 0) delay(350)
+        val result = api.searchMembers(keyword, beforeId)
+        currentCoroutineContext().ensureActive()
+        beforeId = result.nextBeforeId
+        return FeatureItems(result.list, beforeId?.let { page + 1 })
+    }
+}
+
 @Composable
 internal fun MemberSearchResults(
-    query: String,
-    onSearch: suspend (String) -> List<RemoteMember>,
-    onMemberClick: (RemoteMember) -> Unit,
+    state: MemberSearchState,
+    api: KwanwooApi,
+    onUnauthorized: () -> Unit,
+    onMemberClick: suspend (MemberSearchHit) -> Unit,
 ) {
-    var members by remember(query) { mutableStateOf(emptyList<RemoteMember>()) }
-    var isLoading by remember(query) { mutableStateOf(query.isNotBlank()) }
-    var errorMessage by remember(query) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(query) {
-        val keyword = query.trim()
-        if (keyword.isEmpty()) return@LaunchedEffect
-        delay(350)
-        try {
-            val found = onSearch(keyword)
-            currentCoroutineContext().ensureActive()
-            members = found
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (exception: Exception) {
-            currentCoroutineContext().ensureActive()
-            errorMessage = exception.message ?: "회원 검색에 실패했습니다"
-        }
-        isLoading = false
+    if (state.keyword.isEmpty()) {
+        Text("검색할 회원의 닉네임을 입력해 주세요.", Modifier.padding(16.dp))
+        return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (query.isBlank()) item { Text("검색할 회원의 닉네임을 입력해 주세요.") }
-        else if (!isLoading && errorMessage == null && members.isEmpty()) item { Text("일치하는 회원이 없습니다.") }
-        if (isLoading) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-        errorMessage?.let { message ->
-            item { Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+    var opening by remember(state) { mutableStateOf<MemberSearchHit?>(null) }
+    var error by remember(state) { mutableStateOf<String?>(null) }
+    LaunchedEffect(state, opening) {
+        val hit = opening ?: return@LaunchedEffect
+        try {
+            onMemberClick(hit)
+        } catch (exception: Exception) {
+            error = exception.requestError("프로필을 열지 못했습니다", onUnauthorized)
+        } finally {
+            opening = null
         }
-        items(members) { member ->
-            Surface(
-                modifier = Modifier.fillMaxWidth().clickable { onMemberClick(member) },
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(16.dp),
-                tonalElevation = 2.dp,
-            ) {
-                Row(modifier = Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(member.name, Modifier.size(56.dp), imageUrl = member.profile)
-                    Column(modifier = Modifier.padding(start = 13.dp).weight(1f)) {
-                        Text(member.name, fontWeight = FontWeight.Bold)
-                    }
-                }
+    }
+    FeatureError(error)
+    FeaturePager(state.pager, "일치하는 회원이 없습니다.", onUnauthorized,
+        key = MemberSearchHit::id, load = { state.load(api, it) }) { member ->
+        Surface(
+            modifier = Modifier.fillMaxWidth().clickable(enabled = opening == null) {
+                error = null
+                opening = member
+            },
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 2.dp,
+        ) {
+            Row(modifier = Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(member.name, Modifier.size(56.dp), imageUrl = member.profile)
+                Text(member.name, Modifier.padding(start = 13.dp).weight(1f), fontWeight = FontWeight.Bold)
+                if (opening == member) CircularProgressIndicator(Modifier.size(24.dp))
             }
         }
     }

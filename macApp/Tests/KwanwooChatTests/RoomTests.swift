@@ -51,12 +51,27 @@ import Testing
     let server = Fixture()
     let api = try await server.session()
     await server.stub("GET", "/api/member/search", """
-        {"result":10,"list":[{"id":42,"email":"me@example.invalid","name":"나"},
-          {"id":9,"name":"소연","email":"peer+room@example.invalid","profile":"/img/test.jpg"}]}
+        {"result":10,"list":[{"id":42,"name":"나","profile":""},
+          {"id":9,"name":"소연","profile":"/img/test.jpg"}],"nextBeforeId":9}
         """)
     let people = try await api.searchMembers(" 소연 ")
-    #expect(people.count == 1)
-    let person = try #require(people.first)
+    #expect(people.list.count == 1)
+    #expect(people.nextBeforeId == 9)
+    let hit = try #require(people.list.first)
+    await server.stub("GET", "/api/member/search", #"{"result":10,"list":[],"nextBeforeId":null}"#)
+    let tail = try await api.searchMembers("소연", beforeId: people.nextBeforeId)
+    #expect(tail.nextBeforeId == nil)
+    #expect(await server.requests.last?.url?.query?.contains("beforeId=9") == true)
+    let page = """
+        <html><body><div data-member-email="peer&#43;room@example.invalid">
+        <div id="studio-profile-card" data-owner="9"></div></div></body></html>
+        """
+    await server.stub("GET", "/member/search/detail", page)
+    let person = try await api.resolveMember(hit)
+    #expect(await server.requests.last?.url?.query == "id=9")
+    #expect(person.email == "peer+room@example.invalid")
+    await server.stub("GET", "/member/search/detail", page.replacingOccurrences(of: "owner=\"9\"", with: "owner=\"7\""))
+    await #expect(throws: ChatError.self) { try await api.resolveMember(hit) }
     #expect(person.number == 9)
     #expect(person.profile == "/img/test.jpg")
     await server.stub("GET", "/api/mobile/profile", #"{"followers":7,"following":8,"canTransfer":false}"#)

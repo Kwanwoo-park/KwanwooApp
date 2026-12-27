@@ -47,11 +47,12 @@ import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.data.MemberSearchHit
 import com.kwanwoo.app.feature.hub.HubContents
 import com.kwanwoo.app.feature.hub.HubItem
 import com.kwanwoo.app.feature.hub.HubScope
 import com.kwanwoo.app.feature.member.MemberSearchResults
+import com.kwanwoo.app.feature.member.MemberSearchState
 import com.kwanwoo.app.data.nextPageIndex
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.FeatureError
@@ -71,7 +72,7 @@ internal fun SearchScreen(
     onFeed: () -> Unit,
     actions: BoardActions,
     onUnauthorized: () -> Unit,
-    onMember: (RemoteMember) -> Unit,
+    onMember: suspend (MemberSearchHit) -> Unit,
     openItem: suspend (HubItem) -> Unit,
 ) {
     val supported by api.serverFeatures.collectAsState()
@@ -137,7 +138,7 @@ internal fun SearchScreen(
 
         val filters = state.filters
         if (state.scope == HubScope.MEMBER) {
-            MemberSearchResults(state.input, api::searchMembers, onMember)
+            MemberSearchResults(state.memberSearch, api, onUnauthorized, onMember)
         } else if (!filters.active) {
             Text("검색어를 입력하거나 저장한 글을 선택해 주세요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (state.scope != HubScope.BOARD && state.scope != HubScope.SAVED) {
@@ -227,7 +228,17 @@ internal data class BoardSearchFilters(val query: String = "", val savedOnly: Bo
 }
 
 internal class BoardSearchState {
-    var input by mutableStateOf("")
+    private var text by mutableStateOf("")
+    var input: String
+        get() = text
+        set(value) {
+            text = value
+            if (scope == HubScope.MEMBER && memberSearch.keyword != value.trim()) {
+                memberSearch = MemberSearchState(value.trim())
+            }
+        }
+    var memberSearch by mutableStateOf(MemberSearchState(""))
+        private set
     var scope by mutableStateOf(HubScope.ALL)
         private set
     var filters by mutableStateOf(BoardSearchFilters())
@@ -249,6 +260,7 @@ internal class BoardSearchState {
 
     fun search() {
         filters = BoardSearchFilters(input.trim(), scope == HubScope.SAVED)
+        memberSearch = MemberSearchState(if (scope == HubScope.MEMBER) input.trim() else "")
         reload()
     }
 

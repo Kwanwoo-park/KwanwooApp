@@ -31,6 +31,7 @@ import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.storage.checkSharedItems
 import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.data.MemberSearchHit
 import com.kwanwoo.app.data.loadRooftopCount
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeaturePage
@@ -48,6 +49,7 @@ import com.kwanwoo.app.feature.hub.HubCard
 import com.kwanwoo.app.feature.hub.HubItem
 import com.kwanwoo.app.feature.memo.MemoScreen
 import com.kwanwoo.app.feature.memo.loadMemo
+import com.kwanwoo.app.feature.member.resolveMember
 import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.feature.notification.NotificationScreen
 import com.kwanwoo.app.feature.todo.TodoScreen
@@ -55,6 +57,8 @@ import com.kwanwoo.app.ui.model.ChatRoom
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 private val fullScreenRoutes = setOf(
     Screen.ChatRoom, Screen.MemberDetail, Screen.PostDetail, Screen.Todos, Screen.Memos, Screen.AccountTransactions,
@@ -75,11 +79,11 @@ internal fun AppState.MainScreen(
             Screen.Feed -> Feed(padding)
             Screen.PostDetail -> navigation.postPage?.let { PostDetail(it) }
             Screen.Search -> {
-                val owner = currentMember?.id
+                val viewer = currentMember
                 SearchScreen(
                     padding, navigation.search, api, { navigation.openScreen(Screen.Feed) }, boardActions(), ::sessionExpired,
-                    onMember = { navigation.openMember(it) },
-                    openItem = { if (owner != null) openHubItem(owner, it) },
+                    onMember = { if (viewer != null) openSearchMember(viewer, it) },
+                    openItem = { if (viewer != null) openHubItem(viewer.id, it) },
                 )
             }
             Screen.Write -> WriteScreen(
@@ -231,6 +235,13 @@ private fun AppState.Feed(padding: PaddingValues) {
     )
 }
 
+private suspend fun AppState.openSearchMember(viewer: RemoteMember, hit: MemberSearchHit) {
+    val origin = navigation.screen
+    val member = api.resolveMember(hit, viewer)
+    currentCoroutineContext().ensureActive()
+    if (currentMember?.id == viewer.id && features.isEmpty() && navigation.screen == origin) navigation.openMember(member)
+}
+
 private suspend fun AppState.openHubItem(owner: Long, item: HubItem) {
     val origin = navigation.screen
     fun stillHere() = currentMember?.id == owner && features.isEmpty() && navigation.screen == origin
@@ -242,9 +253,8 @@ private suspend fun AppState.openHubItem(owner: Long, item: HubItem) {
         "BOARD" -> boards.openLinkedPost(item.id.toLong(), ::stillHere)
         "DIARY" -> features.add(FeatureRoute.Diary(item.id.toLong()))
         "MEMBER" -> {
-            val member = api.searchMembers(item.label).firstOrNull { it.id.toString() == item.id }
-                ?: throw ApiException("현재 볼 수 없는 프로필입니다")
-            if (stillHere()) navigation.openMember(member)
+            val id = item.id.toLongOrNull() ?: throw ApiException("현재 볼 수 없는 프로필입니다")
+            currentMember?.takeIf { it.id == owner }?.let { openSearchMember(it, MemberSearchHit(id, item.label)) }
         }
         "MEMO" -> {
             val memo = api.loadMemo(item.id.toLong())

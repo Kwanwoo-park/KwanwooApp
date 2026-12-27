@@ -146,9 +146,13 @@ data class RemoteReply(
 )
 
 @Serializable
-data class MemberSearchResponse(
+internal data class MemberSearchHit(val id: Long, val name: String, val profile: String = "")
+
+@Serializable
+internal data class MemberSearchResponse(
     val result: Long,
-    val list: List<RemoteMember> = emptyList(),
+    val list: List<MemberSearchHit>,
+    val nextBeforeId: Long? = null,
 )
 
 @Serializable
