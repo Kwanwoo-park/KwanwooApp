@@ -159,6 +159,28 @@ class NativeSessionTest {
     }
 
     @Test
+    fun recentAdminLoginIsRequiredWithoutRefreshingOrDroppingTheSession() = runTest {
+        val file = requireNotNull(AdminFile.fromId("file-1"))
+        val tokens = MemoryTokens()
+        val message = "이 작업은 관리자 로그인 후 10분 이내에만 가능합니다. 로그아웃 후 다시 로그인해 주세요."
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/mobile/auth/me" -> respond("""{"role":"ADMIN"}""", headers = jsonHeaders)
+                file.path -> respond("""{"result":-1,"code":"ADMIN_RELOGIN_REQUIRED","message":"$message"}""",
+                    HttpStatusCode.Forbidden, jsonHeaders)
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            val error = assertFailsWith<ApiException> { engine.testApi(tokens).downloadAdminFile(file) }
+            assertEquals(403, error.statusCode)
+            assertEquals("ADMIN_RELOGIN_REQUIRED", error.code)
+            assertEquals(message, error.message)
+            assertEquals("test-access", tokens.accessToken())
+            assertEquals(2, engine.requestHistory.size)
+        }
+    }
+
+    @Test
     fun nonAdminsCannotStartDownloads() = runTest {
         MockEngine { request ->
             assertEquals("/api/mobile/auth/me", request.url.encodedPath)
