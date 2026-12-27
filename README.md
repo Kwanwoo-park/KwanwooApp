@@ -216,6 +216,10 @@ Windows 10/11 x64에서 64비트 JDK 17을 사용합니다. PowerShell로 프로
 
 ## 테스트
 
+Windows CI는 JVM 공통 테스트, Windows 연동 테스트, 비회원 화면 테스트와 설치 파일 빌드를 실행합니다.
+
+macOS CI는 `swift test --package-path macApp`으로 SwiftUI 앱의 API 및 동작 테스트를 실행합니다.
+
 `.github/workflows/verify.yml`에서 푸시와 풀 리퀘스트마다 Android 호스트 테스트·Lint·디버그 빌드와 테스트 환경 빌드를 검사합니다. iOS는 기기용 코드를 컴파일하고 시뮬레이터에서 공통 테스트를 실행한 뒤 앱과 확장을 빌드합니다. CI에는 배포용 서명이나 푸시 서비스 키가 필요하지 않습니다.
 
 ```shell

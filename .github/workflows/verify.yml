@@ -1,8 +1,28 @@
-name: Verify mobile
+name: Verify apps
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Run JVM and Windows UI tests
+        run: .\gradlew.bat :shared:jvmTest :windowsApp:test
+      - name: Build Windows installers
+        run: .\gradlew.bat :windowsApp:packageExe :windowsApp:packageMsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KwanwooApp-windows-x64
+          path: |
+            windowsApp/build/compose/binaries/main/exe/*.exe
+            windowsApp/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error
   android:
     runs-on: ubuntu-latest
     steps:
@@ -32,6 +52,12 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the macOS app
+        run: swift test --package-path macApp
   ios:
     runs-on: macos-latest
     steps:
