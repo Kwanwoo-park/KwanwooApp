@@ -82,7 +82,7 @@ internal fun AppState.Profile(padding: PaddingValues) {
             }
             add("내 기기 보관함" to { features.add(FeatureRoute.Library) })
             add("앱·서버 호환성" to { features.add(FeatureRoute.Compatibility) })
-            add("앱 잠금" to { features.add(FeatureRoute.DeviceLock) })
+            if (!LocalDesktop.current) add("앱 잠금" to { features.add(FeatureRoute.DeviceLock) })
             add("계좌 조회" to { navigation.screen = Screen.Account })
             if (MobileFeature.ORGANIZER.key in supported) {
                 add("보관함" to { features.add(FeatureRoute.Studio(StudioTab.FOLDERS)) })

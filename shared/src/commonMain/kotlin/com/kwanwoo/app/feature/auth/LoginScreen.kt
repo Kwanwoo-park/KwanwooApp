@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -45,6 +46,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.generated.resources.Res
+import com.kwanwoo.app.LocalDesktop
+import com.kwanwoo.app.ui.desktopSubmit
 import com.kwanwoo.app.generated.resources.login_background
 import com.kwanwoo.app.ui.SystemBackHandler
 import org.jetbrains.compose.resources.painterResource
@@ -66,6 +69,8 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
+    val desktop = LocalDesktop.current
+    val canLogin = !isLoading && email.isNotBlank() && password.isNotBlank()
     if (rooftopLogin) {
         LaunchedEffect(Unit) { scroll.scrollTo(0) }
         SystemBackHandler { onRooftopLogin(false) }
@@ -85,12 +90,12 @@ fun LoginScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = (if (desktop) Modifier.widthIn(max = 460.dp) else Modifier).fillMaxWidth(),
                 shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                 shadowElevation = 18.dp,
             ) {
-                Column(modifier = Modifier.padding(26.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(modifier = Modifier.padding(26.dp), verticalArrangement = Arrangement.spacedBy(if (desktop) 8.dp else 16.dp)) {
                     Text("Kwanwoo APP", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
                     if (rooftopLogin) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,7 +117,7 @@ fun LoginScreen(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("비밀번호") },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().desktopSubmit(canLogin) { onLogin(email, password) },
                         singleLine = true,
                         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -126,7 +131,7 @@ fun LoginScreen(
                     }
                     Button(
                         onClick = { onLogin(email, password) },
-                        enabled = !isLoading && email.isNotBlank() && password.isNotBlank(),
+                        enabled = canLogin,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) {
                         if (isLoading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)

@@ -8,7 +8,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,8 +23,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kwanwoo.app.core.navigation.FeatureRoute
@@ -50,8 +56,15 @@ import com.kwanwoo.app.feature.studio.MaintenanceNotice
 import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.feature.studio.studio
 import com.kwanwoo.app.ui.SystemBackHandler
+import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.model.toAuthor
 import kotlinx.coroutines.launch
+
+internal val LocalDesktop = staticCompositionLocalOf { false }
+
+@Composable
+internal fun wideDesktop(): Boolean = LocalDesktop.current &&
+    LocalWindowInfo.current.containerSize.width >= with(LocalDensity.current) { 980.dp.roundToPx() }
 
 @Composable
 fun App(onThemeChanged: (Boolean) -> Unit = {}) {
@@ -69,7 +82,7 @@ fun App(onThemeChanged: (Boolean) -> Unit = {}) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val foreground = lifecycle.isAtLeast(Lifecycle.State.STARTED)
     LaunchedEffect(app) {
-        oauthCallbacks.collect { app.finishOAuth(it.code) }
+        oauthCallbacks.collect { if (!app.loggedIn && !app.loginLoading) app.finishOAuth(it.code) }
     }
     val dark = app.themeMode.isDark(isSystemInDarkTheme())
     LaunchedEffect(dark) { onThemeChanged(dark) }
@@ -156,28 +169,38 @@ private fun AppState.PaymentApprovalDialog() {
 @Composable
 private fun AppState.Content(appInForeground: Boolean, notifications: AppNotifications) {
     val feature = features.lastOrNull()
-    val bottomBar: @Composable () -> Unit = { NavigationBar(notifications.unreadCount) }
+    val wide = loggedIn && feature == null && wideDesktop()
+    val bottomBar: @Composable () -> Unit = { if (!wide) NavigationBar(notifications.unreadCount) }
     if (loggedIn && feature == null && navigation.backScreen != null && !dialogs.settingsOpen && navigation.postSheet == null) {
         SystemBackHandler(onBack = navigation::back)
     }
-    when {
-        feature != null && (loggedIn || feature.guestAccessible()) -> key(feature) {
-            FeatureContent(feature, appInForeground)
+    val chat = navigation.screen == Screen.Chats || navigation.screen == Screen.ChatRoom
+    val bounded = LocalDesktop.current && (loggedIn || feature != null) && !(wide && chat)
+    Row(Modifier.fillMaxSize()) {
+        if (wide) NavigationBar(notifications.unreadCount, sidebar = true)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+            Box(if (bounded) Modifier.widthIn(max = 760.dp).fillMaxSize() else Modifier.fillMaxSize()) {
+                when {
+                    feature != null && (loggedIn || feature.guestAccessible()) -> key(feature) {
+                        FeatureContent(feature, appInForeground)
+                    }
+                    !loggedIn -> Login()
+                    else -> MainScreen(appInForeground, notifications, bottomBar)
+                }
+            }
         }
-        !loggedIn -> Login()
-        else -> MainScreen(appInForeground, notifications, bottomBar)
     }
 }
 
 @Composable
-private fun AppState.NavigationBar(unread: Int) {
+private fun AppState.NavigationBar(unread: Int, sidebar: Boolean = false) {
     val supported by api.serverFeatures.collectAsState()
     val shortcuts = MobileDestination.shortcuts(
         videos = MobileFeature.RECOMMENDED_VIDEO.key in supported,
         studio = MobileFeature.STUDIO.key in supported || MobileFeature.ORGANIZER.key in supported,
     )
     val records = MobileDestination.records(currentMember != null, MobileFeature.STUDIO.key in supported)
-    BottomNavigation(navigation.screen, unread, shortcuts, records, currentMember?.name.orEmpty(), currentMember?.profile) { item ->
+    BottomNavigation(navigation.screen, unread, shortcuts, records, currentMember?.name.orEmpty(), currentMember?.profile, sidebar) { item ->
         when (item) {
             MobileDestination.SETTINGS -> { dialogs.visibilityError = null; dialogs.settingsOpen = true }
             MobileDestination.VIDEOS -> features.add(FeatureRoute.Videos())

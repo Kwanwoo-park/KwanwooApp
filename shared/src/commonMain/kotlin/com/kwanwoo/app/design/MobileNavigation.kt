@@ -76,8 +76,39 @@ internal fun BottomNavigation(
     records: List<MobileDestination>,
     profileName: String,
     profileUrl: String?,
+    sidebar: Boolean = false,
     onSelect: (MobileDestination) -> Unit,
 ) {
+    if (sidebar) {
+        val destinations = MobileDestination.primary.dropLast(1) + shortcuts.flatMap {
+            if (it == MobileDestination.RECORDS) records else listOf(it)
+        }
+        Surface(Modifier.width(190.dp).fillMaxHeight()) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Kwanwoo APP", Modifier.padding(14.dp), style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary)
+                destinations.forEach { item ->
+                    NavigationDrawerItem(
+                        label = { Text(item.label) },
+                        icon = {
+                            if (item == MobileDestination.PROFILE && profileName.isNotBlank()) {
+                                Avatar(profileName, Modifier.size(26.dp), profileUrl)
+                            } else Icon(item.icon, null)
+                        },
+                        selected = current == item.screen || (current == Screen.ChatRoom && item == MobileDestination.CHAT),
+                        onClick = { onSelect(item) },
+                        badge = if (item == MobileDestination.ALERTS && unreadNotifications > 0) ({
+                            Text(unreadNotifications.toString(), color = MaterialTheme.colorScheme.error)
+                        }) else null,
+                    )
+                }
+            }
+        }
+        return
+    }
     var expanded by remember(current) { mutableStateOf(false) }
     val selected = if (expanded) MobileDestination.MORE else MobileDestination.selected(current)
     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {

@@ -48,6 +48,8 @@ val generateEnvironment = tasks.register("generateEnvironment") {
 }
 
 kotlin {
+    jvm()
+
     listOf(
         iosArm64(),
         iosSimulatorArm64()
@@ -75,6 +77,7 @@ kotlin {
     sourceSets {
         commonMain { kotlin.srcDir(generateEnvironment) }
         androidMain.dependencies {
+            implementation(libs.kvault)
             implementation(libs.androidx.activity.compose)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.webrtc.android)
@@ -89,7 +92,6 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
-            implementation(libs.kvault)
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.client.websockets)
@@ -97,7 +99,20 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
         }
         iosMain.dependencies {
+            implementation(libs.kvault)
             implementation(libs.ktor.client.darwin)
+        }
+        jvmMain.dependencies {
+            implementation(libs.ktor.client.okhttp)
+            implementation(libs.jna.platform)
+            val webrtc = libs.webrtc.desktop.get().toString()
+            implementation(webrtc) { isTransitive = false }
+            runtimeOnly("$webrtc:windows-x86_64") { isTransitive = false }
+            for (component in listOf("base", "graphics", "media", "swing")) {
+                implementation("org.openjfx:javafx-$component:${libs.versions.javafx.get()}:win") {
+                    isTransitive = false
+                }
+            }
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
