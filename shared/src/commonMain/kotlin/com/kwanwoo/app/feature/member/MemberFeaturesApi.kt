@@ -1,9 +1,9 @@
 package com.kwanwoo.app.feature.member
 
 import com.kwanwoo.app.core.storage.PhotoAttachment
+import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.storage.uploadPhotos
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.data.ResultResponse
 import com.kwanwoo.app.feature.auth.EmailVerificationSession
 import io.ktor.client.call.body
@@ -27,6 +27,7 @@ internal suspend fun KwanwooApi.changeProfilePhoto(photo: PhotoAttachment) {
 
 internal suspend fun KwanwooApi.completeContactInfo(phone: String, birth: String) {
     val identity = me()
+    if (identity.email.isBlank()) throw ApiException("로그인한 계정의 이메일을 확인할 수 없습니다.")
     authorizedRequest("/api/member/updatePhone", HttpMethod.Patch) {
         setBody(MemberPhone(identity.email, phone, birth))
     }
@@ -49,13 +50,17 @@ internal suspend fun KwanwooApi.withdrawMembership() {
 }
 
 @Serializable
-private data class RecoveryMember(val member: RemoteMember)
+private data class RecoveryMember(val member: RecoveryEmail)
+
+@Serializable
+private data class RecoveryEmail(val email: String)
 
 internal suspend fun KwanwooApi.findMemberEmail(birth: String, phone: String): String =
     publicRequest("/api/member/find/info", HttpMethod.Get) {
         parameter("birth", birth)
         parameter("phone", phone)
-    }.body<RecoveryMember>().member.email
+    }.body<RecoveryMember>().member.email.takeIf { it.isNotBlank() }
+        ?: throw ApiException("가입 이메일을 확인할 수 없습니다.")
 
 @Serializable
 private data class RecoveryMailRequest(val email: String, val code: String? = null)

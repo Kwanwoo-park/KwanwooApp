@@ -29,6 +29,34 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class MemberFeaturesTest {
     @Test
+    fun recoveryReadsOnlyEmailAndContactChangesUseTheSignedInAccount() = runTest {
+        MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/member/find/info" -> {
+                    assertNull(request.headers[HttpHeaders.Authorization])
+                    assertEquals("1998-03-14", request.url.parameters["birth"])
+                    respond("""{"result":10,"member":{"email":"found@example.test"}}""", headers = jsonHeaders)
+                }
+                "/api/mobile/auth/me" -> respond("""{"id":3,"email":"signed-in@example.test"}""", headers = jsonHeaders)
+                "/api/member/updatePhone" -> {
+                    assertEquals(HttpMethod.Patch, request.method)
+                    assertEquals("Bearer test-access", request.headers[HttpHeaders.Authorization])
+                    val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                    assertEquals("signed-in@example.test", body.getValue("email").jsonPrimitive.content)
+                    assertEquals("1998-03-14", body.getValue("birth").jsonPrimitive.content)
+                    assertEquals("01000000000", body.getValue("phone").jsonPrimitive.content)
+                    respond("""{"result":10}""", headers = jsonHeaders)
+                }
+                else -> error("Unexpected request")
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            assertEquals("found@example.test", api.findMemberEmail("1998-03-14", "01000000000"))
+            api.completeContactInfo("01000000000", "1998-03-14")
+        }
+    }
+
+    @Test
     fun followEntryHonorsConfirmedStateAndSupportsLegacyReplies() = runTest {
         val methods = mutableListOf<HttpMethod>()
         val refreshed = mutableListOf<String>()
