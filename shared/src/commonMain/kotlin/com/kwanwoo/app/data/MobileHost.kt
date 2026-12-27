@@ -23,7 +23,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-internal data class WidgetTodo(val title: String, val due: String)
+internal data class WidgetTodo(val title: String, val due: String, val start: String? = null)
 
 @Serializable
 internal data class TodoSnapshot(val memberId: Long, val updated: Long, val items: List<WidgetTodo>)
@@ -37,7 +37,7 @@ internal fun widgetPreview(folder: Path, today: String): WidgetPreview? {
     val snapshot = readSnapshot(Path(folder, SNAPSHOT_NAME)) ?: return null
     return WidgetPreview(
         updated = snapshot.updated,
-        today = snapshot.items.filter { it.due == today }.map { it.title },
+        today = snapshot.items.filter { (it.start ?: it.due) <= today && today <= it.due }.map { it.title },
         overdue = snapshot.items.filter { it.due < today }.map { it.title },
     )
 }
@@ -85,7 +85,7 @@ internal class MobileHost(
         try {
             val owner = memberId ?: api.me().id
             val items = TodoDueFilter.entries.flatMap { filter -> api.loadTodos(false, filter, 0).list }
-                .distinctBy { it.id }.mapNotNull { task -> task.dueDate?.let { WidgetTodo(task.content, it) } }
+                .distinctBy { it.id }.mapNotNull { task -> task.dueDate?.let { WidgetTodo(task.content, it, task.startDate) } }
             val data = TodoSnapshot(owner, Clock.System.now().toEpochMilliseconds(), items)
             api.inSession(version) {
                 writeSnapshot(file, data)

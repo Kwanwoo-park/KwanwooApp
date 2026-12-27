@@ -34,7 +34,8 @@ class TodoWidgetTest {
             calls += due
             if (offline) return@MockEngine respond("", HttpStatusCode.ServiceUnavailable)
             val id = TodoDueFilter.valueOf(due).ordinal + 1
-            respond("""{"hasNext":false,"list":[{"id":$id,"content":"$due","completed":false,"dueDate":"2026-12-12"}]}""", headers = jsonHeaders)
+            val start = if (due == "TODAY") ""","startDate":"2026-12-10"""" else ""
+            respond("""{"hasNext":false,"list":[{"id":$id,"content":"$due","completed":false,"dueDate":"2026-12-12"$start}]}""", headers = jsonHeaders)
         }.use { engine ->
             val host = MobileHost(MemoryTokens(), folder, { true }, HttpClient(engine)) { reloads++ }
             try {
@@ -46,7 +47,9 @@ class TodoWidgetTest {
                 assertEquals(calls, snapshot.items.map { it.title })
                 assertEquals(WidgetPreview(snapshot.updated, calls, emptyList()), widgetPreview(folder, "2026-12-12"))
                 assertEquals(WidgetPreview(snapshot.updated, emptyList(), calls), widgetPreview(folder, "2026-12-13"))
-                assertEquals(WidgetPreview(snapshot.updated, emptyList(), emptyList()), widgetPreview(folder, "2026-12-11"))
+                assertEquals(WidgetPreview(snapshot.updated, emptyList(), emptyList()), widgetPreview(folder, "2026-12-09"))
+                assertEquals(WidgetPreview(snapshot.updated, listOf("TODAY"), emptyList()), widgetPreview(folder, "2026-12-10"))
+                assertEquals(WidgetPreview(snapshot.updated, listOf("TODAY"), emptyList()), widgetPreview(folder, "2026-12-11"))
                 offline = true
                 assertFalse(host.refreshWidget(7))
                 assertEquals(first, SystemFileSystem.source(file).buffered().use { it.readString() })

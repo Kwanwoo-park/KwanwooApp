@@ -33,7 +33,7 @@ private fun homePreview(sections: List<HubSection>): List<HubSection> {
             item.copy(detail = listOfNotNull(label, item.detail?.takeIf { it.isNotBlank() }).joinToString(" · "))
         }
     return listOf(
-        HubSection("주요 일정", take("TODAY", "오늘 마감") + take("MEETING", "약속") + take("OVERDUE", "기한 지남", 1)),
+        HubSection("주요 일정", take("TODAY", "오늘 할 일") + take("MEETING", "약속") + take("OVERDUE", "기한 지남", 1)),
         HubSection("최근 활동", take("CHAT", "답장") + take("MEMO", "메모")),
     ).filter { it.items.isNotEmpty() }
 }

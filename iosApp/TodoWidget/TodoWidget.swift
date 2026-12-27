@@ -6,6 +6,7 @@ private let seoul = TimeZone(identifier: "Asia/Seoul") ?? .current
 struct TaskPreview: Decodable {
     let title: String
     let due: String
+    let start: String?
 }
 
 struct Snapshot: Decodable {
@@ -75,7 +76,7 @@ private struct TodoView: View {
         let date = today
         let content = VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
-                section("오늘 마감", "today", tasks.filter { $0.due == date })
+                section("오늘 할 일", "today", tasks.filter { ($0.start ?? $0.due) <= date && date <= $0.due })
                 Divider()
                 section("기한 지남", "overdue", tasks.filter { $0.due < date })
             }.privacySensitive()
@@ -99,7 +100,7 @@ struct TodoWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: SharedStorage.todoWidgetKind, provider: TodoProvider()) { TodoView(entry: $0) }
             .configurationDisplayName("오늘 할 일")
-            .description("오늘 마감이거나 기한이 지난 할 일을 확인합니다.")
+            .description("오늘 진행 중이거나 기한이 지난 할 일을 확인합니다.")
             .supportedFamilies([.systemMedium, .systemLarge])
     }
 }

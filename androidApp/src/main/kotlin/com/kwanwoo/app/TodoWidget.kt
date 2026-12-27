@@ -55,8 +55,8 @@ class TodoWidget : AppWidgetProvider() {
             views.setOnClickPendingIntent(id, PendingIntent.getActivity(context, 0, intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
-        section(R.id.due_today, WIDGET_TODAY, "오늘 마감", snapshot?.today.orEmpty())
-        section(R.id.overdue, WIDGET_OVERDUE, "기한 지남", snapshot?.overdue.orEmpty())
+        section(R.id.due_today, WIDGET_TODAY, context.getString(R.string.widget_today), snapshot?.today.orEmpty())
+        section(R.id.overdue, WIDGET_OVERDUE, context.getString(R.string.widget_overdue), snapshot?.overdue.orEmpty())
         views.setTextViewText(R.id.last_update, snapshot?.let {
             "마지막 갱신 " + SimpleDateFormat("M/d HH:mm", Locale.KOREA).format(Date(it.updated))
         } ?: "앱에서 로그인해 주세요")
