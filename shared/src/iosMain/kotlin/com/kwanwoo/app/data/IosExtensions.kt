@@ -20,8 +20,11 @@ fun setIosWidgetInstalled(value: Boolean) {
     if (value) todoChanged()
 }
 
+internal fun KVault.asSecureVault() = SecureVault(::string, ::set, { deleteObject(it) })
+
 private val iosHost by lazy {
-    MobileHost(VaultTokenStore(KVault(serviceName = serverStorage("com.kwanwoo.app"))), groupPath?.let(::Path), widgetInstalled = { installed }) { widgetReload() }
+    val vault = KVault(serviceName = serverStorage("com.kwanwoo.app")).asSecureVault()
+    MobileHost(VaultTokenStore(vault), groupPath?.let(::Path), widgetInstalled = { installed }) { widgetReload() }
 }
 
 @Composable

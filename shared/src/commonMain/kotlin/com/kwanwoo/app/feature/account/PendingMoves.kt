@@ -2,12 +2,12 @@ package com.kwanwoo.app.feature.account
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import com.liftric.kvault.KVault
+import com.kwanwoo.app.data.SecureVault
 import kotlin.uuid.Uuid
 import kotlinx.serialization.json.Json
 
 @Composable
-internal expect fun rememberMoveVault(): KVault
+internal expect fun rememberMoveVault(): SecureVault
 
 @Composable
 internal fun rememberMoves(owner: Long): PendingMoves {

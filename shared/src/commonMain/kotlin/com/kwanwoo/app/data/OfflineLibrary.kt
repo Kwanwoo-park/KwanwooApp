@@ -3,7 +3,6 @@ package com.kwanwoo.app.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.liftric.kvault.KVault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
@@ -22,7 +21,7 @@ private data class OfflineData(
     val pending: List<PendingText> = emptyList(),
 )
 
-internal class OfflineLibrary(private val vault: KVault) {
+internal class OfflineLibrary(private val vault: SecureVault) {
     private val key = "offline_readings"
     private var state by mutableStateOf(
         runCatching { vault.string(key)?.let { Json.decodeFromString<OfflineData>(it) } }.getOrNull()

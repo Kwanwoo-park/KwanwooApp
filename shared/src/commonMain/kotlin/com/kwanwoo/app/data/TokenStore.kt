@@ -1,7 +1,6 @@
 package com.kwanwoo.app.data
 
 import androidx.compose.runtime.Composable
-import com.liftric.kvault.KVault
 
 data class AuthTokens(val accessToken: String, val refreshToken: String)
 
@@ -14,20 +13,29 @@ interface TokenStore {
     fun hasSession(): Boolean = !refreshToken().isNullOrBlank()
 }
 
-internal class VaultTokenStore(private val vault: KVault) : TokenStore {
+internal class SecureVault(
+    val string: (String) -> String?,
+    val set: (String, String) -> Boolean,
+    val deleteObject: (String) -> Unit,
+    val update: (Map<String, String?>) -> Unit = { changes ->
+        for ((key, value) in changes) {
+            if (value == null) deleteObject(key) else set(key, value)
+        }
+    },
+)
+
+internal class VaultTokenStore(private val vault: SecureVault) : TokenStore {
     val offline by lazy { OfflineLibrary(vault) }
     override fun accessToken(): String? = vault.string(ACCESS_TOKEN)
     override fun refreshToken(): String? = vault.string(REFRESH_TOKEN)
 
     override fun save(tokens: AuthTokens) {
-        vault.set(ACCESS_TOKEN, tokens.accessToken)
-        vault.set(REFRESH_TOKEN, tokens.refreshToken)
+        vault.update(mapOf(ACCESS_TOKEN to tokens.accessToken, REFRESH_TOKEN to tokens.refreshToken))
     }
 
     override fun clear() {
         offline.clear()
-        vault.deleteObject(ACCESS_TOKEN)
-        vault.deleteObject(REFRESH_TOKEN)
+        vault.update(mapOf(ACCESS_TOKEN to null, REFRESH_TOKEN to null))
     }
 
     private companion object {
