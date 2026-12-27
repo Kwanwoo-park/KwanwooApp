@@ -58,6 +58,7 @@ internal fun ChatListScreen(
     api: com.kwanwoo.app.data.KwanwooApi,
     contentPadding: PaddingValues,
     rooms: List<ChatRoom>,
+    selectedRoomId: String?,
     adminRooms: List<AdminChatRoom>?,
     query: String,
     page: Int,
@@ -141,7 +142,7 @@ internal fun ChatListScreen(
                 if (preferences[room.roomId]?.placement == "PINNED") {
                     Text("고정", Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                 }
-                ChatListRow(room) { onOpenRoom(room) }
+                ChatListRow(room, selected = room.roomId == selectedRoomId) { onOpenRoom(room) }
                 HorizontalDivider()
             }
         }
@@ -224,11 +225,15 @@ private fun ChatTableRow(
 }
 
 @Composable
-private fun ChatListRow(room: ChatRoom, onOpen: () -> Unit) {
+private fun ChatListRow(room: ChatRoom, selected: Boolean, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp)
-            .background(if (room.unread > 0) colors.surfaceVariant else colors.surface)
+            .background(when {
+                selected -> colors.primaryContainer
+                room.unread > 0 -> colors.surfaceVariant
+                else -> colors.surface
+            })
             .clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,

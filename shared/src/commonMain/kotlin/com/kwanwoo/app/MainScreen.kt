@@ -1,6 +1,17 @@
 package com.kwanwoo.app
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -98,10 +109,26 @@ internal fun AppState.MainScreen(
                 },
                 onUnauthorized = ::sessionExpired,
             )
-            Screen.Chats -> RoomList(padding)
-            Screen.ChatRoom -> chats.current?.let { room ->
-                currentMember?.let { owner ->
-                    key(room.roomId) { Chat(room, owner, appInForeground) }
+            Screen.Chats, Screen.ChatRoom -> Row(Modifier.fillMaxSize()) {
+                val wide = wideDesktop()
+                val inRoom = navigation.screen == Screen.ChatRoom
+                if (wide || !inRoom) {
+                    Box(if (wide) Modifier.width(326.dp) else Modifier.fillMaxSize()) { RoomList(padding) }
+                    if (wide) VerticalDivider()
+                }
+                if (inRoom) {
+                    chats.current?.let { room ->
+                        currentMember?.let { owner ->
+                            key(room.roomId) { Chat(room, owner, appInForeground) }
+                        }
+                    }
+                } else if (wide) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("대화할 채팅방을 선택하세요", style = MaterialTheme.typography.titleMedium)
+                            Button(onClick = { navigation.openScreen(Screen.Search) }) { Text("회원 검색으로 새 대화 시작") }
+                        }
+                    }
                 }
             }
             Screen.Notifications -> NotificationScreen(
@@ -238,6 +265,7 @@ private fun AppState.RoomList(padding: PaddingValues) {
         api = api,
         contentPadding = padding,
         rooms = chats.rooms,
+        selectedRoomId = chats.current?.roomId.takeIf { navigation.screen == Screen.ChatRoom },
         adminRooms = chats.adminRooms.takeIf { currentMember?.role == "ADMIN" },
         query = chats.adminQuery,
         page = chats.adminPage,

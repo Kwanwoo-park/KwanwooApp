@@ -1,6 +1,6 @@
 # Kwanwoo APP
 
-Android와 iOS에서 공통 Kotlin 코드와 Compose Multiplatform UI를 공유하는 KMP 프로젝트입니다.
+Android, iOS, Windows에서 Kotlin 코드와 Compose Multiplatform UI를 공유합니다. macOS에는 SwiftUI로 만든 [Kwanwoo Chat](macApp/README.md)이 있습니다.
 
 기존 Spring 프로젝트의 `templates`, `static/css`, `static/js`를 기준으로 모바일 앱 UI를 구성했습니다. 로그인, 게시글 피드와 이미지 스와이프, 통합 검색, 게시글 작성, 채팅 목록/대화, 알림, 개인 설정, 프로필, 계좌 조회 화면을 Android와 iOS가 공유합니다.
 
@@ -24,12 +24,13 @@ Android와 iOS에서 결제 승인번호를 입력하는 동안 토큰이 갱신
 
 Google/Naver OAuth 제공자는 기존 서버 콜백인 `/login/oauth2/code/{registrationId}`로 돌아옵니다. 앱에서 시작한 로그인인 경우 서버가 2분 동안 한 번만 사용할 수 있는 Redis 교환 코드를 생성하고 `kwanwooapp://oauth/callback`으로 앱을 다시 엽니다. JWT는 URL에 넣지 않고 앱이 교환 API를 호출할 때만 발급됩니다.
 
-## iOS · Android · Mac 채팅
+## iOS · Android · Mac · Windows 채팅
 
 - iOS와 Android는 채팅 목록의 **내 기기**에서 기기별 메시지·전화 수신, 온라인 공개, 서버 통화 기록, 버전과 점검 안내를 확인합니다. 방 안의 **파일 · 초안 · 통화**에서는 파일을 주고받거나 서버 초안을 직접 저장하고 통화를 이어받습니다.
 - 연결이 끊겼을 때 **전송 대기**를 누른 텍스트는 복구 뒤 자동으로 전송됩니다. 작성 중인 글은 직접 전송할 때까지 초안으로 유지됩니다. 보관 중인 미리보기는 변경 이력에 따라 무효화합니다.
 - Android 알림과 iOS 알림에서 답장하거나 읽음 처리할 수 있습니다. 새 기능은 서버의 모바일 기능 목록에 따라 켜집니다. 서버와 공유하는 계약은 [모바일 API 문서](shared/src/androidHostTest/resources/mobile.openapi.json)에 있습니다.
 - macOS 앱은 [Kwanwoo Chat](macApp/README.md)에서 빌드 방법과 권한 설정을 확인하세요.
+- Windows는 넓은 창에서 채팅방 목록과 대화를 나란히 표시합니다. [Windows 실행 및 설치](windowsApp/README.md)에서 키보드 조작과 통화 설정을 확인하세요.
 
 ## 네이티브 화면과 서버 연동
 
@@ -86,7 +87,9 @@ Android는 Gradle의 `io.github.webrtc-sdk:android`, iOS는 Swift Package Manage
 
 ## 프로젝트 구성
 
-- `shared`: Android/iOS 공통 UI와 비즈니스 로직
+- `shared`에 Android, iOS, Windows 공통 UI와 비즈니스 로직이 있습니다.
+- `windowsApp`은 Windows 데스크톱 진입점과 EXE 및 MSI 패키지 설정을 포함합니다.
+- `macApp`은 macOS용 SwiftUI 채팅 앱입니다.
 - `androidApp`: Android 애플리케이션 진입점
 - `iosApp`: iOS Xcode 프로젝트와 SwiftUI 진입점
 
@@ -171,6 +174,22 @@ Android의 개발·테스트 앱 ID에는 `.development`, `.test`가 붙습니�
 메모는 입력이 0.3초간 멈추거나 편집기가 닫힐 때, 앱이 백그라운드로 갈 때, 저장 요청을 보낼 때 기기에 초안을 남깁니다. 초안과 저장 재시도 정보는 서버와 회원별로 구분합니다. **개인 메모**에서 **기기 초안**을 선택해 이어 쓰거나 삭제할 수 있습니다. 서버 원본이 변경됐거나 확인되지 않으면 새 메모로 복구할 수 있습니다. 저장이 확인되면 해당 초안을 지웁니다.
 
 **메모 → 변경 기록 비교 · 복구**에서 서버 저장본이나 이전 기록을 선택하면 작성 중인 내용과 각각 스크롤해 볼 수 있습니다. 어느 쪽을 선택해도 별도 메모로 저장하며 원본과 입력 내용은 유지합니다. **오늘 이어서 하기**에서 연 할 일은 변경을 저장하거나 **목록으로**를 누르면 전체 목록으로 돌아갑니다.
+
+## Windows 실행
+
+Windows 10/11 x64에서 64비트 JDK 17을 사용합니다. PowerShell로 프로젝트 루트에서 실행하세요.
+
+```powershell
+.\gradlew.bat :windowsApp:run
+```
+
+설치 파일은 다음 명령으로 만듭니다. Java 런타임이 포함됩니다.
+
+```powershell
+.\gradlew.bat :windowsApp:packageExe :windowsApp:packageMsi
+```
+
+출력 경로와 테스트 방법은 [Windows 안내](windowsApp/README.md)에 정리했습니다.
 
 ## Android 실행
 

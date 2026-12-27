@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.storage.MAX_ATTACHMENTS
 import com.kwanwoo.app.design.AttachmentPreviews
 import com.kwanwoo.app.design.FeatureError
+import com.kwanwoo.app.ui.desktopSubmit
 import com.kwanwoo.app.ui.model.ChatMessage
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
@@ -80,7 +81,7 @@ internal fun MessageInput(
             value = composer.value.text,
             onValueChange = { if (it.length <= 255) composer.update(composer.value.copy(text = it)) },
             enabled = !sending && photos.isEmpty(),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).desktopSubmit(session.canSend, onSend),
             placeholder = { Text(if (photos.isEmpty()) "보낼 메시지를 입력하세요." else "사진 ${photos.size}장") },
             maxLines = 4,
             shape = RoundedCornerShape(6.dp),

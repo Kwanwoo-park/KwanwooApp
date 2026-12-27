@@ -34,8 +34,9 @@ internal fun AppState.SessionEffects(notifications: AppNotifications) {
         if (loggedIn && navigation.screen == Screen.Account && accounts.items.isEmpty()) accounts.load()
     }
 
-    LaunchedEffect(loggedIn, navigation.screen, currentMember?.id, currentMember?.role, chats.revision) {
-        if (loggedIn && navigation.screen == Screen.Chats) chats.load(currentMember, ::ensureMember)
+    val roomListVisible = navigation.screen == Screen.Chats || (navigation.screen == Screen.ChatRoom && wideDesktop())
+    LaunchedEffect(loggedIn, roomListVisible, currentMember?.id, currentMember?.role, chats.revision) {
+        if (loggedIn && roomListVisible) chats.load(currentMember, ::ensureMember)
     }
 
     LaunchedEffect(loggedIn, navigation.screen) {
