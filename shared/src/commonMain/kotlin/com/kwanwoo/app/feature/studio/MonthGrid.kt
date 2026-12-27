@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.kwanwoo.app.feature.organizer.Entry
+import com.kwanwoo.app.feature.todo.todoPeriod
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -23,8 +24,11 @@ internal fun monthWeeks(month: String): List<List<String>> {
 }
 
 @Composable
-internal fun MonthGrid(month: String, counts: Map<String, Int>, selection: String, select: (String) -> Unit) {
+internal fun MonthGrid(month: String, days: Map<String, List<Entry>>, selection: String, select: (String) -> Unit) {
     val weeks = remember(month) { monthWeeks(month) }
+    val periods = days[selection].orEmpty().mapNotNull { entry ->
+        if (entry.startDate != null && entry.endDate != null) entry.startDate..entry.endDate else null
+    }
     val today = serviceDay()
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
@@ -37,14 +41,15 @@ internal fun MonthGrid(month: String, counts: Map<String, Int>, selection: Strin
                     Spacer(Modifier.weight(1f))
                     continue
                 }
-                val count = counts[date] ?: 0
+                val count = days[date].orEmpty().size
                 Surface(
                     selected = selection == date, onClick = { select(if (date == selection) "" else date) },
                     modifier = Modifier.weight(1f).semantics { contentDescription = "$date · 일정 ${count}건" },
                     shape = MaterialTheme.shapes.small,
-                    color = when (date) {
-                        selection -> colors.primaryContainer
-                        today -> colors.secondaryContainer
+                    color = when {
+                        date == selection -> colors.primaryContainer
+                        periods.any { date in it } -> colors.tertiaryContainer
+                        date == today -> colors.secondaryContainer
                         else -> colors.surface
                     },
                 ) {
@@ -71,7 +76,7 @@ internal fun DayAgenda(entries: List<Entry>, all: Boolean, open: (String) -> Uni
     val (records, plans) = entries.partition { it.kind in recordTypes }
     var expanded by remember(all) { mutableStateOf(all) }
     @Composable fun AgendaRow(entry: Entry) {
-        val text = entry.kind + " · " + entry.title
+        val text = listOfNotNull(entry.kind, entry.title, todoPeriod(entry.startDate, entry.endDate)).joinToString(" · ")
         val target = entry.link
         if (target.isNullOrBlank()) Text(text) else TextButton({ open(target) }) { Text(text) }
     }
@@ -108,9 +113,11 @@ internal fun MonthAgenda(
             Text(if (day.isEmpty()) "날짜별 보기" else "한 달 전체")
         }
     }
-    MonthGrid(month, days.mapValues { it.value.size }, day, select)
+    MonthGrid(month, days, day, select)
     if (day.isBlank() && days.isEmpty()) Text("등록된 일정이 없어요.")
-    val visible = if (day.isBlank()) days else mapOf(day to days[day].orEmpty())
+    val visible = if (day.isBlank()) {
+        entries.filter { it.visibleInOverview("$month-01") }.groupBy { it.day }
+    } else mapOf(day to days[day].orEmpty())
     visible.forEach { (date, list) ->
         key(date) {
             HorizontalDivider()

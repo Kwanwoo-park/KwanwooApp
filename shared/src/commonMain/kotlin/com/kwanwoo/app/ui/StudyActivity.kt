@@ -112,7 +112,7 @@ internal fun WeekReviewScreen(api: KwanwooApi, offset: Int, onOffsetChange: (Int
                 current.todos.forEach { todo ->
                     Column {
                         Text(todo.content)
-                        Text(listOfNotNull(todo.frequency?.let { "${it.label} 반복" }, todo.completedAt).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                        Text(listOfNotNull(todo.period, todo.frequency?.let { "${it.label} 반복" }, "완료 ${todo.completedAt}").joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 HorizontalDivider()

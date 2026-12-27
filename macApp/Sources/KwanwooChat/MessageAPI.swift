@@ -121,8 +121,10 @@ extension ChatAPI {
         return (try JSONDecoder().decode([MessageLink].self, from: result.data), result.hasNext)
     }
 
-    func addTask(_ id: String, room: String, text: String, due: String?) async throws {
+    func addTask(_ id: String, room: String, text: String, due: String?, start: String? = nil) async throws {
+        try TodoSchedule.validate(start: start, due: due, recurring: false)
         var body = ["messageId": id, "roomId": room, "content": text.trimmed]
+        body["startDate"] = start
         body["dueDate"] = due
         let created: CreatedItem = try await call("/api/todo", body: body)
         guard created.result > 0 else { throw ChatError.invalidResponse }

@@ -22,7 +22,14 @@ import kotlin.time.Instant
     val id: Long, val author: String, val text: String? = null, val folder: String? = null,
     val thumbnailUrl: String? = null,
 )
-@Serializable internal class Entry(val day: String, val kind: String, val title: String, val link: String? = null)
+@Serializable internal class Entry(
+    val day: String, val kind: String, val title: String, val link: String? = null,
+    val startDate: String? = null, val endDate: String? = null,
+) {
+    // The server expands a period into one entry per date, including across month boundaries.
+    fun visibleInOverview(firstDay: String): Boolean =
+        startDate == null || endDate == null || day == maxOf(firstDay, startDate)
+}
 @Serializable internal class Notice(val id: String, val text: String)
 @Serializable internal class RoomPlan(val messages: List<Notice>, val polls: List<ChatPoll>, val canConfirm: List<Long>)
 

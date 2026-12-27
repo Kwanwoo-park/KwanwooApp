@@ -29,7 +29,14 @@ internal data class RemoteTodo(
     val seriesId: Long? = null,
     val frequency: TodoFrequency? = null,
     val repeatActive: Boolean = false,
+    val startDate: String? = null,
 )
+
+internal fun todoPeriod(start: String?, end: String?): String? =
+    if (start != null && end != null) "$start ~ $end" else null
+
+internal val RemoteTodo.dateLabel: String?
+    get() = todoPeriod(startDate, dueDate) ?: dueDate?.let { "마감 $it" }
 
 @Serializable
 internal data class TodoPage(val list: List<RemoteTodo>, val hasNext: Boolean)
@@ -39,6 +46,7 @@ private data class TodoRequest(
     val content: String, val dueDate: String? = null,
     val boardId: Long? = null, val roomId: String? = null, val messageId: String? = null,
     val frequency: TodoFrequency? = null,
+    val startDate: String? = null,
 )
 
 internal data class TodoSource(val boardId: Long? = null, val roomId: String? = null, val messageId: String? = null)
@@ -59,13 +67,22 @@ internal suspend fun KwanwooApi.loadTodos(completed: Boolean?, due: TodoDueFilte
         due?.let { parameter("due", it.name) }
     }.body()
 
-internal suspend fun KwanwooApi.createTodo(content: String, dueDate: String?, source: TodoSource? = null, frequency: TodoFrequency? = null) {
+private fun validatePeriod(start: String?, due: String?, frequency: TodoFrequency? = null) {
+    if (start == null) return
+    if (frequency != null) throw ApiException("반복 할 일에는 기간을 지정할 수 없습니다.")
+    if (due == null || due < start) throw ApiException("시작일과 같거나 늦은 종료일을 선택해 주세요.")
+}
+
+internal suspend fun KwanwooApi.createTodo(
+    content: String, dueDate: String?, source: TodoSource? = null, frequency: TodoFrequency? = null, startDate: String? = null,
+) {
+    validatePeriod(startDate, dueDate, frequency)
     val path = if (frequency == null) "/api/todo" else "/api/todo/series"
     if (frequency != null) {
         if (dueDate == null) throw ApiException("반복할 첫 마감일을 선택해주세요")
         if (!supports(MobileFeature.RECURRING_TODOS)) throw ApiException("서버가 반복 할 일을 지원하지 않습니다")
     }
-    authorizedPost(path, TodoRequest(content.trim(), dueDate, source?.boardId, source?.roomId, source?.messageId, frequency))
+    authorizedPost(path, TodoRequest(content.trim(), dueDate, source?.boardId, source?.roomId, source?.messageId, frequency, startDate))
     todoChanged()
 }
 
@@ -79,9 +96,13 @@ internal suspend fun KwanwooApi.updateTodo(id: Long, content: String) {
     todoChanged()
 }
 
-internal suspend fun KwanwooApi.updateTodoDueDate(id: Long, dueDate: String?) {
+internal suspend fun KwanwooApi.updateTodoDueDate(id: Long, dueDate: String?, startDate: String? = null) {
+    validatePeriod(startDate, dueDate)
     authorizedRequest("/api/todo/$id/due-date", HttpMethod.Patch) {
-        setBody(buildJsonObject { put("dueDate", dueDate?.let(::JsonPrimitive) ?: JsonNull) })
+        setBody(buildJsonObject {
+            put("startDate", startDate?.let(::JsonPrimitive) ?: JsonNull)
+            put("dueDate", dueDate?.let(::JsonPrimitive) ?: JsonNull)
+        })
     }
     todoChanged()
 }

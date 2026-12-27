@@ -24,7 +24,10 @@ internal fun serviceWeek(now: Instant, offset: Int): List<String> {
     return List(7) { Instant.fromEpochSeconds((monday + it) * 86400).toString().take(10) }
 }
 
-internal fun JsonObject.calendarEntry() = Entry(str("day"), str("kind"), str("title"), str("link"))
+internal fun JsonObject.calendarEntry() = Entry(
+    str("day"), str("kind"), str("title"), str("link"),
+    str("startDate").ifBlank { null }, str("endDate").ifBlank { null },
+)
 
 @Composable
 internal fun Studio.Schedule(route: FeatureRoute.Studio, todayOnly: Boolean) {
@@ -68,7 +71,7 @@ internal fun Studio.Schedule(route: FeatureRoute.Studio, todayOnly: Boolean) {
                 val byDate = result.jsonObject.list("entries").groupBy { it.str("day") }
                 dates.forEach { date ->
                     val label = if (todayOnly) "오늘" else "${"월화수목금토일"[days.indexOf(date)]}요일"
-                    val entries = byDate[date].orEmpty().map { it.calendarEntry() }
+                    val entries = byDate[date].orEmpty().map { it.calendarEntry() }.filter { it.visibleInOverview(days.first()) }
                     if (!todayOnly && entries.isEmpty()) {
                         Text("$date · $label", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         HorizontalDivider()

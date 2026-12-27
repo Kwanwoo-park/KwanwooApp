@@ -58,8 +58,7 @@ struct MessageDialog: View {
     let conversation: Conversation
     @Environment(\.dismiss) private var dismiss
     @State private var value: String
-    @State private var due = Date()
-    @State private var includeDue = false
+    @State private var dates = TodoSchedule()
     @State private var reason: ReportReason?
     @State private var detail = ""
     @State private var pinned: Bool?
@@ -158,10 +157,7 @@ struct MessageDialog: View {
             }
         case .todo:
             textInput("할 일", limit: 255)
-            HStack {
-                Toggle("마감일", isOn: $includeDue)
-                if includeDue { DatePicker("마감일", selection: $due, displayedComponents: .date).labelsHidden() }
-            }
+            TodoDateFields(dates: $dates)
         case .report:
             Picker("신고 사유", selection: $reason) {
                 Text("선택해 주세요").tag(nil as ReportReason?)
@@ -248,7 +244,7 @@ struct MessageDialog: View {
                     guard let emoji else { return }
                     conversation.setReactions(try await api.reactions(id, set: emoji), for: id)
                 case .todo:
-                    try await api.addTask(id, room: conversation.room.id, text: value, due: includeDue ? due.dayKey : nil)
+                    try await api.addTask(id, room: conversation.room.id, text: value, due: dates.dueDate, start: dates.startDate)
                     conversation.notice = "할 일에 추가했습니다."
                 case .report:
                     guard let reason else { return }

@@ -54,7 +54,19 @@ import UniformTypeIdentifiers
     let update = await server.requests.suffix(2)
     #expect(try update.first?.payload()["content"] as? String == "수정")
     #expect(try update.last?.payload()["dueDate"] is NSNull)
+    #expect(try update.last?.payload()["startDate"] is NSNull)
+    try await api.saveTodo(list.list.first, content: "이전", day: "2026-12-23", frequency: nil, start: "2026-12-21")
+    #expect(try await server.requests.last?.payload()["startDate"] as? String == "2026-12-21")
+    #expect(try await server.requests.last?.payload()["dueDate"] as? String == "2026-12-23")
+    await #expect(throws: ChatError.self) {
+        try await api.saveTodo(nil, content: "역순", day: "2026-12-22", frequency: nil, start: "2026-12-23")
+    }
+    await #expect(throws: ChatError.self) {
+        try await api.saveTodo(nil, content: "반복", day: "2026-12-24", frequency: "DAILY", start: "2026-12-23")
+    }
     await server.stub("POST", "/api/todo", #"{"result":2}"#)
+    try await api.saveTodo(nil, content: "준비", day: "2028-03-01", frequency: nil, start: "2028-02-28")
+    #expect(try await server.requests.last?.payload()["startDate"] as? String == "2028-02-28")
     try await api.saveTodo(nil, content: "매주", day: "2026-12-25", frequency: "WEEKLY")
     #expect(try await server.requests.last?.payload()["frequency"] as? String == "WEEKLY")
 }

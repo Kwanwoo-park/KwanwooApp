@@ -4,9 +4,58 @@ struct PersonalTodo: Decodable, Identifiable, Sendable {
     let id: Int
     let content: String
     let completed: Bool
-    let dueDate, sourceUrl, frequency: String?
+    let startDate, dueDate, sourceUrl, frequency: String?
     let repeatActive: Bool?
     let seriesId: Int?
+}
+
+struct TodoSchedule {
+    enum Mode { case none, day, period }
+    var mode: Mode
+    var start: Date
+    var end: Date
+
+    init(_ item: PersonalTodo? = nil) {
+        let due = item?.dueDate.flatMap { KoreaTime.date($0 + "T12:00") } ?? Date()
+        end = due
+        start = item?.startDate.flatMap { KoreaTime.date($0 + "T12:00") } ?? due
+        mode = item?.startDate != nil ? .period : (item?.dueDate != nil ? .day : .none)
+    }
+
+    var startDate: String? { mode == .period ? String(KoreaTime.stamp(start).prefix(10)) : nil }
+    var dueDate: String? { mode != .none ? String(KoreaTime.stamp(end).prefix(10)) : nil }
+
+    static func validate(start: String?, due: String?, recurring: Bool) throws {
+        guard let start else { return }
+        guard !recurring, let due, due >= start else {
+            throw ChatError.rejected(400, "여러 날 일정은 반복할 수 없으며 종료일은 시작일과 같거나 늦어야 합니다.")
+        }
+    }
+}
+
+struct TodoDateFields: View {
+    @Binding var dates: TodoSchedule
+    var allowPeriod = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("일정", selection: $dates.mode) {
+                Text("날짜 없음").tag(TodoSchedule.Mode.none)
+                Text("하루").tag(TodoSchedule.Mode.day)
+                if allowPeriod { Text("여러 날").tag(TodoSchedule.Mode.period) }
+            }.pickerStyle(.segmented)
+            if dates.mode == .period {
+                DatePicker("시작일", selection: $dates.start, displayedComponents: .date)
+                    .onChange(of: dates.start) { _, start in
+                        if dates.end < start { dates.end = start }
+                    }
+                DatePicker("종료일", selection: $dates.end, in: dates.start..., displayedComponents: .date)
+            } else if dates.mode == .day {
+                DatePicker("마감일", selection: $dates.end, displayedComponents: .date)
+                    .onChange(of: dates.end) { _, end in dates.start = end }
+            }
+        }.environment(\.timeZone, KoreaTime.zone)
+    }
 }
 
 struct TodoPage: Decodable, Sendable {
@@ -37,16 +86,21 @@ extension ChatAPI {
         return try await call("/api/todo", query: query)
     }
 
-    func saveTodo(_ original: PersonalTodo?, content: String, day: String?, frequency: String?) async throws {
+    func saveTodo(_ original: PersonalTodo?, content: String, day: String?, frequency: String?, start: String? = nil) async throws {
         let title = content.trimmed
         guard (1...255).contains(title.utf16.count) else { throw ChatError.rejected(400, "할 일을 255자 이내로 입력하세요.") }
         let date = day.map(Field.text) ?? .null
+        try TodoSchedule.validate(start: start, due: day, recurring: frequency != nil || original?.seriesId != nil || original?.frequency != nil)
         if let original {
             let path = "/api/todo/\(original.id)"
             if original.content != title { try await write(path, method: "PATCH", fields: ["content": .text(title)]) }
-            if original.dueDate != day { try await write(path + "/due-date", method: "PATCH", fields: ["dueDate": date]) }
+            if original.startDate != start || original.dueDate != day {
+                try await write(path + "/due-date", method: "PATCH",
+                                fields: ["startDate": start.map(Field.text) ?? .null, "dueDate": date])
+            }
         } else {
             var fields: [String: Field] = ["content": .text(title), "dueDate": date]
+            if let start { fields["startDate"] = .text(start) }
             if let frequency { fields["frequency"] = .text(frequency) }
             try await write("/api/todo", fields: fields)
         }
@@ -64,8 +118,7 @@ struct PersonalTodos: View {
     @State private var editor = false
     @State private var original: PersonalTodo?
     @State private var content = ""
-    @State private var day = Date()
-    @State private var dated = false
+    @State private var dates = TodoSchedule()
     @State private var frequency = ""
     @State private var deletion: PersonalTodo?
     @State private var series: PersonalTodo?
@@ -94,7 +147,8 @@ struct PersonalTodos: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.content).strikethrough(row.completed)
                             if let due = row.dueDate {
-                                Text(due + (row.frequency == "DAILY" ? " · 매일" : row.frequency == "WEEKLY" ? " · 매주" : ""))
+                                Text((row.startDate.map { $0 + " ~ " } ?? "") + due +
+                                    (row.frequency == "DAILY" ? " · 매일" : row.frequency == "WEEKLY" ? " · 매주" : ""))
                                     .foregroundStyle(.secondary).font(.caption)
                             }
                         }
@@ -131,15 +185,13 @@ struct PersonalTodos: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(original == nil ? "할 일 추가" : "할 일 수정").font(.title2.bold())
             TextField("할 일", text: $content, axis: .vertical).lineLimit(2...6)
-            Toggle("마감일", isOn: $dated).onChange(of: dated) { _, on in if !on { frequency = "" } }
-            if dated {
-                DatePicker("날짜", selection: $day, displayedComponents: .date).environment(\.timeZone, KoreaTime.zone)
-                if original == nil {
-                    Picker("반복", selection: $frequency) {
-                        Text("없음").tag("")
-                        Text("매일").tag("DAILY")
-                        Text("매주").tag("WEEKLY")
-                    }
+            TodoDateFields(dates: $dates, allowPeriod: original?.seriesId == nil && original?.frequency == nil)
+                .onChange(of: dates.mode) { _, mode in if mode != .day { frequency = "" } }
+            if dates.mode == .day && original == nil {
+                Picker("반복", selection: $frequency) {
+                    Text("없음").tag("")
+                    Text("매일").tag("DAILY")
+                    Text("매주").tag("WEEKLY")
                 }
             }
             if let issue { Text(issue).foregroundStyle(.red) }
@@ -150,7 +202,7 @@ struct PersonalTodos: View {
                 Button("저장") {
                     mutate {
                         try await inbox.api.saveTodo(original, content: content,
-                            day: dated ? String(KoreaTime.stamp(day).prefix(10)) : nil, frequency: frequency.nonempty)
+                            day: dates.dueDate, frequency: frequency.nonempty, start: dates.startDate)
                     }
                 }.disabled(!(1...255).contains(content.trimmed.utf16.count)).keyboardShortcut(.defaultAction)
             }
@@ -160,8 +212,7 @@ struct PersonalTodos: View {
     private func edit(_ item: PersonalTodo?) {
         original = item
         content = item?.content ?? ""
-        dated = item?.dueDate != nil
-        day = item?.dueDate.flatMap { KoreaTime.date($0 + "T12:00") } ?? Date()
+        dates = TodoSchedule(item)
         frequency = ""
         issue = nil
         editor = true

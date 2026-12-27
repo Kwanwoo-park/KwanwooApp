@@ -29,11 +29,11 @@ internal fun LinkedTaskDialog(api: KwanwooApi, source: TodoSource, onUnauthorize
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    TodoEditorDialog(api, null, busy, error, onUnauthorized, onDismiss = { if (!busy) onClose() }, title = "할 일로 저장") { title, date, frequency ->
+    TodoEditorDialog(api, null, busy, error, onUnauthorized, onDismiss = { if (!busy) onClose() }, title = "할 일로 저장") { title, dates, frequency ->
         scope.launch {
             busy = true
             try {
-                api.createTodo(title, date, source, frequency)
+                api.createTodo(title, dates.due, source, frequency, dates.start)
                 onClose()
             } catch (exception: Exception) {
                 error = exception.requestError("할 일을 저장하지 못했습니다", onUnauthorized)

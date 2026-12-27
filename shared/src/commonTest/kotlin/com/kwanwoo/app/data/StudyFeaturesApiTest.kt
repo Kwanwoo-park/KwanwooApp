@@ -199,7 +199,7 @@ class StudyFeaturesApiTest {
                     """{"features":["bookmarks","weekReview","memberContact","transferRecipients"]}"""
                 }
                 "/api/mobile/bookmarks" -> """{"entries":[{"boardId":3,"author":"회원","content":"기록"}],"hasNext":true}"""
-                "/api/mobile/week" -> """{"period":"이번 주","completedCount":5,"diaryCount":3,"todos":[{"content":"읽기","completedAt":"2026-12-09T12:30:00"}],"diaries":[{"id":3,"title":"일기","registerTime":"2026-12-09T13:00:00"}]}"""
+                "/api/mobile/week" -> """{"period":"이번 주","completedCount":5,"diaryCount":3,"todos":[{"content":"읽기","startDate":"2026-12-07","dueDate":"2026-12-10","completedAt":"2026-12-09T12:30:00"}],"diaries":[{"id":3,"title":"일기","registerTime":"2026-12-09T13:00:00"}]}"""
                 "/api/mobile/contact" -> """{"phone":"01012345678","birth":null}"""
                 "/api/mobile/transfer/recipients" -> """[{"account":"0123456789","name":"회원","type":"입출금"}]"""
                 "/api/board/search" -> {
@@ -215,7 +215,9 @@ class StudyFeaturesApiTest {
         }.use { engine ->
             val api = engine.testApi()
             assertEquals(3L, api.loadSavedBoards(0).entries.single().id)
-            assertEquals("2026-12-09 12:30", api.loadWeekReview(0).todos.single().completedAt)
+            val completed = api.loadWeekReview(0).todos.single()
+            assertEquals("2026-12-09 12:30", completed.completedAt)
+            assertEquals("2026-12-07 ~ 2026-12-10", completed.period)
             assertNull(api.loadMemberContact().birth)
             assertEquals("0123456789", api.loadRecipients("member@example.invalid").single().account)
             assertEquals(0, api.searchPosts("dkssud", true, 1).nextCursor)

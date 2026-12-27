@@ -296,6 +296,10 @@ private func activeRoom(_ server: Fixture) async throws -> (Inbox, Conversation)
     try await api.addTask("m1", room: "g-1", text: "회의 준비", due: "2026-12-22")
     let todo = try #require(await server.requests.last)
     #expect(try todo.json() == ["content":"회의 준비", "roomId":"g-1", "messageId":"m1", "dueDate":"2026-12-22"])
+    try await api.addTask("m1", room: "g-1", text: "회의 준비", due: "2026-12-22", start: "2026-12-20")
+    let period = try #require(await server.requests.last)
+    #expect(try period.json() == ["content":"회의 준비", "roomId":"g-1", "messageId":"m1",
+                                  "startDate":"2026-12-20", "dueDate":"2026-12-22"])
     await server.stub("POST", "/api/report", #"{"result":4}"#)
     let other = Message(id: "r1", type: "TALK", member: nil, email: "peer@example.invalid",
                         registerTime: own.registerTime, message: "신고 대상")

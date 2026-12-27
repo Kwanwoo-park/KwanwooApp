@@ -258,7 +258,7 @@ class JournalApiTest {
               <h1 class="simple-page-title">나의 주간 회고</h1><p>2026-11-30 ~ 2026-12-06</p>
               <section class="todo-section mb-3">
                 <span class="todo-count">3개</span>
-                <li class="todo-row"><span>책 &amp; 메모</span><time class="todo-time">12-01 08:30</time></li>
+                <li class="todo-row"><div><span>책 &amp; 메모</span><small class="todo-time">2026-11-28 ~ 2026-12-01</small></div><time class="todo-time">12-01 08:30</time></li>
                 <li class="todo-row"><span>산책</span><small>매일 반복</small><time>12-02 09:00</time></li>
                 <li class="todo-row"><span>독서</span><small>매주 반복</small><time>12-03 10:00</time></li>
               </section>
@@ -270,7 +270,7 @@ class JournalApiTest {
         """.trimIndent())
         assertEquals("2026-11-30 ~ 2026-12-06", review.period)
         assertEquals(listOf(
-            WeekTodo("책 & 메모", "12-01 08:30"),
+            WeekTodo("책 & 메모", "12-01 08:30", period = "2026-11-28 ~ 2026-12-01"),
             WeekTodo("산책", "12-02 09:00", TodoFrequency.DAILY),
             WeekTodo("독서", "12-03 10:00", TodoFrequency.WEEKLY),
         ), review.todos)

@@ -10,6 +10,7 @@ import com.kwanwoo.app.core.network.mobileRead
 import com.kwanwoo.app.core.network.secureRedirect
 import com.kwanwoo.app.core.network.textFrom
 import com.kwanwoo.app.feature.todo.TodoFrequency
+import com.kwanwoo.app.feature.todo.todoPeriod
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Url
@@ -17,7 +18,9 @@ import kotlinx.serialization.Serializable
 
 internal data class SavedBoard(val id: Long, val author: String, val preview: String, val thumbnail: String?)
 internal data class SavedBoardPage(val entries: List<SavedBoard>, val hasNext: Boolean)
-internal data class WeekTodo(val content: String, val completedAt: String, val frequency: TodoFrequency? = null)
+internal data class WeekTodo(
+    val content: String, val completedAt: String, val frequency: TodoFrequency? = null, val period: String? = null,
+)
 internal data class WeekDiary(val id: Long, val title: String, val createdAt: String)
 internal data class WeekReview(
     val period: String,
@@ -43,7 +46,10 @@ private data class WeekSummary(
 )
 
 @Serializable
-private data class CompletedTodo(val content: String, val completedAt: String, val frequency: TodoFrequency? = null)
+private data class CompletedTodo(
+    val content: String, val completedAt: String, val frequency: TodoFrequency? = null,
+    val startDate: String? = null, val dueDate: String? = null,
+)
 
 @Serializable
 private data class WrittenDiary(val id: Long, val title: String, val registerTime: String)
@@ -65,7 +71,9 @@ internal suspend fun KwanwooApi.loadWeekReview(weeksAgo: Int): WeekReview {
         ?: return parseWeekReview(loadMemberPage("/todo/week") { parameter("weeksAgo", weeksAgo) }.bodyAsText())
     return WeekReview(
         result.period, result.completedCount.toString(), result.diaryCount.toString(),
-        result.todos.map { WeekTodo(it.content, it.completedAt.replace('T', ' ').take(16), it.frequency) },
+        result.todos.map {
+            WeekTodo(it.content, it.completedAt.replace('T', ' ').take(16), it.frequency, todoPeriod(it.startDate, it.dueDate))
+        },
         result.diaries.map { WeekDiary(it.id, it.title, it.registerTime.replace('T', ' ').take(16)) },
     )
 }
@@ -172,6 +180,7 @@ private val weekRow = Regex("""<li\b[^>]*class="todo-row"[^>]*>(.*?)</li>""", ht
 private val weekTime = Regex("""<time\b[^>]*>(.*?)</time>""", htmlOptions)
 private val todoText = Regex("""<span\b[^>]*>(.*?)</span>""", htmlOptions)
 private val todoRepeat = Regex("""<small\b[^>]*>(.*?)</small>""", htmlOptions)
+private val weekPeriodLabel = Regex("""<small\b[^>]*>\s*(\d{4}-\d{2}-\d{2} ~ \d{4}-\d{2}-\d{2})\s*</small>""", htmlOptions)
 private val diaryLink = Regex("""<a\b[^>]*\bhref="/diary/write\?id=(\d+)"[^>]*>(.*?)</a>""", htmlOptions)
 
 internal fun parseWeekReview(html: String): WeekReview {
@@ -183,7 +192,7 @@ internal fun parseWeekReview(html: String): WeekReview {
         val row = match.groupValues[1]
         val label = todoRepeat.textFrom(row)
         val frequency = TodoFrequency.entries.firstOrNull { label == "${it.label} 반복" }
-        WeekTodo(todoText.textFrom(row), weekTime.textFrom(row), frequency)
+        WeekTodo(todoText.textFrom(row), weekTime.textFrom(row), frequency, weekPeriodLabel.textFrom(row).ifBlank { null })
     }.toList()
     val diaries = weekRow.findAll(written).map { match ->
         val row = match.groupValues[1]

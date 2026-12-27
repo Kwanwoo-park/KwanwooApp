@@ -59,7 +59,7 @@ import kotlinx.coroutines.launch
 
 private enum class TodoFilter(val label: String, val completed: Boolean? = null, val due: TodoDueFilter? = null) {
     ALL("전체"), OPEN("미완료", false), DONE("완료", true), OVERDUE("기한 지남", false, TodoDueFilter.OVERDUE),
-    TODAY("오늘 마감", false, TodoDueFilter.TODAY), UPCOMING("마감 예정", false, TodoDueFilter.UPCOMING),
+    TODAY("오늘 할 일", false, TodoDueFilter.TODAY), UPCOMING("예정", false, TodoDueFilter.UPCOMING),
 }
 
 private data class TodoEditor(val todo: RemoteTodo? = null, val date: String? = null)
@@ -107,7 +107,7 @@ internal fun TodoScreen(
             if (selectedId == null) api.offline?.let { cache ->
                 cache.owner?.let { owner ->
                     val lines = todos.take(100).joinToString("\n") { todo ->
-                        (if (todo.completed) "✓ " else "○ ") + todo.content + (todo.dueDate?.let { " · $it" } ?: "")
+                        (if (todo.completed) "✓ " else "○ ") + todo.content + (todo.dateLabel?.let { " · $it" } ?: "")
                     }
                     cache.put(owner, "todos:" + filter.name, "할 일 · " + filter.label, lines.ifBlank { "할 일이 없습니다." })
                 }
@@ -191,17 +191,33 @@ internal fun TodoScreen(
     }
 
     editor?.let { item ->
-        TodoEditorDialog(api, item.todo, changing, actionError, onUnauthorized, initialDate = item.date, onDismiss = { if (!changing) editor = null }) { text, due, frequency ->
+        TodoEditorDialog(api, item.todo, changing, actionError, onUnauthorized, initialDate = item.date, onDismiss = { if (!changing) editor = null }) { text, dates, frequency ->
             change({
                 val todo = item.todo
-                if (todo == null) api.createTodo(text, due, frequency = frequency) else api.updateTodo(todo.id, text)
+                if (todo == null) api.createTodo(text, dates.due, frequency = frequency, startDate = dates.start)
+                else api.updateTodo(todo.id, text)
             }, { editor = null })
         }
     }
     changeDate?.let { todo ->
-        TodoDatePicker(todo.dueDate, changing, actionError, { if (!changing) changeDate = null }) { due ->
-            change({ api.updateTodoDueDate(todo.id, due) }, { changeDate = null })
-        }
+        var dates by remember(todo) { mutableStateOf(TodoDates(todo.dueDate, todo.startDate)) }
+        val dismiss = { if (!changing) changeDate = null }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("날짜 · 기간 변경") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TodoDateFields(dates, changing, allowPeriod = todo.seriesId == null && todo.frequency == null) { dates = it }
+                    actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            dismissButton = { TextButton(enabled = !changing, onClick = dismiss) { Text("취소") } },
+            confirmButton = {
+                TextButton(enabled = !changing && dates.valid, onClick = {
+                    change({ api.updateTodoDueDate(todo.id, dates.due, dates.start) }, { changeDate = null })
+                }) { Text("저장") }
+            },
+        )
     }
     stopSeries?.let { todo ->
         AlertDialog(
@@ -246,7 +262,7 @@ private fun TodoRow(
             Text(todo.content, textDecoration = if (todo.completed) TextDecoration.LineThrough else null)
             val dates = listOfNotNull(
                 todo.frequency?.let { if (todo.repeatActive) "${it.label} 반복" else "${it.label} 반복 · 중단됨" },
-                todo.dueDate?.let { "마감 $it" },
+                todo.dateLabel,
                 todo.completedAt?.let { "완료 ${it.take(10)}" },
             )
             if (dates.isNotEmpty()) Text(dates.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
@@ -257,7 +273,7 @@ private fun TodoRow(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (onFocus != null) DropdownMenuItem(text = { Text("25분 집중") }, onClick = { menu = false; onFocus() })
                 DropdownMenuItem(text = { Text("내용 수정") }, onClick = { menu = false; onEdit() })
-                DropdownMenuItem(text = { Text("마감일 변경") }, onClick = { menu = false; onDate() })
+                DropdownMenuItem(text = { Text("날짜 · 기간 변경") }, onClick = { menu = false; onDate() })
                 if (todo.repeatActive) DropdownMenuItem(text = { Text("반복 중단") }, onClick = { menu = false; onStop() })
                 DropdownMenuItem(text = { Text(if (todo.frequency == null) "삭제" else "회차 삭제") }, onClick = { menu = false; onDelete() })
             }
@@ -276,11 +292,10 @@ internal fun TodoEditorDialog(
     onDismiss: () -> Unit,
     initialDate: String? = null,
     title: String = if (todo == null) "할 일 추가" else "할 일 수정",
-    onSave: (String, String?, TodoFrequency?) -> Unit,
+    onSave: (String, TodoDates, TodoFrequency?) -> Unit,
 ) {
     var content by remember(todo) { mutableStateOf(todo?.content.orEmpty()) }
-    var dueDate by remember(todo, initialDate) { mutableStateOf(todo?.dueDate ?: initialDate) }
-    var showDate by remember(todo) { mutableStateOf(false) }
+    var dates by remember(todo, initialDate) { mutableStateOf(TodoDates(todo?.dueDate ?: initialDate, todo?.startDate)) }
     var frequency by remember { mutableStateOf<TodoFrequency?>(null) }
     var canRepeat by remember(api) { mutableStateOf(false) }
     var discoveryError by remember(api) { mutableStateOf<String?>(null) }
@@ -298,8 +313,11 @@ internal fun TodoEditorDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(content, { if (it.length <= 255) content = it }, label = { Text("내용") }, enabled = !busy)
                 if (todo == null) {
-                    TextButton(enabled = !busy, onClick = { showDate = true }) { Text(dueDate ?: "마감일 선택") }
-                    if (canRepeat) {
+                    TodoDateFields(dates, busy, allowPeriod = true) {
+                        dates = it
+                        if (it.period) frequency = null
+                    }
+                    if (canRepeat && !dates.period) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             (listOf(null) + TodoFrequency.entries).forEach { option ->
                                 FilterChip(selected = frequency == option, enabled = !busy, onClick = { frequency = option },
@@ -309,15 +327,51 @@ internal fun TodoEditorDialog(
                         if (frequency != null) Text("첫 마감일을 기준으로 반복합니다.", style = MaterialTheme.typography.bodySmall)
                     }
                     discoveryError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (dueDate != null) Text("마감일에 미완료 상태면 알림을 받습니다", style = MaterialTheme.typography.bodySmall)
+                    if (dates.due != null) Text("마감일에 미완료 상태면 알림을 받습니다", style = MaterialTheme.typography.bodySmall)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("취소") } },
-        confirmButton = { TextButton(enabled = !busy && content.isNotBlank() && (frequency == null || dueDate != null), onClick = { onSave(content, dueDate, frequency) }) { Text("저장") } },
+        confirmButton = {
+            TextButton(enabled = !busy && content.isNotBlank() && dates.valid && (frequency == null || dates.due != null),
+                onClick = { onSave(content, dates, frequency) }) { Text("저장") }
+        },
     )
-    if (showDate) TodoDatePicker(dueDate, false, null, { showDate = false }) { due -> dueDate = due; showDate = false }
+}
+
+internal data class TodoDates(val due: String? = null, val start: String? = null, val period: Boolean = start != null) {
+    val valid get() = !period || (start != null && due != null && start <= due)
+    fun switchType() = if (period) TodoDates(due ?: start) else TodoDates(start = due, period = true)
+}
+
+@Composable
+private fun TodoDateFields(dates: TodoDates, busy: Boolean, allowPeriod: Boolean, change: (TodoDates) -> Unit) {
+    var pickStart by remember { mutableStateOf<Boolean?>(null) }
+    if (allowPeriod) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!dates.period, { if (dates.period) change(dates.switchType()) }, { Text("하루") }, enabled = !busy)
+            FilterChip(dates.period, { if (!dates.period) change(dates.switchType()) }, { Text("여러 날") }, enabled = !busy)
+        }
+    }
+    if (dates.period) {
+        TextButton(enabled = !busy, onClick = { pickStart = true }) { Text("시작일 · " + (dates.start ?: "선택")) }
+    }
+    TextButton(enabled = !busy, onClick = { pickStart = false }) {
+        Text((if (dates.period) "종료일" else "마감일") + " · " + (dates.due ?: "선택"))
+    }
+    if (dates.start != null || dates.due != null) {
+        TextButton(enabled = !busy, onClick = { change(TodoDates()) }) { Text("날짜 지우기") }
+    }
+    pickStart?.let { start ->
+        TodoDatePicker(
+            if (start) dates.start else dates.due, busy, null, onDismiss = { pickStart = null },
+            clearLabel = "지우기", minDate = if (start) null else dates.start, maxDate = if (start) dates.due else null,
+        ) { value ->
+            change(if (start) dates.copy(start = value) else dates.copy(due = value))
+            pickStart = null
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
