@@ -498,6 +498,33 @@ class StudyApiTest {
     }
 
     @Test
+    fun boardPhotoStorageFailureKeepsTheServerMessageAndAllowsExplicitRetry() = runTest {
+        val message = "게시글 사진을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."
+        val photo = cachePhoto(Buffer().apply { write("GIF89a\u0001\u0000photo".encodeToByteArray()) }, SystemTemporaryDirectory)
+        val publishId = "10ee8f7c-56a9-4cac-91f2-ff52ad080054"
+        var attempts = 0
+        try {
+            MockEngine { request ->
+                assertEquals("/api/board/write", request.url.encodedPath)
+                assertTrue(publishId in request.body.toByteArray().decodeToString())
+                if (++attempts == 1) respond("""{"result":-500,"message":"$message"}""", HttpStatusCode.InternalServerError, jsonHeaders)
+                else respond("""{"result":17}""", headers = jsonHeaders)
+            }.use { engine ->
+                val api = engine.testApi()
+                suspend fun publish() = api.writePost("본문", BoardVisibility.PRIVATE, listOf(photo), publishId)
+                val failure = assertFailsWith<ApiException> { publish() }
+                assertEquals(500, failure.statusCode)
+                assertEquals(-500L, failure.result)
+                assertEquals(message, failure.message)
+                assertEquals(1, attempts)
+                assertEquals(17L, publish())
+            }
+        } finally {
+            photo.discard()
+        }
+    }
+
+    @Test
     fun boardPublishesTextAndPhotosTogether() = runTest {
         val bytes = "GIF89a\u0001\u0000photo".encodeToByteArray()
         val photo = cachePhoto(Buffer().apply { write(bytes) }, SystemTemporaryDirectory)
