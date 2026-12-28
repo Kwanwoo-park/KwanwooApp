@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,10 @@ import com.kwanwoo.app.data.MemberSearchHit
 import com.kwanwoo.app.feature.hub.HubContents
 import com.kwanwoo.app.feature.hub.HubItem
 import com.kwanwoo.app.feature.hub.HubScope
+import com.kwanwoo.app.feature.hub.SearchHistory
+import com.kwanwoo.app.feature.hub.SearchSuggestions
+import com.kwanwoo.app.feature.hub.publicPostSearch
+import com.kwanwoo.app.feature.hub.recordSearch
 import com.kwanwoo.app.feature.member.MemberSearchResults
 import com.kwanwoo.app.feature.member.MemberSearchState
 import com.kwanwoo.app.data.nextPageIndex
@@ -63,6 +68,7 @@ import com.kwanwoo.app.ui.SystemBackHandler
 import com.kwanwoo.app.ui.model.Post
 import com.kwanwoo.app.ui.model.toUiPosts
 import com.kwanwoo.app.ui.requestError
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SearchScreen(
@@ -87,9 +93,21 @@ internal fun SearchScreen(
         if (state.scope !in scopes) state.selectScope(HubScope.BOARD)
     }
     val focus = LocalFocusManager.current
+    val requests = rememberCoroutineScope()
+    var suggesting by remember(state, state.scope) { mutableStateOf(false) }
     fun submit() {
         focus.clearFocus()
+        suggesting = false
         state.search()
+        val submittedScope = state.scope
+        val query = state.filters.query
+        requests.launch { api.recordSearch(submittedScope, query, onUnauthorized) }
+    }
+    fun searchTerm(term: String) {
+        suggesting = false
+        focus.clearFocus()
+        state.input = term
+        state.selectScope(HubScope.BOARD)
     }
     SystemBackHandler {
         val page = state.matchPage
@@ -108,7 +126,12 @@ internal fun SearchScreen(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = state.input,
-                    onValueChange = { if (it.length <= 255) state.input = it },
+                    onValueChange = {
+                        if (it.length <= 255) {
+                            state.input = it
+                            suggesting = true
+                        }
+                    },
                     label = { Text(when (state.scope) {
                         HubScope.MEMBER -> "회원 닉네임"
                         HubScope.BOARD, HubScope.SAVED -> "본문·작성자·댓글·답글"
@@ -133,12 +156,20 @@ internal fun SearchScreen(
                 }
                 TextButton(onClick = { focus.clearFocus(); state.reset(scopes.first()) }) { Text("초기화") }
             }
+            if (state.scope.publicPostSearch && suggesting) {
+                SearchSuggestions(api, state.input, onUnauthorized) { term ->
+                    state.input = term
+                    submit()
+                }
+            }
         }
         HorizontalDivider()
 
         val filters = state.filters
         if (state.scope == HubScope.MEMBER) {
             MemberSearchResults(state.memberSearch, api, onUnauthorized, onMember)
+        } else if (state.scope.publicPostSearch && !filters.active) {
+            SearchHistory(api, onUnauthorized, ::searchTerm, actions.onOpen)
         } else if (!filters.active) {
             Text("검색어를 입력하거나 저장한 글을 선택해 주세요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (state.scope != HubScope.BOARD && state.scope != HubScope.SAVED) {
