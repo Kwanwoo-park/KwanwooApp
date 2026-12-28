@@ -40,6 +40,7 @@ internal enum class Section(val title: String, val path: String, val group: Stri
     PROCESS("프로세스", "/api/admin/system/processes", "인프라"),
     DISK("디스크", "/api/admin/system/disk", "인프라"),
     REDIS("Redis", "/api/admin/redis/overview", "인프라"),
+    CACHE_STATS("기능별 캐시", "/api/admin/redis/features", "인프라"),
     LOGS("연동 로그", "/api/admin/event-logs", "인프라"),
     KAFKA("Kafka", "/api/admin/kafka/overview", "인프라"),
     DEAD("수신 실패", "/api/admin/kafka/dead-letters", "인프라"),
@@ -88,7 +89,7 @@ internal data class AdminQuery(
         if (section.path.startsWith("/admin/")) put("native", "1")
         if (section == Section.APPEAL_LOG) put("history", "true")
         when (section) {
-            Section.LOGIN_STATS, Section.RECOVERY -> Unit
+            Section.LOGIN_STATS, Section.RECOVERY, Section.CACHE_STATS -> Unit
             Section.LOGS, Section.DEAD, Section.OUTBOX -> cursors.lastOrNull()?.let { put("beforeId", it) }
             else -> put("page", index.toString())
         }

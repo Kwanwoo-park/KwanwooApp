@@ -76,12 +76,13 @@ internal fun AdminScreen(
             }
         } else if (section == RECOVERY) {
             RecoverySettings(panel, logout, unauthorized) { confirm = it }
-        } else if (section == LOGIN_STATS) {
+        } else if (section == LOGIN_STATS || section == CACHE_STATS) {
             key(query) {
                 panel.Load(query, { adminPage(query) }) { page ->
                     FeatureForm {
                         when (section) {
                             LOGIN_STATS -> LoginStats(page.data) { go(AdminQuery(BLOCK)) }
+                            CACHE_STATS -> CacheStats(page.data)
                         }
                     }
                 }
