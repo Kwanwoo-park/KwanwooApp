@@ -5,6 +5,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kwanwoo.app.core.network.secureStudyUrl
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.feature.memo.loadMemo
@@ -12,6 +14,11 @@ import com.kwanwoo.app.feature.organizer.ORGANIZER
 import com.kwanwoo.app.feature.organizer.SavedPost
 import com.kwanwoo.app.feature.todo.TodoDatePicker
 import io.ktor.client.call.body
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -105,6 +112,7 @@ private fun Studio.ProjectDetail(route: FeatureRoute.Studio, path: String, p: Js
             Action("채팅방 열기") { leave { source("/chat/chatRoom?roomId=" + room.encoded()) } }
         } else Text("개인 프로젝트")
         if (editing) {
+            if (room.isNotEmpty() && !p.flag("archived")) EditingPresence(path)
             DocumentEditor(p, path, p.flag("manage")) { editing = false }
         } else {
             BlockView(p.str("body"), source)
@@ -312,6 +320,41 @@ private fun Studio.NewCard(p: JsonObject, path: String, close: () -> Unit) {
             if (person > 0) put("assignee", person)
         }, close)
     }
+}
+
+@OptIn(ExperimentalUuidApi::class)
+@Composable
+private fun Studio.EditingPresence(path: String) {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val foreground = lifecycle.isAtLeast(Lifecycle.State.STARTED)
+    var editors by remember(path) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(path, foreground) {
+        editors = emptyList()
+        if (!foreground) return@LaunchedEffect
+        // A new session per foreground interval keeps a late leave from removing a new editor.
+        val tab = Uuid.random().toString()
+        suspend fun update(editing: Boolean) = api.studio("$path/editors", "PUT", buildJsonObject {
+            put("tab", tab)
+            put("editing", editing)
+        })
+        try {
+            while (true) {
+                editors = try {
+                    update(true).jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                delay(12_000)
+            }
+        } finally {
+            withContext(NonCancellable) {
+                withTimeoutOrNull(2_000) { runCatching { update(false) } }
+            }
+        }
+    }
+    if (editors.isNotEmpty()) Text("함께 편집 중 · " + editors.joinToString(), style = MaterialTheme.typography.labelLarge)
 }
 
 internal fun projectBoardId(input: String): Long? {
