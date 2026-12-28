@@ -8,6 +8,7 @@ import androidx.compose.runtime.collectAsState
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.core.navigation.MemberProfileState
 import com.kwanwoo.app.core.navigation.PostPageState
 import com.kwanwoo.app.core.network.absoluteServerUrl
@@ -84,6 +85,7 @@ internal fun AppState.Profile(padding: PaddingValues) {
             add("앱·서버 호환성" to { features.add(FeatureRoute.Compatibility) })
             if (!LocalDesktop.current) add("앱 잠금" to { features.add(FeatureRoute.DeviceLock) })
             add("계좌 조회" to { navigation.screen = Screen.Account })
+            if (member != null) add("후원" to { features.add(FeatureRoute.Payments(PaymentPage.Received)) })
             if (MobileFeature.ORGANIZER.key in supported) {
                 add("보관함" to { features.add(FeatureRoute.Studio(StudioTab.FOLDERS)) })
             } else {
@@ -138,6 +140,9 @@ internal fun AppState.Member(profile: MemberProfileState) {
                     }) else null,
                     onUnauthorized = ::sessionExpired,
                 )
+                info?.supportRecipient(member, viewer)?.let { recipient ->
+                    OutlinedButton(onClick = { features.add(FeatureRoute.Payments(PaymentPage.Send(recipient))) }) { Text("후원하기") }
+                }
                 if (info?.canTransfer == true) {
                     OutlinedButton(onClick = { features.add(FeatureRoute.Transfer(member.email, member.name)) }) { Text("계좌이체") }
                 }

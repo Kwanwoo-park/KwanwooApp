@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import com.kwanwoo.app.Profile
 import com.kwanwoo.app.core.storage.IncomingShare
 import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.feature.board.BoardSearchState
 import com.kwanwoo.app.feature.board.CommentSheetState
 import com.kwanwoo.app.feature.member.FollowListType
@@ -235,6 +236,9 @@ internal sealed interface FeatureRoute {
     data object BugReport : FeatureRoute
     data object Appeal : FeatureRoute
     data object AppealHistory : FeatureRoute
+    class Payments(initial: PaymentPage) : FeatureRoute {
+        var page by mutableStateOf(initial)
+    }
     data object AccountManagement : FeatureRoute
     data class Transaction(val account: String, val name: String) : FeatureRoute
     data object WordRequest : FeatureRoute

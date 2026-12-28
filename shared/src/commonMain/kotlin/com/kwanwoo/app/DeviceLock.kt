@@ -71,7 +71,7 @@ internal fun needsLock(mode: LockMode, screen: Screen, feature: FeatureRoute?): 
         else -> false
     }
     val account = screen == Screen.Account || screen == Screen.AccountTransactions ||
-        feature is FeatureRoute.BoardPayment || feature is FeatureRoute.Purchases ||
+        feature is FeatureRoute.BoardPayment || feature is FeatureRoute.Purchases || feature is FeatureRoute.Payments ||
         feature is FeatureRoute.AccountManagement || feature is FeatureRoute.Transaction || feature is FeatureRoute.Transfer
     return when (mode) {
         LockMode.OFF -> false

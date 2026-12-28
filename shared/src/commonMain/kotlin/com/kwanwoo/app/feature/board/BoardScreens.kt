@@ -90,6 +90,7 @@ internal class BoardActions(
     val onBlockLink: (String) -> Unit,
     val api: KwanwooApi,
     val onPurchase: (Long) -> Unit,
+    val onSupport: (Post) -> Unit,
     val viewerEmail: String?,
     val onLikeChange: (Long, Boolean) -> Unit,
     val onBookmark: (Long) -> Unit,
@@ -289,6 +290,9 @@ private fun PostCard(
                     BookmarkButton(post, actions)
                     IconButton(onClick = { actions.onSaveTask(post.id) }) { Icon(Icons.Outlined.CheckBox, "할 일로 저장") }
                     IconButton(onClick = { actions.onShare(post.id) }) { Icon(Icons.AutoMirrored.Outlined.Send, "채팅으로 공유") }
+                    if (post.acceptsSupport && post.authorId > 0 && actions.viewerEmail != null && actions.viewerEmail != post.memberEmail) {
+                        TextButton(onClick = { actions.onSupport(post) }) { Text("후원하기") }
+                    }
                     if (onOpen != null && actions.viewerEmail != null && actions.viewerEmail != post.memberEmail) {
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { actions.onReport(post) }) { Text("신고", color = MaterialTheme.colorScheme.error) }

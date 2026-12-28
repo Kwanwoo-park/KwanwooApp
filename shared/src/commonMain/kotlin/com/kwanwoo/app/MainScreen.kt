@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
@@ -154,6 +155,7 @@ internal fun AppState.MainScreen(
                 onBack = navigation::back,
                 onOpenHistory = { account -> navigation.openAccountHistory(account.number, account.name) },
                 onOpenManagement = { features.add(FeatureRoute.AccountManagement) },
+                onPayments = { features.add(FeatureRoute.Payments(PaymentPage.Received)) },
             )
             Screen.AccountTransactions -> navigation.accountHistory?.let { history ->
                 TransactionScreen(history.number, history.name, api, onBack = navigation::back, onUnauthorized = ::sessionExpired)

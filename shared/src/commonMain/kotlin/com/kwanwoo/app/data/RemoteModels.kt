@@ -36,6 +36,7 @@ data class RemoteMember(
     val profile: String = "",
     val visibility: String = "PUBLIC",
     val features: Set<String> = emptySet(),
+    val acceptsSupport: Boolean = false,
 )
 
 @Serializable

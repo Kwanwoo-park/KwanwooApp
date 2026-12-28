@@ -36,6 +36,7 @@ private fun RemoteBoard.toUiPost(reaction: String, likeCount: Long, commentCount
     profileUrl = member.profile.absoluteServerUrl(),
     memberEmail = member.email,
     authorId = member.id,
+    acceptsSupport = member.acceptsSupport,
     bookmarked = bookmarked,
     visibility = visibility,
     price = price,
@@ -44,7 +45,7 @@ private fun RemoteBoard.toUiPost(reaction: String, likeCount: Long, commentCount
     photoCount = photoCount.coerceAtLeast(img.size),
 )
 
-internal fun Post.toAuthor() = RemoteMember(email = memberEmail, name = author, profile = profileUrl)
+internal fun Post.toAuthor() = RemoteMember(id = authorId, email = memberEmail, name = author, profile = profileUrl, acceptsSupport = acceptsSupport)
 
 internal fun RemoteComment.toUiPostComment(): PostComment = PostComment(
     id = id,

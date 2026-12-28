@@ -37,6 +37,7 @@ data class Post(
     val preview: String = "",
     val locked: Boolean = false,
     val photoCount: Int = 0,
+    val acceptsSupport: Boolean = false,
 ) {
     val liked: Boolean get() = reaction.isNotEmpty()
 }

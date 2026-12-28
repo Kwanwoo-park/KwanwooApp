@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.navigation.guestAccessible
 import com.kwanwoo.app.core.network.MobileFeature
@@ -217,6 +218,7 @@ internal fun AppState.boardActions() = BoardActions(
     onBlockLink = ::openTodoSource,
     api = api,
     onPurchase = { features.add(FeatureRoute.BoardPayment(it)) },
+    onSupport = { features.add(FeatureRoute.Payments(PaymentPage.Send(it.authorId, it.id))) },
     viewerEmail = currentMember?.email,
     onLikeChange = boards::setLiked,
     onBookmark = boards::toggleBookmark,

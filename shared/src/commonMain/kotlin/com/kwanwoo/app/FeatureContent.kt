@@ -5,6 +5,7 @@ import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.storage.checkSharedItems
 import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.feature.account.ManageAccountsScreen
+import com.kwanwoo.app.feature.account.PaymentsScreen
 import com.kwanwoo.app.feature.account.TransactionScreen
 import com.kwanwoo.app.feature.account.TransferScreen
 import com.kwanwoo.app.feature.board.BoardDraft
@@ -141,6 +142,13 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
         FeatureRoute.TodoReminder -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource, onFocus = ::openFocus)
         is FeatureRoute.Transfer -> TransferScreen(
             api, currentMember?.id ?: return, feature.email, feature.name, navigation::closeFeature, { scope.launch { accounts.load() } }, ::sessionExpired,
+        )
+        is FeatureRoute.Payments -> PaymentsScreen(
+            api, currentMember?.id ?: return, feature.page, navigation::closeFeature, ::sessionExpired,
+            open = { features.add(FeatureRoute.Payments(it)) },
+            replace = { feature.page = it },
+            manage = { features.add(FeatureRoute.AccountManagement) },
+            changed = { scope.launch { accounts.load() } },
         )
         FeatureRoute.AccountManagement -> ManageAccountsScreen(
             api, currentMember?.id ?: return, navigation::closeFeature,

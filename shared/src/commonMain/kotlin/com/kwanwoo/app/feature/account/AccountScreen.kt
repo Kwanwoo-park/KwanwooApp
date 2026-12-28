@@ -43,6 +43,7 @@ fun AccountScreen(
     onBack: () -> Unit,
     onOpenHistory: (Account) -> Unit,
     onOpenManagement: () -> Unit,
+    onPayments: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(contentPadding),
@@ -55,6 +56,9 @@ fun AccountScreen(
                 leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
                 trailing = { TextButton(onClick = onOpenManagement) { Text("계좌 관리") } },
             )
+        }
+        item {
+            OutlinedButton(onClick = onPayments, modifier = Modifier.fillMaxWidth()) { Text("후원") }
         }
         if (isLoading) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
         if (errorMessage != null) item {

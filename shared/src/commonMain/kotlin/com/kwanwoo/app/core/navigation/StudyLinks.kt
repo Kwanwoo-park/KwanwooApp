@@ -1,6 +1,7 @@
 package com.kwanwoo.app.core.navigation
 
 import com.kwanwoo.app.core.network.secureStudyUrl
+import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.feature.studio.StudioTab
 import io.ktor.http.Url
 
@@ -20,6 +21,7 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
         } else url.workspace()
         "/admin/operations" -> if (admin) FeatureRoute.Admin(url.adminOperationsPath()) else null
         "/admin/recommendation" -> if (admin) FeatureRoute.Videos(admin = true) else null
+        "/account/payments" -> url.paymentPage()?.let { FeatureRoute.Payments(it) }
         "/board/bookmarks" -> FeatureRoute.Studio(StudioTab.FOLDERS)
         "/collection" -> FeatureRoute.Studio(StudioTab.COLLECTION)
         "/bug-report" -> if (url.fragment == "history") FeatureRoute.Studio(StudioTab.REPORTS) else FeatureRoute.BugReport
@@ -60,6 +62,21 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
                 saved = url.one("saved") == "true"
             }
         }
+        else -> null
+    }
+}
+
+private fun Url.paymentPage(): PaymentPage? {
+    if ("support" in parameters) {
+        val member = positive("support") ?: return null
+        val board = if ("board" in parameters) positive("board") ?: return null else null
+        return PaymentPage.Send(member, board)
+    }
+    if ("tab" !in parameters) return PaymentPage.Received
+    return when (one("tab")) {
+        "received" -> PaymentPage.Received
+        "sent" -> PaymentPage.Sent
+        "settings" -> PaymentPage.Settings
         else -> null
     }
 }

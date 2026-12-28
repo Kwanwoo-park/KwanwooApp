@@ -121,6 +121,20 @@ class ProfileGalleryTest {
     }
 
     @Test
+    fun supportUsesTheViewedProfileAndFallsBackOnlyForOlderServers() {
+        val viewer = RemoteMember(id = 1, email = "viewer@example.test")
+        val fromChat = RemoteMember(email = "author@example.test")
+        val fromPost = fromChat.copy(id = 7, acceptsSupport = true)
+        val current = Json.decodeFromString<ProfileInfo>(
+            """{"id":7,"acceptsSupport":true,"followers":0,"following":0,"canTransfer":false}""")
+        assertEquals(7L, current.supportRecipient(fromChat, viewer))
+        assertNull(current.copy(acceptsSupport = false).supportRecipient(fromPost, viewer))
+        assertNull(current.copy(id = 8).supportRecipient(fromPost, viewer))
+        assertNull(current.copy(id = viewer.id).supportRecipient(viewer, viewer))
+        assertEquals(7L, ProfileInfo(0, 0, false).supportRecipient(fromPost, viewer))
+    }
+
+    @Test
     fun profileCountsAndTransferFollowTheViewedMemberPage() = runTest {
         val htmlHeaders = headersOf(HttpHeaders.ContentType, "text/html")
         MockEngine { request ->
