@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.network.secureStudyUrl
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.feature.memo.loadMemo
 import com.kwanwoo.app.feature.organizer.ORGANIZER
@@ -313,6 +314,16 @@ private fun Studio.NewCard(p: JsonObject, path: String, close: () -> Unit) {
     }
 }
 
+internal fun projectBoardId(input: String): Long? {
+    val text = input.trim()
+    val id = if (text.all { it in '0'..'9' }) text else {
+        val url = secureStudyUrl(text) ?: return null
+        if (url.encodedPath != "/board/view") return null
+        url.parameters.getAll("id")?.singleOrNull() ?: return null
+    }
+    return id.toLongOrNull()?.takeIf { it > 0 && it.toString() == id }
+}
+
 @Composable
 private fun Studio.Attach(path: String, personal: Boolean, close: () -> Unit) {
     fun attach(kind: String, id: Long) = change("$path/links", "POST", buildJsonObject {
@@ -321,8 +332,10 @@ private fun Studio.Attach(path: String, personal: Boolean, close: () -> Unit) {
     }, close)
     var number by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf<List<SavedPost>>(emptyList()) }
-    Input("게시글 번호", number) { number = it.filter(Char::isDigit).take(18) }
-    Action("게시글 연결", !busy && (number.toLongOrNull() ?: 0L) > 0) { attach("BOARD", number.toLong()) }
+    Input("게시글 번호 또는 주소", number) { number = it.take(2048) }
+    val boardId = remember(number) { projectBoardId(number) }
+    if (number.isNotBlank() && boardId == null) Text("이 서버의 게시글 주소나 번호를 확인해 주세요.", color = MaterialTheme.colorScheme.error)
+    Action("게시글 연결", !busy && boardId != null) { boardId?.let { attach("BOARD", it) } }
     Action("저장한 글에서 선택", !busy) {
         perform {
             saved = authorizedGet("$ORGANIZER/bookmarks").body<List<SavedPost>>()

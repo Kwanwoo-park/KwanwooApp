@@ -6,6 +6,17 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class ProjectTest {
+    @Test fun boardLinksUseOnlyThePostIdFromTheCurrentServer() {
+        val base = com.kwanwoo.app.data.KwanwooApi.BASE_URL
+        assertEquals(42L, projectBoardId("42"))
+        assertEquals(42L, projectBoardId("/board/view?id=42"))
+        assertEquals(42L, projectBoardId("$base/board/view?id=42&comment=17"))
+        assertNull(projectBoardId("/board/view?id=1&id=42"))
+        assertNull(projectBoardId("https://example.invalid/board/view?id=42"))
+        assertNull(projectBoardId("/member/search/detail?id=42"))
+        assertNull(projectBoardId("0"))
+    }
+
     @Test fun subheadingsRespectAncestorsAndTablesKeepCells() {
         val rows = splitBlocks("# 첫째\n## 중간\n### 아래\n개요\n## 다음\n# 둘째")
         assertEquals(mapOf(0 to emptyList(),1 to listOf(0),2 to listOf(0,1),4 to listOf(0),5 to emptyList()), headingParents(rows))
