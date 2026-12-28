@@ -21,6 +21,7 @@ import com.kwanwoo.app.data.ThemePreference
 import com.kwanwoo.app.data.pushToken
 import com.kwanwoo.app.data.unregisterPush
 import com.kwanwoo.app.feature.account.AccountListState
+import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.feature.board.BoardState
 import com.kwanwoo.app.feature.chat.ChatListState
 import com.kwanwoo.app.feature.chat.RoomAction
@@ -342,6 +343,10 @@ internal class AppState(
                 }
                 chats.open(room, destination.messageId)
             }
+            is NotificationDestination.Support -> features.add(
+                FeatureRoute.Payments(if (destination.received) PaymentPage.Received else PaymentPage.Sent)
+            )
+            is NotificationDestination.SplitBill -> features.add(FeatureRoute.Payments(PaymentPage.Bill(destination.id)))
             is NotificationDestination.Account -> {
                 val account = api.loadAccounts().list.firstOrNull { it.account == destination.number }
                 if (!stillHere()) return false

@@ -220,6 +220,13 @@ class AppNavigationTest {
         assertEquals(NotificationDestination.Chat("room-1"), destination("CHAT", "room-1"))
         assertEquals(NotificationDestination.Chat("room-1"), destination("CALL", "/chat/chatRoom?roomId=room-1"))
         assertEquals(NotificationDestination.Account("account-1"), destination("TRAN", "account-1"))
+        assertEquals(NotificationDestination.Support(true), destination("TRAN", "support-received"))
+        assertEquals(NotificationDestination.Support(false), destination("TRAN", "support-sent"))
+        assertEquals(NotificationDestination.SplitBill(42), destination("TRAN", "split-42"))
+        assertEquals(NotificationDestination.TemplateOrders(true), destination("TRAN", "template-sales"))
+        listOf("split-0", "split--1", "split-7/path", "split-99999999999999999999").forEach {
+            assertNull(destination("TRAN", it))
+        }
         assertEquals(NotificationDestination.TodoReminder, destination("ADMIN", "/todo"))
         assertEquals(NotificationDestination.Admin("/admin/report?status=PENDING"), destination("ADMIN", "/admin/report?status=PENDING"))
         assertEquals(NotificationDestination.Admin("/admin/report/bugs"), destination("ADMIN", "/admin/report/bugs"))

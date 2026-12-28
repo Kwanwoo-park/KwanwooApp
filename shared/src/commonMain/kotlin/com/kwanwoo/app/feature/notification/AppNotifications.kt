@@ -211,6 +211,8 @@ internal sealed interface NotificationDestination {
     data class Todo(val id: Long) : NotificationDestination
     data class Collaboration(val room: String, val target: String) : NotificationDestination
     data class Chat(val roomId: String, val messageId: String? = null) : NotificationDestination
+    data class Support(val received: Boolean) : NotificationDestination
+    data class SplitBill(val id: Long) : NotificationDestination
     data class Account(val number: String) : NotificationDestination
     data class Admin(val path: String) : NotificationDestination
 }
@@ -243,8 +245,11 @@ internal fun RemoteNotification.destination(): NotificationDestination? {
                 ?: secureStudyUrl(target)?.takeIf { it.encodedPath == "/chat/chatRoom" }?.parameters?.get("roomId")
             roomId?.takeIf(roomIdPattern::matches)?.let { NotificationDestination.Chat(it, targetId?.takeIf(roomIdPattern::matches)) }
         }
-        "TRAN" -> when (target) {
-            "template-sales", "template-orders" -> NotificationDestination.TemplateOrders(target == "template-sales")
+        "TRAN" -> when {
+            target == "support-received" || target == "support-sent" -> NotificationDestination.Support(target == "support-received")
+            target.startsWith("split-") -> target.removePrefix("split-")
+                .takeIf { it.matches(Regex("[1-9][0-9]{0,18}")) }?.toLongOrNull()?.let { NotificationDestination.SplitBill(it) }
+            target == "template-sales" || target == "template-orders" -> NotificationDestination.TemplateOrders(target == "template-sales")
             else -> target.takeIf(String::isNotBlank)?.let { NotificationDestination.Account(it) }
         }
         "ADMIN" -> {
