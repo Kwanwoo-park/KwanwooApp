@@ -30,6 +30,7 @@ internal enum class MobileDestination(val label: String, val icon: ImageVector, 
     MEMOS("메모", Icons.AutoMirrored.Outlined.StickyNote2, Screen.Memos),
     SEARCH("통합 검색", Icons.Outlined.Search, Screen.Search),
     VIDEOS("추천 영상", Icons.Outlined.PlayCircleOutline),
+    ALLEY("골목 끝", Icons.Outlined.SportsEsports),
     STUDIO("내 작업실", Icons.Outlined.Dashboard),
     TODOS("할 일", Icons.Outlined.CheckBox, Screen.Todos),
     DIARY("일기", Icons.AutoMirrored.Outlined.MenuBook),
@@ -59,6 +60,7 @@ internal enum class MobileDestination(val label: String, val icon: ImageVector, 
             add(RECORDS)
             add(SEARCH)
             if (videos) add(VIDEOS)
+            add(ALLEY)
             if (studio) add(STUDIO)
             add(TODOS)
             add(PROFILE)

@@ -36,6 +36,7 @@ import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.navigation.guestAccessible
 import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.oauthCallbacks
 import com.kwanwoo.app.data.rememberMobileHost
 import com.kwanwoo.app.data.rememberPushInstallId
@@ -205,6 +206,7 @@ private fun AppState.NavigationBar(unread: Int, sidebar: Boolean = false) {
         when (item) {
             MobileDestination.SETTINGS -> { dialogs.visibilityError = null; dialogs.settingsOpen = true }
             MobileDestination.VIDEOS -> features.add(FeatureRoute.Videos())
+            MobileDestination.ALLEY -> openExternalUrl(KwanwooApi.BASE_URL + "/alley")
             MobileDestination.STUDIO -> features.add(FeatureRoute.Studio())
             MobileDestination.DIARY -> features.add(FeatureRoute.Diary())
             MobileDestination.WEEKLY -> openWeekReview()
