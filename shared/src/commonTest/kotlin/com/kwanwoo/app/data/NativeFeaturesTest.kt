@@ -119,6 +119,29 @@ class NativeFeaturesTest {
         }
     }
 
+    @Test fun unsavedVideoPreviewNeverUsesThePublishRoute() = runTest {
+        MockEngine { req ->
+            assertEquals("1", req.url.parameters["native"])
+            if (req.method == HttpMethod.Get) {
+                assertEquals("/admin/recommendation", req.url.encodedPath)
+                respond("""{"items":[],"pages":0,"page":0,"csrf":"ticket"}""", headers = tokenHeaders("ADMIN-VIDEO-CSRF"))
+            } else {
+                assertEquals(HttpMethod.Post, req.method)
+                assertEquals("/admin/recommendation/preview", req.url.encodedPath)
+                assertEquals("ticket", req.headers["X-XSRF-TOKEN"])
+                assertEquals("ADMIN-VIDEO-CSRF=proof", req.headers[HttpHeaders.Cookie])
+                respond("""{"result":10,"id":0,"title":"미리보기"}""", headers = jsonHeaders)
+            }
+        }.use { engine ->
+            val api = engine.testApi()
+            val token = api.catalog(0, false, null, true).second
+            val preview = api.previewMovie(token, buildJsonObject { put("id", 0); put("url", "https://example.test/file.mp4") })
+            assertEquals("미리보기", preview.label)
+        }
+        assertEquals("3:25", durationText(205))
+        assertEquals("1:02:03", durationText(3723))
+    }
+
     @Test fun playbackAllowsCanonicalProviderLinksAndSupportedHttpsFiles() {
         val youtube = VideoLink("https://www.youtube.com/watch?v=abcdef12345", "YouTube", "")
         assertEquals(youtube.url + "&t=55s", youtube.playback(55))

@@ -59,6 +59,14 @@ internal suspend fun KwanwooApi.videoAction(id: Int, token: ActionToken, saved: 
     }
 }
 
+// A dedicated route keeps preview requests from publishing on an older server.
+internal suspend fun KwanwooApi.previewMovie(token: ActionToken, data: JsonObject): Movie =
+    authorizedRequest("/admin/recommendation/preview", HttpMethod.Post) {
+        token.applyTo(this)
+        parameter("native", 1)
+        setBody(data.toString())
+    }.body()
+
 internal suspend fun KwanwooApi.editMovie(token: ActionToken, data: JsonObject?, remove: Int? = null) {
     val path = if (remove == null) "/admin/recommendation" else "/admin/recommendation/remove"
     authorizedRequest(path, HttpMethod.Post) {

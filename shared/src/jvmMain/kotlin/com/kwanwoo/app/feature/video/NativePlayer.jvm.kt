@@ -33,6 +33,7 @@ import kotlin.math.abs
 @Composable
 internal actual fun NativePlayer(
     url: String, at: Int, progress: (Playback) -> Unit, failed: () -> Unit, target: PlaybackTarget?,
+    previewDuration: ((Int) -> Unit)?,
 ) = key(url) {
     val panel = remember { runCatching { JFXPanel() }.getOrNull() }
     if (panel == null || safeHttpLink(url) == null) {
@@ -63,7 +64,7 @@ internal actual fun NativePlayer(
                 panel.scene = Scene(root, javafx.scene.paint.Color.BLACK)
                 engine.setOnReady {
                     engine.seek(Duration.seconds(at.coerceAtLeast(0).toDouble()))
-                    if (sync?.playing != false) engine.play()
+                    if (previewDuration == null && sync?.playing != false) engine.play()
                 }
                 engine.setOnEndOfMedia {
                     val duration = engine.totalDuration.toSeconds().toInt()
@@ -81,6 +82,7 @@ internal actual fun NativePlayer(
     }
 
     LaunchedEffect(position) { if (position.duration > 0) report(position) }
+    LaunchedEffect(position.duration) { if (position.duration > 0) previewDuration?.invoke(position.duration) }
     LaunchedEffect(player) {
         val engine = player ?: return@LaunchedEffect
         while (true) {

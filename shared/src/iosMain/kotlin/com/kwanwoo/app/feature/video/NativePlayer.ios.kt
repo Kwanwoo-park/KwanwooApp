@@ -13,7 +13,10 @@ import platform.CoreMedia.*
 import platform.Foundation.NSURL
 
 @Composable
-internal actual fun NativePlayer(url: String, at: Int, progress: (Playback) -> Unit, failed: () -> Unit, target: PlaybackTarget?) {
+internal actual fun NativePlayer(
+    url: String, at: Int, progress: (Playback) -> Unit, failed: () -> Unit, target: PlaybackTarget?,
+    previewDuration: ((Int) -> Unit)?,
+) {
     val sync by rememberUpdatedState(target)
     val player = remember(url) { AVPlayer(uRL = NSURL.URLWithString(url)!!) }
     UIKitViewController(factory = { AVPlayerViewController().apply { this.player = player; showsPlaybackControls = target == null } },
@@ -21,12 +24,16 @@ internal actual fun NativePlayer(url: String, at: Int, progress: (Playback) -> U
     DisposableEffect(player) { onDispose { player.pause(); player.replaceCurrentItemWithPlayerItem(null) } }
     LaunchedEffect(player) {
         if (at > 0) player.seekToTime(CMTimeMake(at.toLong(), 1))
-        if (sync?.playing != false) player.play()
+        if (previewDuration == null && sync?.playing != false) player.play()
         while (true) {
             delay(750)
             val item = player.currentItem ?: break
             if (item.error != null) { failed(); break }
             val duration = CMTimeGetSeconds(item.duration)
+            if (previewDuration != null && duration.isFinite() && duration > 0) {
+                previewDuration((duration + .5).toInt())
+                break
+            }
             val elapsed = CMTimeGetSeconds(player.currentTime())
             sync?.let { goal ->
                 if (duration.isFinite() && duration > 0 && elapsed.isFinite()) {

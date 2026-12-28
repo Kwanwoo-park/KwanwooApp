@@ -43,7 +43,7 @@ internal fun RecommendationScreen(
                 panel.Load(Triple(page, saved, id), { catalog(page, saved, id, admin) }) { (result, token) ->
                     val draft = edit
                     if (admin && draft != null) {
-                        panel.Editor(draft, token) { edit = null }
+                        panel.Editor(draft, token, external) { edit = null }
                         return@Load
                     }
                     if (id != null && result.selected == null) {
@@ -154,32 +154,81 @@ private fun MoviePlayer(api: KwanwooApi, movie: Movie, token: ActionToken, at: I
 
 internal data class Playback(val elapsed: Int, val duration: Int, val finished: Boolean)
 internal data class PlaybackTarget(val seconds: Int, val playing: Boolean)
-@Composable internal expect fun NativePlayer(url: String, at: Int, progress: (Playback) -> Unit, failed: () -> Unit, target: PlaybackTarget? = null)
+@Composable internal expect fun NativePlayer(
+    url: String, at: Int, progress: (Playback) -> Unit, failed: () -> Unit, target: PlaybackTarget? = null,
+    previewDuration: ((Int) -> Unit)? = null,
+)
+
+internal fun durationText(seconds: Int): String {
+    val minutes = seconds / 60
+    val prefix = if (minutes < 60) minutes.toString()
+        else "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
+    return "$prefix:${(seconds % 60).toString().padStart(2, '0')}"
+}
 
 @Composable
-private fun RemotePanel.Editor(movie: Movie, token: ActionToken, close: () -> Unit) {
+private fun DraftPreview(movie: Movie, external: (String) -> Unit, detected: (Int) -> Unit) {
+    val link = movie.link
+    val url = link?.playback(0)
+    var failed by remember(url) { mutableStateOf(false) }
+    Tile("미리보기 · 저장 전") {
+        Text(movie.label, style = MaterialTheme.typography.titleMedium)
+        movie.category?.let { Text(it) }
+        (movie.thumbnail ?: link?.thumbnail)?.let(::safeHttpLink)?.let {
+            AsyncImage(it, "썸네일", Modifier.fillMaxWidth().aspectRatio(16 / 9f), contentScale = ContentScale.Crop)
+        }
+        when {
+            url == null -> FeatureError("재생 주소를 확인할 수 없습니다.")
+            link.provider == "동영상 파일" && !failed -> key(url) {
+                NativePlayer(url, 0, {}, { failed = true }, previewDuration = detected)
+            }
+            else -> {
+                Text("외부 플레이어를 사용하는 영상은 재생 시간을 직접 입력해 주세요.")
+                Action(if (failed) "다른 플레이어로 열기" else "${link.provider}에서 열기") { external(url) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemotePanel.Editor(movie: Movie, token: ActionToken, external: (String) -> Unit, close: () -> Unit) {
     var title by remember { mutableStateOf(movie.title.orEmpty()) }
     var url by remember { mutableStateOf(movie.link?.url.orEmpty()) }
     var image by remember { mutableStateOf(movie.thumbnail.orEmpty()) }
     var category by remember { mutableStateOf(movie.category.orEmpty()) }
-    var duration by remember { mutableStateOf(movie.durationSeconds?.let {
-        "${it / 60}:${(it % 60).toString().padStart(2, '0')}"
-    }.orEmpty()) }
+    var duration by remember { mutableStateOf(movie.durationSeconds?.let(::durationText).orEmpty()) }
+    var preview by remember(title, url, image, category) { mutableStateOf<JsonObject?>(null) }
+    fun form(forPreview: Boolean) = buildJsonObject {
+        if (forPreview || movie.id > 0) put("id", movie.id)
+        put("title", title); put("url", url); put("thumbnail", image); put("category", category); put("duration", duration)
+    }
     var remove by remember { mutableStateOf(false) }
     FeatureField(title, { title = it }, "제목", 255)
-    FeatureField(url, { url = it }, "영상 HTTPS 주소", 2048)
+    FeatureField(url, {
+        if (url.isNotBlank() && it.trim() != url.trim()) duration = ""
+        url = it
+    }, "영상 HTTPS 주소", 2048)
     FeatureField(image, { image = it }, "썸네일 HTTPS 주소", 2048)
     FeatureField(category, { category = it }, "카테고리", 30)
-    FeatureField(duration, { duration = it }, "재생 시간 · 예시 3:25", 12)
+    FeatureField(duration, { duration = it; preview = null }, "재생 시간 · 예시 3:25", 12)
+    Text("재생 시간을 비워 두면 미리보기에서 확인한 영상 길이를 채웁니다.", style = MaterialTheme.typography.bodySmall)
     Strip {
+        Action(if (preview == null) "미리보기" else "미리보기 닫기", !busy && url.isNotBlank()) {
+            preview = if (preview == null) form(true) else null
+        }
         Action("저장", !busy && url.isNotBlank()) {
-            submit("추천 영상을 저장했습니다.", close) { editMovie(token, buildJsonObject {
-                if (movie.id > 0) put("id", movie.id)
-                put("title", title); put("url", url); put("thumbnail", image); put("category", category); put("duration", duration)
-            }) }
+            val draft = form(false)
+            submit("추천 영상을 저장했습니다.", close) { editMovie(token, draft) }
         }
         Action("닫기", !busy, close)
         if (movie.id > 0) Action("삭제", !busy) { remove = true }
+    }
+    preview?.let { draft ->
+        Load(draft, { previewMovie(token, draft) }) { item ->
+            DraftPreview(item, external) { seconds ->
+                if (preview === draft && duration.isBlank() && seconds in 1..3_599_999) duration = durationText(seconds)
+            }
+        }
     }
     if (remove) AlertDialog(onDismissRequest = { remove = false }, title = { Text("추천 영상을 삭제할까요?") },
         confirmButton = { TextButton({

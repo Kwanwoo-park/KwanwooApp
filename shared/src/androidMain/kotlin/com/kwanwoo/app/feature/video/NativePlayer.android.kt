@@ -11,7 +11,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 
 @Composable
-internal actual fun NativePlayer(url: String, at: Int, progress: (Playback) -> Unit, failed: () -> Unit, target: PlaybackTarget?) {
+internal actual fun NativePlayer(
+    url: String, at: Int, progress: (Playback) -> Unit, failed: () -> Unit, target: PlaybackTarget?,
+    previewDuration: ((Int) -> Unit)?,
+) {
     val sync by rememberUpdatedState(target)
     var view by remember { mutableStateOf<VideoView?>(null) }
     AndroidView(factory = { context ->
@@ -20,7 +23,8 @@ internal actual fun NativePlayer(url: String, at: Int, progress: (Playback) -> U
             if (target == null) setMediaController(MediaController(context).also { it.setAnchorView(this) })
             setOnPreparedListener {
                 if (at > 0) seekTo((at.toLong() * 1000).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-                if (sync?.playing != false) start()
+                if (previewDuration != null) previewDuration((it.duration / 1000.0 + .5).toInt())
+                else if (sync?.playing != false) start()
             }
             setOnErrorListener { _, _, _ -> failed(); true }
             setOnCompletionListener { progress(Playback(duration / 1000, duration / 1000, true)) }
