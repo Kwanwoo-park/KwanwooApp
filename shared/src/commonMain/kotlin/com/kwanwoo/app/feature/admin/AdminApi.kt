@@ -43,6 +43,7 @@ internal enum class Section(val title: String, val path: String, val group: Stri
     CACHE_STATS("기능별 캐시", "/api/admin/redis/features", "인프라"),
     LOGS("연동 로그", "/api/admin/event-logs", "인프라"),
     KAFKA("Kafka", "/api/admin/kafka/overview", "인프라"),
+    KAFKA_ACTIVITY("활동 통계 · 복구", "/api/admin/kafka/activity", "인프라"),
     DEAD("수신 실패", "/api/admin/kafka/dead-letters", "인프라"),
     OUTBOX("발행 실패", "/api/admin/kafka/outbox-failures", "인프라");
 
@@ -89,7 +90,7 @@ internal data class AdminQuery(
         if (section.path.startsWith("/admin/")) put("native", "1")
         if (section == Section.APPEAL_LOG) put("history", "true")
         when (section) {
-            Section.LOGIN_STATS, Section.RECOVERY, Section.CACHE_STATS -> Unit
+            Section.LOGIN_STATS, Section.RECOVERY, Section.CACHE_STATS, Section.KAFKA_ACTIVITY -> Unit
             Section.LOGS, Section.DEAD, Section.OUTBOX -> cursors.lastOrNull()?.let { put("beforeId", it) }
             else -> put("page", index.toString())
         }
@@ -145,9 +146,15 @@ internal suspend fun KwanwooApi.adminForm(path: String, fields: Map<String, Stri
 
 internal suspend fun KwanwooApi.replay(section: Section, id: Long) {
     require(id > 0 && (section == Section.DEAD || section == Section.OUTBOX))
+    requestReplay("${section.path}/$id/replay")
+}
+
+internal suspend fun KwanwooApi.replayActivity() = requestReplay("${Section.KAFKA_ACTIVITY.path}/replay")
+
+private suspend fun KwanwooApi.requestReplay(path: String) {
     val response = authorizedGet("/api/admin/kafka/csrf")
     val token = response.actionToken("KAFKA-ADMIN-CSRF", response.body<JsonObject>().str("token"))
-    authorizedRequest("${section.path}/$id/replay", HttpMethod.Post) { token.applyTo(this) }
+    authorizedRequest(path, HttpMethod.Post) { token.applyTo(this) }
 }
 
 internal suspend fun KwanwooApi.uploadAdminFile(name: String, size: Long, input: Source) {
