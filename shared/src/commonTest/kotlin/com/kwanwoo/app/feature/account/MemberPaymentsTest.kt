@@ -54,4 +54,22 @@ class MemberPaymentsTest {
             assertFalse(moves().pending("0042", 5000, page.reference("응원합니다")))
         }
     }
+
+    @Test
+    fun paymentLinksArePrivateAndTheRequesterPaysTheRemainder() {
+        val route = assertIs<FeatureRoute.Payments>(studyFeature("/account/payments?room=team&meeting=3", false))
+        assertFalse(route.guestAccessible())
+        assertTrue(needsLock(LockMode.ACCOUNT, Screen.ChatRoom, route))
+        assertNull(studyFeature("/account/payments?room=team&meeting=-1", false))
+        assertNull(studyFeature("/account/payments?bill=12&bill=3", false))
+        val page = assertIs<PaymentPage.Create>(route.page)
+        assertEquals(3L, page.meeting)
+        fun draft(total: Long) = BillDraft(page, "0042", "회의", total, setOf(10, 4))
+        assertEquals(333L, draft(1001).amount)
+        assertEquals(335L, draft(1001).ownShare)
+        assertEquals(listOf(4L, 10L), draft(1001).members)
+        assertTrue(draft(3_000_000).valid)
+        assertFalse(draft(3_000_001).valid)
+        assertFalse(draft(2).valid)
+    }
 }

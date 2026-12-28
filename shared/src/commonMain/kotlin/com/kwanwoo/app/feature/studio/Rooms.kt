@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.TextFieldValue
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.feature.organizer.MeetingPolls
 import com.kwanwoo.app.ui.RemotePanel
 import kotlinx.serialization.json.*
@@ -165,6 +166,7 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, ini
             }
         }
         if (!editing) {
+            Action("참석자와 더치페이") { navigate(FeatureRoute.Payments(PaymentPage.Create(room, id))) }
             Text(card.str("notes").ifBlank { "등록된 회의록이 없어요." })
             Action(if (manager) "회의록 · 시간 편집" else "회의록 편집") { editing = true }
         } else {

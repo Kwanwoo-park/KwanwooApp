@@ -129,3 +129,81 @@ private fun BalanceAfter(account: PurchaseAccount, amount: Long) {
     if (remaining < 0) Text("${(-remaining).groupedDigits()}원 부족", color = MaterialTheme.colorScheme.error)
     else Text("결제 후 잔액 ${remaining.groupedDigits()}원")
 }
+
+@Composable
+internal fun NewBillForm(
+    api: KwanwooApi, panel: RemotePanel, page: PaymentPage.Create, owner: Long, unauthorized: () -> Unit,
+    manage: () -> Unit, created: (Long) -> Unit,
+) {
+    val moves = rememberMoves(owner)
+    var createdId by remember { mutableLongStateOf(0L) }
+    panel.Load(page, { billRoom(page) to paymentSession() }) { (room, session) ->
+        Text(room.name, style = MaterialTheme.typography.titleLarge)
+        if (room.members.isEmpty()) {
+            Text("함께 정산할 채팅방 참여자가 필요합니다.")
+            return@Load
+        }
+        var title by remember { mutableStateOf(room.meeting.orEmpty().take(60)) }
+        var input by remember { mutableStateOf("") }
+        val people = room.members
+        val ids = people.map { it.id }
+        var selection by remember(ids) { mutableStateOf(people.filter { page.meeting == null || it.attending }
+            .map { it.id }.toSet().takeIf { it.size <= 50 }.orEmpty()) }
+        FeatureField(title, { title = it }, "정산 제목", 60)
+        AmountField(input, "먼저 낸 총액 (원)", 8) { input = it }
+        Text("함께 나눌 사람 · ${selection.size}명 선택 (최대 50명)")
+        if (page.meeting != null) Text("참석으로 응답한 회원을 확인하고 실제 참석자에 맞게 선택해 주세요.")
+        val duplicates = remember(people) { people.groupingBy { it.name }.eachCount() }
+        people.forEach { person ->
+            val checked = person.id in selection
+            Row(Modifier.fillMaxWidth().toggleable(
+                checked, enabled = checked || selection.size < 50, role = Role.Checkbox,
+                onValueChange = { selection = if (it) selection + person.id else selection - person.id },
+            ), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked, null, Modifier.padding(12.dp))
+                Text((person.name ?: "회원") + (if (duplicates[person.name] != 1) " #${person.id}" else "") +
+                    (if (person.attending) " · 참석" else ""))
+            }
+        }
+        session.AccountPicker("정산받을 계좌 선택", manage) { account ->
+            val draft = BillDraft(page, account.account, title.trim(), input.toLongOrNull() ?: 0L, selection)
+            Text("나 포함 ${draft.size}명 · 1인 ${draft.amount.groupedDigits()}원\n내 몫 ${draft.ownShare.groupedDigits()}원 (나머지 포함)")
+            Text("한 명당 1원부터 100만 원까지 요청할 수 있습니다. 금액과 명단은 요청 후 바꿀 수 없습니다.",
+                style = MaterialTheme.typography.bodySmall)
+            PaymentButton("정산 요청", "${draft.title}\n${selection.size}명에게 각각 ${draft.amount.groupedDigits()}원 요청\n입금 ${account.account}",
+                draft.valid, unauthorized, panel, next = { created(createdId) }) {
+                createdId = api.createSplit(session, moves, draft)
+                "정산 요청을 확인했습니다."
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BillActions(
+    api: KwanwooApi, panel: RemotePanel, bill: SplitBill, unauthorized: () -> Unit, manage: () -> Unit, changed: () -> Unit,
+) {
+    if (bill.paid || bill.closed) return
+    panel.Load(bill, { paymentSession() }) { session ->
+        key(session) {
+            if (bill.mine) {
+                if (bill.canRemind) PaymentButton("다시 알림", "미납 참여자에게 알림을 보냅니다. 하루 한 번만 사용할 수 있습니다.",
+                    true, unauthorized, panel) {
+                    "${api.remindSplit(session, bill.id)}명에게 알림을 보냈습니다."
+                }
+                PaymentButton("정산 마감", "마감하면 더 이상 납부할 수 없습니다. 납부된 금액은 그대로 유지됩니다.",
+                    true, unauthorized, panel) {
+                    api.closeSplit(session, bill.id)
+                    "정산을 마감했습니다."
+                }
+            } else session.AccountPicker("출금 계좌 선택", manage) { account ->
+                BalanceAfter(account, bill.amount)
+                PaymentButton("내 몫 납부", "${bill.title}\n${bill.owner ?: "요청자"}님에게 ${bill.amount.groupedDigits()}원\n출금 ${account.account}",
+                    account.amount >= bill.amount, unauthorized, panel, changed) {
+                    api.paySplit(session, bill, account.account)
+                    "납부를 확인했습니다."
+                }
+            }
+        }
+    }
+}

@@ -72,11 +72,18 @@ private fun Url.paymentPage(): PaymentPage? {
         val board = if ("board" in parameters) positive("board") ?: return null else null
         return PaymentPage.Send(member, board)
     }
+    if ("bill" in parameters) return positive("bill")?.let { PaymentPage.Bill(it) }
+    if ("room" in parameters) {
+        val room = one("room")?.takeIf(roomIdPattern::matches) ?: return null
+        if ("meeting" in parameters) return positive("meeting")?.let { PaymentPage.Create(room, it) }
+        return PaymentPage.Bills(room)
+    }
     if ("tab" !in parameters) return PaymentPage.Received
     return when (one("tab")) {
         "received" -> PaymentPage.Received
         "sent" -> PaymentPage.Sent
         "settings" -> PaymentPage.Settings
+        "splits" -> PaymentPage.Bills()
         else -> null
     }
 }

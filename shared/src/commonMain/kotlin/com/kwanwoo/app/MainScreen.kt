@@ -308,6 +308,7 @@ private fun AppState.Chat(room: ChatRoom, owner: RemoteMember, appInForeground: 
     val studio = MobileFeature.STUDIO.key in supported
     ChatRoomScreen(
         room = room,
+        onSplit = { features.add(FeatureRoute.Payments(PaymentPage.Bills(room.roomId))) },
         onTeam = if (studio) ({
             features.add(FeatureRoute.Studio(StudioTab.ROOMS, room = room.roomId))
         }) else null,

@@ -85,7 +85,7 @@ internal fun AppState.Profile(padding: PaddingValues) {
             add("앱·서버 호환성" to { features.add(FeatureRoute.Compatibility) })
             if (!LocalDesktop.current) add("앱 잠금" to { features.add(FeatureRoute.DeviceLock) })
             add("계좌 조회" to { navigation.screen = Screen.Account })
-            if (member != null) add("후원" to { features.add(FeatureRoute.Payments(PaymentPage.Received)) })
+            if (member != null) add("후원 · 더치페이" to { features.add(FeatureRoute.Payments(PaymentPage.Received)) })
             if (MobileFeature.ORGANIZER.key in supported) {
                 add("보관함" to { features.add(FeatureRoute.Studio(StudioTab.FOLDERS)) })
             } else {

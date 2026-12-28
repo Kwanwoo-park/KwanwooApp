@@ -19,6 +19,12 @@ internal class PaymentSession(val accounts: List<PurchaseAccount>, val supportAc
 @Serializable
 internal class SupportAuthor(val id: Long, val name: String?)
 
+@Serializable
+internal class BillRoom(val name: String, val meeting: String? = null, val members: List<Candidate>) {
+    @Serializable
+    class Candidate(val id: Long, val name: String?, val attending: Boolean)
+}
+
 internal suspend fun KwanwooApi.paymentSession(): PaymentSession {
     val response = authorizedGet("/api/payments/options")
     val options = response.body<PaymentOptions>()
@@ -34,6 +40,12 @@ internal suspend fun KwanwooApi.supportAuthor(page: PaymentPage.Send): SupportAu
     if (author.id != page.recipient) throw ApiException("후원 대상을 다시 확인해 주세요.")
     return author
 }
+
+internal suspend fun KwanwooApi.billRoom(page: PaymentPage.Create): BillRoom =
+    authorizedGet("/api/payments/room", buildMap {
+        put("room", page.room)
+        page.meeting?.let { put("meeting", it.toString()) }
+    }).body()
 
 private suspend fun KwanwooApi.paymentWrite(
     session: PaymentSession, path: String, fields: JsonObject = JsonObject(emptyMap()),
@@ -73,4 +85,51 @@ internal suspend fun KwanwooApi.sendSupport(
             put("requestKey", key)
         }).confirmedId("transactionId")
     }
+}
+
+internal class BillDraft(
+    val page: PaymentPage.Create, val account: String, val title: String, val total: Long, members: Set<Long>,
+) {
+    val members = members.sorted()
+    val size get() = members.size + 1
+    val amount get() = total / size
+    val ownShare get() = total - amount * members.size
+    val valid get() = members.size in 1..50 && title.isNotBlank() && title.length <= 60 &&
+        total in size.toLong()..1_000_000L * size
+
+    fun fields() = buildJsonObject {
+        put("room", page.room)
+        page.meeting?.let { put("meeting", it) }
+        put("account", account)
+        put("title", title)
+        put("total", total)
+        putJsonArray("members") { members.forEach { add(it) } }
+    }
+}
+
+internal suspend fun KwanwooApi.createSplit(session: PaymentSession, moves: PendingMoves, draft: BillDraft): Long {
+    require(draft.valid && session.accounts.any { it.account == draft.account })
+    val fields = draft.fields()
+    return moves.submit(draft.account, draft.total, "split:$fields") { key ->
+        paymentWrite(session, "splits", JsonObject(fields + ("requestKey" to JsonPrimitive(key)))).confirmedId("id")
+    }
+}
+
+internal suspend fun KwanwooApi.paySplit(session: PaymentSession, bill: SplitBill, account: String) {
+    require(!bill.mine && !bill.paid && !bill.closed && bill.amount in 1..1_000_000L)
+    require(session.accounts.any { it.account == account && it.amount >= bill.amount })
+    paymentWrite(session, "pay", buildJsonObject {
+        put("bill", bill.id)
+        put("account", account)
+        put("expectedAmount", bill.amount)
+    }).confirmedId("transactionId")
+}
+
+internal suspend fun KwanwooApi.remindSplit(session: PaymentSession, id: Long): Int =
+    paymentWrite(session, "splits/$id/remind")["count"]?.jsonPrimitive?.intOrNull
+        ?: throw ApiException("알림 전송 결과를 확인해 주세요.")
+
+internal suspend fun KwanwooApi.closeSplit(session: PaymentSession, id: Long) {
+    if (paymentWrite(session, "splits/$id/close")["closed"]?.jsonPrimitive?.booleanOrNull != true)
+        throw ApiException("정산 상태를 다시 확인해 주세요.")
 }

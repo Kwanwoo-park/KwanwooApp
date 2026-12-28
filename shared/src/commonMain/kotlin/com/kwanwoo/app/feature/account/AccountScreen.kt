@@ -58,7 +58,7 @@ fun AccountScreen(
             )
         }
         item {
-            OutlinedButton(onClick = onPayments, modifier = Modifier.fillMaxWidth()) { Text("후원") }
+            OutlinedButton(onClick = onPayments, modifier = Modifier.fillMaxWidth()) { Text("후원 · 더치페이") }
         }
         if (isLoading) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
         if (errorMessage != null) item {

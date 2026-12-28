@@ -1,6 +1,8 @@
 package com.kwanwoo.app.feature.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,6 +62,7 @@ internal fun ChatRoomScreen(
     startMessageId: String? = null,
     onManage: (() -> Unit)? = null,
     onTeam: (() -> Unit)? = null,
+    onSplit: () -> Unit,
     onResources: (() -> Unit)? = null,
     onBack: () -> Unit,
     onLeave: () -> Unit,
@@ -134,12 +137,13 @@ internal fun ChatRoomScreen(
             onDetails = { state.feature = RoomFeature.DETAILS },
         )
         ClientTools(api, session, onJoin)
-        if (onManage != null || onTeam != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onTeam != null) TextButton(onClick = onTeam) { Text("모임 · 그룹 할 일") }
-                if (onManage != null) TextButton(onClick = onManage) { Text("방 관리 · 예약") }
-                if (onResources != null) TextButton(onClick = onResources) { Text("자료함") }
-            }
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            if (onTeam != null) TextButton(onClick = onTeam) { Text("모임 · 그룹 할 일") }
+            if (onManage != null) TextButton(onClick = onManage) { Text("방 관리 · 예약") }
+            TextButton(onClick = onSplit) { Text("더치페이") }
+            if (onResources != null) TextButton(onClick = onResources) { Text("자료함") }
+        }
+        if (onManage != null) {
             preference?.let { row ->
                 if (row.notice != null && row.noticeId != null && !history.isRemoved(row.noticeId)) {
                     TextButton(onClick = { state.dialog = RoomDialog.Reference(row.noticeId) }) {
