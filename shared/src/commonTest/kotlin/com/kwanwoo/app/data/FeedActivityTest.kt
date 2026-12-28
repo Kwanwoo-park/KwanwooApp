@@ -32,4 +32,31 @@ class FeedActivityTest {
             assertEquals(listOf("검색어", "검색어"), changes.mapNotNull { it["query"] })
         }
     }
+
+    @Test fun feedOpensOnlyServerReturnedIdentifiersAndUsesServerCalendar() = runTest {
+        MockEngine { request ->
+            val content = when (request.url.encodedPath) {
+                "/api/activity/posts" -> {
+                    assertEquals("PERSONAL", request.url.parameters["range"])
+                    """[{"boardId":18,"author":"작성자","text":""}]"""
+                }
+                "/api/activity/people" -> """[{"id":9,"name":"회원","mutual":2}]"""
+                "/api/activity/me" -> {
+                    assertEquals("true", request.url.parameters["week"])
+                    """{"BOARD":3}"""
+                }
+                "/api/activity/days" -> """{"month":"2028-02","days":[1,29]}"""
+                else -> error("Unexpected path")
+            }
+            respond(content, headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            val posts = assertIs<ActivityResult.Links>(api.loadActivity(ActivityRange.PERSONAL))
+            assertEquals(HubItem("BOARD", "18", "작성자", "사진 게시글"), posts.items.single())
+            val people = assertIs<ActivityResult.Links>(api.loadActivity(ActivityRange.PEOPLE))
+            assertEquals(HubItem("MEMBER", "9", "회원", "공통 팔로우 2명"), people.items.single())
+            assertEquals(ActivityResult.Counts(mapOf("BOARD" to 3L)), api.loadActivity(ActivityRange.THIS_WEEK))
+            assertEquals(ActivityResult.Days("2028-02", setOf(1, 29)), api.loadActivity(ActivityRange.DAYS))
+        }
+    }
 }
