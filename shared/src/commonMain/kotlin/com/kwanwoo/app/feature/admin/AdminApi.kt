@@ -18,6 +18,8 @@ internal enum class Section(val title: String, val path: String, val group: Stri
     INCIDENTS("미확인 장애", "/api/admin/system/incidents"),
     HISTORY("장애 이력", "/admin/system/incidents"),
     SESSIONS("로그인 세션", "/api/admin/token/sessions"),
+    LOGIN_STATS("로그인 보안", "/admin/login-security", "보안"),
+    RECOVERY("인증 앱 · 복구 코드", "/api/admin/recovery-codes", "보안"),
     FILES("파일 보관소", "/api/admin/files"),
     LEDGER("계좌 거래", "/admin/account/transactions"),
     PEOPLE("회원 관리", "/admin/memberCheck", "회원·콘텐츠"),
@@ -51,6 +53,7 @@ internal enum class Section(val title: String, val path: String, val group: Stri
             "/admin/report/history" -> RESOLVED
             "/admin/appeal" -> APPEAL
             "/admin/login-sessions" -> SESSIONS
+            "/admin/recovery-codes" -> RECOVERY
             "/admin/redis" -> REDIS
             "/admin/files" -> FILES
             "/admin/event-logs" -> LOGS
@@ -85,6 +88,7 @@ internal data class AdminQuery(
         if (section.path.startsWith("/admin/")) put("native", "1")
         if (section == Section.APPEAL_LOG) put("history", "true")
         when (section) {
+            Section.LOGIN_STATS, Section.RECOVERY -> Unit
             Section.LOGS, Section.DEAD, Section.OUTBOX -> cursors.lastOrNull()?.let { put("beforeId", it) }
             else -> put("page", index.toString())
         }

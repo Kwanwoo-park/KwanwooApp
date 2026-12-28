@@ -18,7 +18,7 @@ Android, iOS, Windows에서 Kotlin 코드와 Compose Multiplatform UI를 공유�
 - `GET /api/mobile/auth/oauth/{google|naver}`
 - `POST /api/mobile/auth/oauth/exchange`
 
-관리자는 새로 로그인할 때 가입 이메일 또는 등록한 인증 앱의 번호로 인증합니다. 로그인 응답이 HTTP 202이면 `authenticator`, `emailSent`, `recoveryAvailable`에 따라 인증 수단을 표시합니다. 미리 발급한 복구 코드도 사용할 수 있습니다. 인증 앱 등록과 복구 코드 발급은 로그인 후 10분 이내에 웹의 **관리 메뉴 → 관리자 인증과 복구 코드**에서 합니다.
+관리자는 새로 로그인할 때 가입 이메일 또는 등록한 인증 앱의 번호로 인증합니다. 로그인 응답이 HTTP 202이면 `authenticator`, `emailSent`, `recoveryAvailable`에 따라 인증 수단을 표시합니다. 미리 발급한 복구 코드도 사용할 수 있습니다. 로그인 후 10분 이내에 앱의 **설정 → 관리자 → 보안 → 인증 앱 · 복구 코드** 또는 웹의 **관리 메뉴 → 관리자 인증과 복구 코드**에서 설정을 변경할 수 있습니다. 복구 코드는 발급 직후에만 표시됩니다. 인증 앱을 등록하거나 해제하면 모든 기기에서 로그아웃됩니다.
 
 Android와 iOS에서 결제 승인번호를 입력하는 동안 토큰이 갱신되면 같은 로그인 세션에서 최신 토큰으로 승인합니다. 로그아웃하거나 계정을 바꾸면 이전 거래를 재전송하지 않습니다.
 

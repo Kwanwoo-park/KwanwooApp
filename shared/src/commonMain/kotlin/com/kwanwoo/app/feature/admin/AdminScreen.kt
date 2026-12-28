@@ -30,7 +30,7 @@ internal class Confirmation(val description: String, val action: suspend Kwanwoo
 @Composable
 internal fun AdminScreen(
     api: KwanwooApi, route: com.kwanwoo.app.core.navigation.FeatureRoute.Admin, back: () -> Unit, unauthorized: () -> Unit,
-    videos: () -> Unit, source: (String) -> Unit,
+    logout: () -> Unit, videos: () -> Unit, source: (String) -> Unit,
     profile: (RemoteMember) -> Unit,
 ) {
     val query = route.query
@@ -73,6 +73,18 @@ internal fun AdminScreen(
                 if (operations.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (operations.message.isNotEmpty()) Text(operations.message, color = MaterialTheme.colorScheme.primary)
                 operations.Ops(query.filters["trace"].orEmpty())
+            }
+        } else if (section == RECOVERY) {
+            RecoverySettings(panel, logout, unauthorized) { confirm = it }
+        } else if (section == LOGIN_STATS) {
+            key(query) {
+                panel.Load(query, { adminPage(query) }) { page ->
+                    FeatureForm {
+                        when (section) {
+                            LOGIN_STATS -> LoginStats(page.data) { go(AdminQuery(BLOCK)) }
+                        }
+                    }
+                }
             }
         } else key(query) {
             val state = rememberLazyListState()

@@ -18,6 +18,16 @@ import kotlin.test.*
 
 class AdminCoverageTest {
     @Test
+    fun securityLinksRequireAdminAndUseReadOnlyRoutes() {
+        for ((link, section) in mapOf("/admin/recovery-codes" to Section.RECOVERY, "/admin/login-security" to Section.LOGIN_STATS)) {
+            assertNull(studyFeature(link, false))
+            val page = assertIs<FeatureRoute.Admin>(studyFeature(link, true)).query
+            assertEquals(section, page.section)
+            assertEquals(if (section == Section.LOGIN_STATS) mapOf("native" to "1") else emptyMap(), page.params())
+        }
+    }
+
+    @Test
     fun boardListingUsesOnlyTheAdminTableAndKeepsPagination() = runTest {
         val page = """
             <a href="/board/view?id=4">unrelated</a>

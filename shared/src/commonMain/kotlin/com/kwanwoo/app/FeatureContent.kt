@@ -108,7 +108,7 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
         FeatureRoute.Register -> com.kwanwoo.app.feature.auth.RegisterScreen(api, navigation::closeFeature)
         FeatureRoute.Demo -> PublicDemoScreen(navigation::closeFeature)
         is FeatureRoute.Admin -> if (currentMember?.role == "ADMIN") {
-            AdminScreen(api, feature, navigation::closeFeature, ::sessionExpired,
+            AdminScreen(api, feature, navigation::closeFeature, ::sessionExpired, logout = ::logout,
                 videos = { features.add(FeatureRoute.Videos(admin = true)) },
                 source = ::openTodoSource, profile = { navigation.openMember(it) })
         }

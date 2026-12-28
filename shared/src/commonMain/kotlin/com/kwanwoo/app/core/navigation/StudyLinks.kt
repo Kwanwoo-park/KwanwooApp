@@ -34,6 +34,7 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
             FeatureRoute.Purchases(page)
         }
         "/board/all", "/admin/administrator", "/admin/menu", "/admin/memberCheck", "/admin/login-sessions",
+        "/admin/login-security", "/admin/recovery-codes",
         "/admin/account/transactions", "/admin/forbidden/word/list", "/admin/forbidden/word/apply", "/admin/ip-blocks",
         "/admin/report", "/admin/report/process", "/admin/report/history", "/admin/appeal", "/admin/redis",
         "/admin/event-logs", "/admin/files", "/admin/kafka", "/admin/service-review",
