@@ -108,7 +108,7 @@ kotlin {
             val webrtc = libs.webrtc.desktop.get().toString()
             implementation(webrtc) { isTransitive = false }
             runtimeOnly("$webrtc:windows-x86_64") { isTransitive = false }
-            for (component in listOf("base", "graphics", "media", "swing")) {
+            for (component in listOf("base", "graphics", "media", "swing", "controls", "web")) {
                 implementation("org.openjfx:javafx-$component:${libs.versions.javafx.get()}:win") {
                     isTransitive = false
                 }

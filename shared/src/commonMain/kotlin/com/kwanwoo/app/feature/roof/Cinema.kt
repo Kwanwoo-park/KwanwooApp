@@ -5,13 +5,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.network.encoded
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.number
+import com.kwanwoo.app.core.network.obj
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.studio
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
-import com.kwanwoo.app.feature.studio.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
@@ -28,6 +32,8 @@ internal fun Cinema(api: KwanwooApi, unauthorized: () -> Unit, external: (String
     var current by remember { mutableStateOf<JsonObject?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var sample by remember { mutableStateOf<Playback?>(null) }
+    var hostTarget by remember { mutableStateOf<PlaybackTarget?>(null) }
     var query by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     val panel = rememberPanel(api, unauthorized)
@@ -45,11 +51,24 @@ internal fun Cinema(api: KwanwooApi, unauthorized: () -> Unit, external: (String
         busy = true
         try {
             val old = current
-            current = if (old == null || (action.isBlank() && !old.flag("host"))) api.studio(PATH).jsonObject
+            val next = if (old == null || (action.isBlank() && !old.flag("host"))) api.studio(PATH).jsonObject
             else {
-                val at = position ?: old.number("position") + if (old.flag("playing")) 2.5f else 0f
-                call(old, action.ifBlank { "sync" }, id, at)
+                val observed = sample
+                val at = position ?: observed?.elapsed?.toFloat() ?: old.number("position")
+                val command = when {
+                    action.isNotBlank() -> action
+                    old.flag("playing") && observed?.playing != true -> "pause"
+                    !old.flag("playing") && observed?.playing == true -> "play"
+                    else -> "sync"
+                }
+                call(old, command, id, at)
             }
+            // Only explicit commands drive the host player. Polls publish its actual state.
+            if (old?.num("revision") != next.num("revision") || action in setOf("sync", "play", "pause")) {
+                sample = null
+                hostTarget = if (next.flag("host")) PlaybackTarget(next.number("position").toInt(), next.flag("playing"), host = true) else null
+            } else if (action.isBlank() && sample != null) hostTarget = null
+            current = next
             error = ""
         } catch (e: Exception) {
             error = e.requestError("상영 상태를 갱신하지 못했습니다.", unauthorized)
@@ -58,7 +77,7 @@ internal fun Cinema(api: KwanwooApi, unauthorized: () -> Unit, external: (String
     }
 
     fun command(action: String, id: Long = 0, at: Float? = null) {
-        scope.launch { refresh(action, id, at ?: current?.number("position")) }
+        scope.launch { refresh(action, id, at) }
     }
 
     LaunchedEffect(api) {
@@ -78,27 +97,49 @@ internal fun Cinema(api: KwanwooApi, unauthorized: () -> Unit, external: (String
         if (state == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return@FeatureForm }
         val film = state.obj("film")
         val id = film.num("id")
-        val at = state.number("position")
-        val playing = state.flag("playing")
+        val host = state.flag("host")
+        val at = if (host) sample?.elapsed?.toFloat() ?: state.number("position") else state.number("position")
+        val playing = if (host) sample?.playing ?: state.flag("playing") else state.flag("playing")
+        val target = if (host) hostTarget else PlaybackTarget(at.toInt(), playing)
+        fun report(value: Playback) {
+            if (!host) return
+            sample = value
+            val goal = hostTarget
+            if (goal != null && value.playing == goal.playing && kotlin.math.abs(value.elapsed - goal.seconds) <= 1)
+                hostTarget = null
+        }
         if (id > 0) {
             Text(film.str("name"), style = MaterialTheme.typography.titleLarge)
             Text("${at.toInt()/60}분 ${at.toInt()%60}초 · " + if (playing) "재생 중" else "일시 정지")
             key(id) {
                 val file = VideoLink(film.str("file"), film.str("provider"), "").playback(0)
                 var failed by remember { mutableStateOf(false) }
-                if (file != null && !failed) NativePlayer(file, at.toInt(), {
-                    if (it.finished && current?.flag("host") == true && current?.flag("playing") == true)
-                        command("pause", at = it.duration.toFloat())
-                }, { failed = true }, PlaybackTarget(at.toInt(), playing))
+                if (file != null && !failed) NativePlayer(file, at.toInt(), ::report, { failed = true }, target)
                 else panel.Load(id, { catalog(0, false, id.toInt(), false).first.selected?.link ?: error("video") }) { link ->
                     val url = link.playback(at.toInt())
-                    Text("외부 플레이어는 상영 시점부터 열립니다. 자동 동기화는 지원하지 않습니다.")
-                    Action("${link.provider}에서 열기", url != null) { url?.let(external) }
+                    if (url != null && !failed && link.provider != "동영상 파일") {
+                        EmbeddedPlayer(link, at.toInt(), ::report, { failed = true }, target)
+                        Text("재생이 시작되지 않으면 영상의 재생 버튼을 눌러 주세요.")
+                    } else {
+                        Text("외부 플레이어에서는 재생 시점이 자동 동기화되지 않습니다.")
+                        Action("${link.provider}에서 열기", url != null) { url?.let(external) }
+                    }
                 }
             }
             val votes = state.list("votes")
             if (state.flag("host")) {
                 Text("방장 · 탭에서 나가면 상영이 종료됩니다.")
+                var seek by remember(id) { mutableStateOf("") }
+                Row {
+                    OutlinedTextField(seek, { seek = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f),
+                        singleLine = true, label = { Text("이동할 시점 (초)") })
+                    val seconds = seek.toIntOrNull()
+                    val end = sample?.duration?.takeIf { it > 0 }?.coerceAtMost(604800) ?: 604800
+                    Action("이동", !busy && seconds != null && seconds in 0..end) {
+                        command("sync", at = seconds?.toFloat())
+                        seek = ""
+                    }
+                }
                 Strip {
                     Action("−10초", !busy) { command("sync", at = at - 10) }
                     Action(if (playing) "일시 정지" else "재생", !busy) { command(if (playing) "pause" else "play") }

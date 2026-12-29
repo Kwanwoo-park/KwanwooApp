@@ -5,8 +5,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.text.input.KeyboardType
 import com.kwanwoo.app.core.navigation.roomIdPattern
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.studio
 import com.kwanwoo.app.data.todoChanged
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Strip
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.ui.RemotePanel
 import kotlin.uuid.Uuid
@@ -91,8 +96,8 @@ internal fun RemotePanel.VideoTools(
             rooms.forEach { item ->
                 val room = item.jsonObject
                 val name = room.str("name")
-                ConfirmAction("$name 방에 공유", "$name 방에 ${at}초부터 재생되는 링크를 보낼까요?", !busy && at != null) {
-                    val stamp = at ?: return@ConfirmAction
+                ConfirmButton("$name 방에 공유", "$name 방에 ${at}초부터 재생되는 링크를 보낼까요?", !busy && at != null) {
+                    val stamp = at ?: return@ConfirmButton
                     submit("채팅방에 공유했습니다.") { share.send(this, id, stamp, room.str("id")) }
                 }
             }

@@ -18,8 +18,9 @@ internal actual fun NativePlayer(
     previewDuration: ((Int) -> Unit)?,
 ) {
     val sync by rememberUpdatedState(target)
+    val report by rememberUpdatedState(progress)
     val player = remember(url) { AVPlayer(uRL = NSURL.URLWithString(url)!!) }
-    UIKitViewController(factory = { AVPlayerViewController().apply { this.player = player; showsPlaybackControls = target == null } },
+    UIKitViewController(factory = { AVPlayerViewController().apply { this.player = player; showsPlaybackControls = target == null || target.host } },
         modifier = Modifier.fillMaxWidth().aspectRatio(16 / 9f))
     DisposableEffect(player) { onDispose { player.pause(); player.replaceCurrentItemWithPlayerItem(null) } }
     LaunchedEffect(player) {
@@ -38,13 +39,14 @@ internal actual fun NativePlayer(
             sync?.let { goal ->
                 if (duration.isFinite() && duration > 0 && elapsed.isFinite()) {
                     val position = goal.seconds.coerceIn(0, duration.toInt())
-                    if (kotlin.math.abs(elapsed - position) > 2.5) player.seekToTime(CMTimeMake(position.toLong(), 1))
+                    if (kotlin.math.abs(elapsed - position) > (if (goal.host) .75 else 2.5)) player.seekToTime(CMTimeMake(position.toLong(), 1))
                     if (goal.playing && player.rate == 0f && position < duration.toInt()) player.play()
                     if (!goal.playing && player.rate != 0f) player.pause()
                 }
             }
-            if (duration.isFinite() && duration > 0 && elapsed > 0) {
-                progress(Playback(elapsed.toInt(), duration.toInt(), elapsed >= duration - 0.1))
+            if (duration.isFinite() && duration > 0 && elapsed.isFinite() && elapsed >= 0) {
+                val done = elapsed >= duration - 0.1
+                report(Playback(elapsed.toInt(), duration.toInt(), done, !done && player.timeControlStatus == AVPlayerTimeControlStatusPlaying))
             }
         }
     }

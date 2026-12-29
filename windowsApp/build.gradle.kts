@@ -31,8 +31,8 @@ compose.desktop {
             packageVersion = "1.0.0"
             vendor = "Kwanwoo"
             modules(
-                "java.instrument", "java.management", "java.scripting", "jdk.charsets", "jdk.crypto.ec",
-                "jdk.jfr", "jdk.jsobject", "jdk.unsupported", "jdk.unsupported.desktop", "jdk.zipfs",
+                "java.instrument", "java.management", "java.net.http", "java.scripting", "jdk.charsets", "jdk.crypto.ec",
+                "jdk.jfr", "jdk.jsobject", "jdk.unsupported", "jdk.unsupported.desktop", "jdk.xml.dom", "jdk.zipfs",
             )
             windows {
                 iconFile.set(project.file("KwanwooApp.ico"))

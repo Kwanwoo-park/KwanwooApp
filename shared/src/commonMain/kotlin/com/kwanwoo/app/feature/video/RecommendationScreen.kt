@@ -6,19 +6,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.studio
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.core.network.ActionToken
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.network.safeHttpLink
-import com.kwanwoo.app.feature.studio.studio
 import com.kwanwoo.app.feature.studio.VideoTools
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
 import kotlinx.serialization.json.*
 
 @Composable
@@ -57,20 +58,20 @@ internal fun RecommendationScreen(
                             Tile(movie.label) {
                                 val playing = movie.id == result.selected?.id
                                 val cover = (movie.thumbnail ?: movie.link?.thumbnail)?.let(::safeHttpLink)
-                                if (!playing || movie.link?.provider != "동영상 파일") cover?.let {
+                                if (!playing) cover?.let {
                                     AsyncImage(it, "영상 미리보기", Modifier.fillMaxWidth().aspectRatio(16 / 9f),
                                         contentScale = ContentScale.Crop)
                                 }
                                 Text(listOfNotNull(movie.category, movie.link?.provider,
                                     movie.durationSeconds?.let { "${it / 60}분 ${it % 60}초" }, "조회 ${movie.viewCount}회").joinToString(" · "))
-                                if (playing) MoviePlayer(api, movie, token, seconds, external, unauthorized)
+                                if (playing) MoviePlayer(api, movie, token, startAt, external, unauthorized)
                                 if (admin) Strip {
                                     Action("수정 · 삭제") { edit = movie }
                                     Action("미리보기", movie.link != null) { preview(movie.id) }
                                 }
                                 else Strip {
                                     val marked = movie.id in result.savedIds
-                                    if (!playing) Action("자세히 보기", movie.link != null) { seconds = 0; id = movie.id }
+                                    if (!playing) Action("자세히 보기", movie.link != null) { startAt = null; id = movie.id }
                                     Action(if (marked) "저장 취소" else "나중에 보기", !panel.busy) {
                                         panel.submit(if (marked) "저장을 취소했습니다." else "저장했습니다.",
                                             { if (saved && marked) id = null }) { videoAction(movie.id, token, !marked) }
@@ -92,8 +93,27 @@ internal fun RecommendationScreen(
 }
 
 @Composable
-private fun MoviePlayer(api: KwanwooApi, movie: Movie, token: ActionToken, at: Int, external: (String) -> Unit,
+private fun MoviePlayer(api: KwanwooApi, movie: Movie, token: ActionToken, requested: Int?, external: (String) -> Unit,
                         unauthorized: () -> Unit) {
+    var position by remember(movie.id, requested) { mutableStateOf(requested) }
+    var loadError by remember(movie.id, requested) { mutableStateOf<String?>(null) }
+    var retry by remember(movie.id, requested) { mutableIntStateOf(0) }
+    LaunchedEffect(movie.id, requested, retry) {
+        if (requested != null) return@LaunchedEffect
+        position = try {
+            if (!api.supports(MobileFeature.STUDIO)) 0
+            else resumePosition(api.studio("/videos?ids=${movie.id}").jsonArray.firstOrNull()?.jsonObject)
+        } catch (e: Exception) {
+            loadError = e.requestError("시청 위치를 불러오지 못했습니다.", unauthorized)
+            null
+        }
+    }
+    loadError?.let { error ->
+        FeatureError(error) { loadError = null; retry++ }
+        TextButton({ loadError = null; position = 0 }) { Text("처음부터 재생") }
+        return
+    }
+    val at = position ?: run { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
     val link = movie.link
     val url = link?.playback(at)
     if (url == null) { FeatureError("재생 주소를 확인할 수 없습니다."); return }
@@ -101,24 +121,38 @@ private fun MoviePlayer(api: KwanwooApi, movie: Movie, token: ActionToken, at: I
     var failed by remember { mutableStateOf(false) }
     var start by remember(at) { mutableIntStateOf(at) }
     var restart by remember { mutableIntStateOf(0) }
-    val native = link.provider == "동영상 파일" && !failed
-    if (!native) {
-        Button({ external(url) }) {
-            Text((if (failed) "다른 플레이어로 열기" else "${link.provider}에서 재생") + if (at > 0) " · ${at}초부터" else "")
+    val watch = remember(movie.id) { WatchProgress() }
+    val flush = remember(movie.id) { Channel<Unit>(Channel.CONFLATED) }
+    fun report(value: Playback) {
+        if (!value.playing && !value.finished && progress == null) return
+        val previous = progress
+        watch.update(value)
+        progress = value
+        if (!value.playing && previous != value) flush.trySend(Unit)
+    }
+    val integrated = !failed
+    if (!integrated) {
+        Text("외부에서 재생하면 조회수와 시청 위치가 자동으로 기록되지 않습니다.", style = MaterialTheme.typography.bodySmall)
+        val resume = progress?.elapsed ?: start
+        Button({ link.playback(resume)?.let(external) }) {
+            Text("다른 플레이어로 열기" + if (resume > 0 && link.provider != "동영상 파일") " · ${resume}초부터" else "")
         }
     } else key(restart) {
-        NativePlayer(url, start, { progress = it }, { failed = true })
+        if (link.provider == "동영상 파일") NativePlayer(url, start, ::report, { failed = true })
+        else EmbeddedPlayer(link, start, ::report, { failed = true })
     }
     if (MobileFeature.STUDIO.key in api.serverFeatures.collectAsState().value) {
         val tools = rememberPanel(api, unauthorized)
         var expanded by remember { mutableStateOf(false) }
         Action(if (expanded) "접기" else "장면 기록 · 공유", !tools.busy) { expanded = !expanded }
         if (expanded) {
-            if (!native) Text("외부 플레이어의 재생 시점은 직접 입력해 주세요.", style = MaterialTheme.typography.bodySmall)
+            if (!integrated) Text("외부 플레이어의 재생 시점은 직접 입력해 주세요.", style = MaterialTheme.typography.bodySmall)
             val duration = movie.durationSeconds ?: progress?.duration?.takeIf { it > 0 }
-            tools.VideoTools(movie.id.toLong(), duration, { progress?.elapsed ?: start }, native) { position ->
-                if (native) {
+            tools.VideoTools(movie.id.toLong(), duration, { progress?.elapsed ?: start }, integrated) { position ->
+                if (integrated) {
                     start = position
+                    watch.interrupt()
+                    flush.trySend(Unit)
                     progress = null
                     restart++
                 } else link.playback(position)?.let(external)
@@ -133,27 +167,64 @@ private fun MoviePlayer(api: KwanwooApi, movie: Movie, token: ActionToken, at: I
             counted = true
         } catch (e: Exception) { e.requestError("조회수를 반영하지 못했습니다.", unauthorized) }
     }
-    LaunchedEffect(progress?.finished, progress != null, restart) {
-        if (progress == null || !api.supports(MobileFeature.STUDIO)) return@LaunchedEffect
-        var last = start
-        while (true) {
-            if (progress?.finished != true) delay(5000)
-            val current = progress ?: break
-            if (last == current.elapsed && !current.finished) continue
+    LaunchedEffect(watch) {
+        if (!api.supports(MobileFeature.STUDIO)) return@LaunchedEffect
+        suspend fun save() {
+            val current = watch.pending ?: return
+            val seconds = watch.seconds
             try {
                 api.studio("/videos/${movie.id}/progress", "PUT", buildJsonObject {
                     put("elapsed", current.elapsed); put("duration", current.duration)
-                    put("watched", (current.elapsed - last).coerceIn(0, 5)); put("finished", current.finished)
+                    put("watched", seconds); put("finished", current.finished)
                 })
+                watch.saved(current, seconds)
             } catch (e: Exception) { e.requestError("시청 위치를 저장하지 못했습니다.", unauthorized) }
-            last = current.elapsed
-            if (current.finished) break
+        }
+        try {
+            while (true) {
+                withTimeoutOrNull(5000) { flush.receive() }
+                // Serialize writes so a slow request cannot overwrite a newer pause or seek.
+                withContext(NonCancellable) { withTimeoutOrNull(3000) { save() } }
+            }
+        } finally {
+            withContext(NonCancellable) { withTimeoutOrNull(1500) { save() } }
         }
     }
 }
 
-internal data class Playback(val elapsed: Int, val duration: Int, val finished: Boolean)
-internal data class PlaybackTarget(val seconds: Int, val playing: Boolean)
+internal fun resumePosition(card: JsonObject?): Int {
+    if (card == null || card["finished"]?.jsonPrimitive?.booleanOrNull == true) return 0
+    val elapsed = card["elapsed"]?.jsonPrimitive?.intOrNull ?: return 0
+    val total = card["total"]?.jsonPrimitive?.intOrNull ?: 0
+    return elapsed.takeIf { it in 1..3_599_999 && (total <= 0 || it < total) } ?: 0
+}
+
+internal data class Playback(val elapsed: Int, val duration: Int, val finished: Boolean, val playing: Boolean = !finished)
+internal data class PlaybackTarget(val seconds: Int, val playing: Boolean, val host: Boolean = false)
+
+// Count observed playing time, independent of seeks and playback speed. Cap gaps after suspension.
+internal class WatchProgress {
+    private val origin = TimeSource.Monotonic.markNow()
+    private var playingSince: Long? = null
+    private var millis = 0L
+    private var latest: Playback? = null
+    private var acknowledged: Playback? = null
+    val seconds get() = (millis / 1000).coerceAtMost(60).toInt()
+    val pending get() = latest?.takeIf { it != acknowledged || seconds > 0 }
+
+    fun update(sample: Playback, now: Long = origin.elapsedNow().inWholeMilliseconds) {
+        playingSince?.let { millis += (now - it).coerceIn(0L, 1500L) }
+        playingSince = now.takeIf { sample.playing }
+        latest = sample
+    }
+
+    fun interrupt() { playingSince = null }
+
+    fun saved(sample: Playback, sent: Int) {
+        acknowledged = sample
+        millis -= sent * 1000L
+    }
+}
 @Composable internal expect fun NativePlayer(
     url: String, at: Int, progress: (Playback) -> Unit, failed: () -> Unit, target: PlaybackTarget? = null,
     previewDuration: ((Int) -> Unit)? = null,
@@ -182,8 +253,11 @@ private fun DraftPreview(movie: Movie, external: (String) -> Unit, detected: (In
             link.provider == "동영상 파일" && !failed -> key(url) {
                 NativePlayer(url, 0, {}, { failed = true }, previewDuration = detected)
             }
+            !failed -> key(url) {
+                EmbeddedPlayer(link, 0, {}, { failed = true }, previewDuration = detected)
+            }
             else -> {
-                Text("외부 플레이어를 사용하는 영상은 재생 시간을 직접 입력해 주세요.")
+                Text("재생 시간을 자동으로 확인할 수 없습니다. 직접 입력해 주세요.")
                 Action(if (failed) "다른 플레이어로 열기" else "${link.provider}에서 열기") { external(url) }
             }
         }

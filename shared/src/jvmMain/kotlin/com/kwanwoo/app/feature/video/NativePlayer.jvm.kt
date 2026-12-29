@@ -45,7 +45,7 @@ internal actual fun NativePlayer(
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var error by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
-    var position by remember { mutableStateOf(Playback(0, 0, false)) }
+    var position by remember { mutableStateOf(Playback(0, 0, false, false)) }
     if (error) LaunchedEffect(Unit) { failed() }
 
     DisposableEffect(panel) {
@@ -93,16 +93,16 @@ internal actual fun NativePlayer(
                 val time = engine.currentTime.toSeconds()
                 sync?.let { goal ->
                     val seconds = goal.seconds.coerceIn(0, duration)
-                    if (abs(time - seconds) > 2.5) engine.seek(Duration.seconds(seconds.toDouble()))
+                    if (abs(time - seconds) > (if (goal.host) .75 else 2.5)) engine.seek(Duration.seconds(seconds.toDouble()))
                     if (goal.playing && seconds < duration) engine.play() else engine.pause()
                 }
                 playing = engine.status == MediaPlayer.Status.PLAYING
-                if (playing || !position.finished) position = Playback(time.toInt(), duration, false)
+                if (playing || !position.finished || time < duration - 1) position = Playback(time.toInt(), duration, false, playing)
             }
         }
     }
     SwingPanel(factory = { panel }, modifier = Modifier.fillMaxWidth().aspectRatio(16 / 9f))
-    if (target == null) Row(verticalAlignment = Alignment.CenterVertically) {
+    if (target == null || target.host) Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = {
             Platform.runLater {
                 player?.let { engine ->
