@@ -45,10 +45,10 @@ import com.kwanwoo.app.design.FeatureItems
 import com.kwanwoo.app.design.FeaturePage
 import com.kwanwoo.app.design.FeaturePager
 import com.kwanwoo.app.design.FeaturePagerState
+import com.kwanwoo.app.feature.auth.EmailCodeField
+import com.kwanwoo.app.feature.auth.SendCodeButton
 import com.kwanwoo.app.feature.auth.VerificationWindow
-import com.kwanwoo.app.feature.auth.countdownSeconds
 import com.kwanwoo.app.feature.auth.rememberVerificationSteps
-import com.kwanwoo.app.feature.auth.verificationTime
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
 
@@ -327,8 +327,6 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
     val normalizedEmail = email.trim()
     val validEmail = isValidAppealEmail(normalizedEmail)
     val proof = token
-    val codeSeconds = countdownSeconds(codeWindow)
-    val resendSeconds = countdownSeconds(resendWindow)
     FeaturePage("계정 차단 이의제기", { if (!steps.busy) onBack() }) {
         FeatureForm {
             Text("차단된 계정의 가입 이메일을 인증하면 내 상소 내역을 확인하거나 새 이의제기를 제출할 수 있습니다.")
@@ -347,7 +345,7 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (normalizedEmail.isNotEmpty() && !validEmail) FeatureError("이메일 형식을 확인해 주세요")
-                TextButton(enabled = !steps.busy && validEmail && resendSeconds == 0L, onClick = {
+                SendCodeButton(resendWindow, enabled = !steps.busy && validEmail) {
                     steps.submit("인증번호를 보내지 못했습니다") {
                         val result = guest.sendCode(normalizedEmail)
                         code = ""
@@ -355,19 +353,17 @@ internal fun GuestAppealScreen(api: KwanwooApi, onBack: () -> Unit) {
                         resendWindow = VerificationWindow(60)
                         steps.notice = result.message ?: "차단된 계정의 이메일이라면 인증번호가 발송됩니다"
                     }
-                }) { Text(if (resendSeconds > 0) "${resendSeconds}초 후 다시 받기" else "인증번호 보내기") }
-                if (codeWindow != null) {
-                    Text(if (codeSeconds > 0) "남은 시간 ${verificationTime(codeSeconds)}" else "인증번호가 만료되었습니다")
-                    FeatureField(code, { code = it.filter { character -> character in '0'..'9' } }, "인증번호 6자리", 6,
-                        !steps.busy && codeSeconds > 0, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    TextButton(enabled = !steps.busy && validEmail && codeSeconds > 0 && code.length == 6, onClick = {
-                        steps.submit("이메일 인증에 실패했습니다") {
-                            val verification = guest.verify(normalizedEmail, code)
-                            history = verification.appeals
-                            token = verification.verificationToken
-                            steps.notice = verification.message ?: "이메일 인증을 완료했습니다"
-                        }
-                    }) { Text("이메일 인증") }
+                }
+                EmailCodeField(
+                    codeWindow, code, { code = it }, enabled = !steps.busy,
+                    confirmLabel = "이메일 인증", validEmail = validEmail,
+                ) {
+                    steps.submit("이메일 인증에 실패했습니다") {
+                        val verification = guest.verify(normalizedEmail, code)
+                        history = verification.appeals
+                        token = verification.verificationToken
+                        steps.notice = verification.message ?: "이메일 인증을 완료했습니다"
+                    }
                 }
             } else {
                 FeatureField(title, { title = it }, "제목", 100, !steps.busy)

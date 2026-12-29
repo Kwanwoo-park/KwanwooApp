@@ -11,7 +11,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.network.absoluteServerUrl
 import com.kwanwoo.app.core.storage.PhotoAttachment
@@ -39,10 +37,12 @@ import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.design.FeatureForm
 import com.kwanwoo.app.design.FeaturePage
+import com.kwanwoo.app.feature.auth.EmailCodeField
+import com.kwanwoo.app.feature.auth.PasswordField
+import com.kwanwoo.app.feature.auth.SendCodeButton
 import com.kwanwoo.app.feature.auth.VerificationWindow
 import com.kwanwoo.app.feature.auth.countdownSeconds
 import com.kwanwoo.app.feature.auth.rememberVerificationSteps
-import com.kwanwoo.app.feature.auth.verificationTime
 import com.kwanwoo.app.feature.todo.TodoDatePicker
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.launch
@@ -69,8 +69,6 @@ internal fun PasswordScreen(
     var proof by remember { mutableStateOf<String?>(null) }
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
-    val codeSeconds = countdownSeconds(codeWindow)
-    val cooldown = countdownSeconds(resendWindow)
     val verified = countdownSeconds(verifiedWindow) > 0
     val normalizedEmail = email.trim()
 
@@ -95,7 +93,7 @@ internal fun PasswordScreen(
                 else FeatureField(email, { email = it }, "가입 이메일", 254, !steps.busy && codeWindow == null && !verified,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                 if (!verified) {
-                    TextButton(enabled = !steps.busy && '@' in normalizedEmail && cooldown == 0L, onClick = {
+                    SendCodeButton(resendWindow, enabled = !steps.busy && '@' in normalizedEmail) {
                         steps.submit("인증번호를 보내지 못했습니다") {
                             val sent = if (member == null) recovery.send(normalizedEmail)
                             else {
@@ -107,46 +105,36 @@ internal fun PasswordScreen(
                             resendWindow = VerificationWindow(sent.resendAfterSeconds)
                             steps.notice = "인증번호를 이메일로 보냈습니다"
                         }
-                    }) { Text(if (cooldown > 0) "${cooldown}초 후 다시 받기" else "인증번호 보내기") }
-                    if (codeWindow != null) {
-                        Text(if (codeSeconds > 0) "남은 시간 ${verificationTime(codeSeconds)}" else "인증번호가 만료되었습니다")
-                        FeatureField(code, { code = it.filter { digit -> digit in '0'..'9' } }, "인증번호 6자리", 6, !steps.busy && codeSeconds > 0,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        TextButton(enabled = !steps.busy && codeSeconds > 0 && code.length == 6, onClick = {
-                            steps.submit("이메일 인증에 실패했습니다") {
-                                val expiry = if (member == null) {
-                                    val result = recovery.verify(normalizedEmail, code)
-                                    proof = checkNotNull(result.verificationToken)
-                                    result.expiresInSeconds
-                                } else {
-                                    api.verifyPasswordCode(code)
-                                    300L
-                                }
-                                verifiedWindow = VerificationWindow(expiry)
-                                codeWindow = null
-                                code = ""
-                                steps.notice = "이메일 인증을 완료했습니다"
-                            }
-                        }) { Text("인증 확인") }
-                        if (member == null) TextButton(enabled = !steps.busy, onClick = {
-                            codeWindow = null
-                            resendWindow = null
-                            code = ""
-                            steps.error = null
-                            steps.notice = null
-                        }) { Text("이메일 다시 입력") }
                     }
+                    EmailCodeField(
+                        codeWindow, code, { code = it }, enabled = !steps.busy,
+                        confirmLabel = "인증 확인",
+                    ) {
+                        steps.submit("이메일 인증에 실패했습니다") {
+                            val expiry = if (member == null) {
+                                val result = recovery.verify(normalizedEmail, code)
+                                proof = checkNotNull(result.verificationToken)
+                                result.expiresInSeconds
+                            } else {
+                                api.verifyPasswordCode(code)
+                                300L
+                            }
+                            verifiedWindow = VerificationWindow(expiry)
+                            codeWindow = null
+                            code = ""
+                            steps.notice = "이메일 인증을 완료했습니다"
+                        }
+                    }
+                    if (member == null && codeWindow != null) TextButton(enabled = !steps.busy, onClick = {
+                        codeWindow = null
+                        resendWindow = null
+                        code = ""
+                        steps.error = null
+                        steps.notice = null
+                    }) { Text("이메일 다시 입력") }
                 } else {
-                    OutlinedTextField(
-                        password, { password = it }, label = { Text("새 비밀번호") }, modifier = Modifier.fillMaxWidth(),
-                        enabled = !steps.busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    )
-                    OutlinedTextField(
-                        confirmation, { confirmation = it }, label = { Text("새 비밀번호 확인") }, modifier = Modifier.fillMaxWidth(),
-                        enabled = !steps.busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    )
+                    PasswordField(password, "새 비밀번호", !steps.busy) { password = it }
+                    PasswordField(confirmation, "새 비밀번호 확인", !steps.busy) { confirmation = it }
                     if (confirmation.isNotEmpty() && password != confirmation) FeatureError("비밀번호가 일치하지 않습니다")
                     Button(enabled = !steps.busy && password.isNotBlank() && password == confirmation, onClick = {
                         steps.submit("비밀번호를 변경하지 못했습니다") {

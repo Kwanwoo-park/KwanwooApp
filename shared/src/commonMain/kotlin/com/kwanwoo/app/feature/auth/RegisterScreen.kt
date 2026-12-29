@@ -7,13 +7,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.kwanwoo.app.core.network.ApiException
 import io.ktor.client.call.body
 import io.ktor.client.request.setBody
@@ -82,13 +78,8 @@ internal fun RegisterScreen(api: KwanwooApi, back: () -> Unit) {
                     var phone by remember { mutableStateOf("") }
                     var birth by remember { mutableStateOf("") }
                     FeatureField(name, { name = it }, "이름", 100, !panel.busy)
-                    @Composable fun Password(value: String, label: String, edit: (String) -> Unit) {
-                        OutlinedTextField(value, edit, Modifier.fillMaxWidth(), enabled = !panel.busy, label = { Text(label) },
-                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    }
-                    Password(password, "비밀번호") { password = it }
-                    Password(check, "비밀번호 확인") { check = it }
+                    PasswordField(password, "비밀번호", !panel.busy) { password = it }
+                    PasswordField(check, "비밀번호 확인", !panel.busy) { check = it }
                     if (check.isNotEmpty() && check != password) FeatureError("비밀번호가 일치하지 않습니다.")
                     FeatureField(phone, { phone = it }, "휴대전화 번호", 13, !panel.busy,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
