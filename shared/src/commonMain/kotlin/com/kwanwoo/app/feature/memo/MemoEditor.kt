@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -28,7 +27,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import com.kwanwoo.app.feature.studio.BlockHistory
 import com.kwanwoo.app.feature.studio.BlockTools
-import com.kwanwoo.app.feature.studio.ConfirmAction
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,7 +44,8 @@ import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.storage.IncomingShare
 import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.design.AppHeader
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.BackHeader
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.PreferenceSwitch
 import com.kwanwoo.app.feature.account.groupedDigits
@@ -66,12 +65,13 @@ internal fun MemoEditor(
     share: IncomingShare? = null,
     local: MemoDraft? = null,
     toPost: ((String) -> Unit)? = null,
+    initialColor: MemoColor = MemoColor.LAVENDER,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val store = rememberDraftStore()
-    val editor = remember(api, memberId, initial?.id, share?.id, store, local) {
-        MemoEditorState(api, initial, share, local ?: MemoDraft(store, memberId, initial?.id, share?.id), onUnauthorized)
+    val editor = remember(api, memberId, initial?.id, share?.id, store, local, initialColor) {
+        MemoEditorState(api, initial, share, local ?: MemoDraft(store, memberId, initial?.id, share?.id), initialColor, onUnauthorized)
     }
     if (editor.hasRecovery) {
         RecoveryDialog(editor, onBack)
@@ -140,11 +140,10 @@ internal fun MemoEditor(
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        AppHeader(
+        BackHeader(
             title = if (editor.saved == null) "새 메모" else "메모",
-            leading = {
-                IconButton(enabled = !editor.writing, onClick = ::closeEditor) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") }
-            },
+            onBack = ::closeEditor,
+            backEnabled = !editor.writing,
             trailing = {
                 if (editor.saved != null) IconButton(enabled = !editor.writing && !editor.conflict, onClick = { editor.showDialog(MemoDialog.DELETE) }) {
                     Icon(Icons.Outlined.DeleteOutline, "메모 삭제")
@@ -204,7 +203,7 @@ internal fun MemoEditor(
                     }
                 }
                 if (toPost != null && selected.isNotBlank()) {
-                    ConfirmAction("선택한 부분을 게시글로", "선택한 문장만 게시글 작성 화면에 가져갈까요?",
+                    ConfirmButton("선택한 부분을 게시글로", "선택한 문장만 게시글 작성 화면에 가져갈까요?",
                         selected.length <= 8000) { toPost(selected) }
                 }
             }

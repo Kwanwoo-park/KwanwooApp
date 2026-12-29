@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -44,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.design.AppHeader
+import com.kwanwoo.app.design.BackHeader
 import com.kwanwoo.app.design.LocalDarkTheme
 import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.ui.SystemBackHandler
@@ -71,7 +70,8 @@ internal fun MemoScreen(api: KwanwooApi, memberId: Long, onBack: () -> Unit, onU
 
     var local by remember { mutableStateOf<MemoDraft?>(null) }
     if (editorOpen) {
-        MemoEditor(api, selectedMemo, memberId, onUnauthorized, local = local, toPost = toPost) {
+        MemoEditor(api, selectedMemo, memberId, onUnauthorized, local = local, toPost = toPost,
+            initialColor = color ?: MemoColor.LAVENDER) {
             local = null
             editorOpen = false
             selectedMemo = null
@@ -129,9 +129,9 @@ internal fun MemoScreen(api: KwanwooApi, memberId: Long, onBack: () -> Unit, onU
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        AppHeader(
+        BackHeader(
             title = "개인 메모",
-            leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
+            onBack = onBack,
             trailing = {
                 IconButton(enabled = !loading && !opening, onClick = { page = 0; refresh++ }) {
                     Icon(Icons.Outlined.Refresh, "메모 목록 새로고침")

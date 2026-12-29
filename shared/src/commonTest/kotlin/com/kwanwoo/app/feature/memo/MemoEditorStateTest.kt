@@ -32,6 +32,17 @@ class MemoEditorStateTest {
         assertEquals(0L, timer.delayMillis(input.copy(foreground = false), 5_600))
     }
 
+    @Test
+    fun colorFilterOnlySetsTheStartingColorForNewMemos() {
+        MockEngine { error("Unexpected request") }.use { engine ->
+            val api = engine.testApi()
+            val fresh = MemoEditorState(api, null, null, initialColor = MemoColor.ROSE) {}
+            assertEquals(MemoColor.ROSE, fresh.fields.color)
+            assertFalse(fresh.dirty)
+            assertEquals(initial.color, MemoEditorState(api, initial, null, initialColor = MemoColor.ROSE) {}.fields.color)
+        }
+    }
+
     private val initial = RemoteMemo(7, "제목", "내용", MemoColor.MINT, false, version = 4)
 
     @Test

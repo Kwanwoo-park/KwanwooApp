@@ -40,6 +40,7 @@ internal class MemoEditorState(
     initial: RemoteMemo?,
     private val share: IncomingShare?,
     private val draft: MemoDraft? = null,
+    initialColor: MemoColor = MemoColor.LAVENDER,
     private val onUnauthorized: () -> Unit,
 ) {
     private var creationKey = share?.id ?: Uuid.random().toString()
@@ -52,7 +53,7 @@ internal class MemoEditorState(
     private var unconfirmedSave by mutableStateOf<MemoSave?>(null)
     var saved by mutableStateOf(initial)
         private set
-    var fields by mutableStateOf(initial?.fields() ?: MemoFields(body = TextFieldState(share?.payload?.text.orEmpty())))
+    var fields by mutableStateOf(initial?.fields() ?: MemoFields(body = TextFieldState(share?.payload?.text.orEmpty()), color = initialColor))
     var writing by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
