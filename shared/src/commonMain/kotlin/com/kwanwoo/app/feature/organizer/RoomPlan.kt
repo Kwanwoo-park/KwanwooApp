@@ -5,13 +5,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.time.serviceDay
+import com.kwanwoo.app.core.time.shortDate
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
-import com.kwanwoo.app.feature.studio.serviceDay
-import com.kwanwoo.app.feature.studio.shortDate
 import com.kwanwoo.app.feature.chat.RoomPreference
 import com.kwanwoo.app.feature.todo.TodoDatePicker
 import io.ktor.client.call.body
@@ -78,7 +75,7 @@ private fun RemotePanel.Plan(room: RoomPreference, today: String, changed: () ->
             }
         }
         Text("채팅방 자체가 음소거된 경우 알림이 오지 않습니다.", style = MaterialTheme.typography.bodySmall)
-        Action("옥상 초대 보내기", !busy) { submit("초대를 보냈습니다.") { organize("$path/invite") } }
+        ConfirmButton("옥상 초대 보내기", "이 채팅방에 옥상 놀이터 초대장을 보낼까요?", !busy) { submit("초대를 보냈습니다.") { organize("$path/invite") } }
     }
     Tile("예약 메시지") {
         var text by remember { mutableStateOf("") }

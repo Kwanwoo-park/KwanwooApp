@@ -2,15 +2,16 @@ package com.kwanwoo.app.feature.roof
 
 import androidx.compose.runtime.*
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.obj
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.feature.studio.*
 import io.ktor.websocket.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.*
-
-internal fun JsonObject.obj(key: String) = this[key] as? JsonObject ?: JsonObject(emptyMap())
-internal fun JsonObject.number(key: String) = str(key).toFloatOrNull() ?: 0f
 
 internal enum class RoofTab(val title: String) {
     CHAT("대화"), CLOSET("옷장"), DUEL("배틀"), WATCH("관전"), CINEMA("상영회"), CLUB("공동 정원 · 집중"), RECORDS("성장 기록")
@@ -48,8 +49,8 @@ internal class RoofRoom(watch: Boolean) {
     private var revision = -1L
     private var outbound: Channel<JsonObject>? = null
 
-    fun joinVoice() {
-        if (self.isNotBlank() && voice == null) voice = RoofVoice(this, ++round)
+    fun joinVoice(listenOnly: Boolean = false) {
+        if (self.isNotBlank() && voice == null) voice = RoofVoice(this, ++round, listenOnly)
     }
 
     fun emit(packet: JsonObject): Boolean {
@@ -78,6 +79,14 @@ internal class RoofRoom(watch: Boolean) {
 
     fun challenge(id: String) {
         if (canChallenge(id)) send("battle") { put("action", "challenge"); put("to", id) }
+    }
+
+    fun answerInvitation(id: String, accept: Boolean) {
+        if (battle?.str("id") != id || battle?.str("phase") != "incoming") return
+        send("battle") {
+            put("id", id)
+            put("action", if (accept) "accept" else "decline")
+        }
     }
 
     private fun append(batch: List<JsonObject>) {
@@ -138,7 +147,17 @@ internal class RoofRoom(watch: Boolean) {
                 progress = data
                 if (type == "presetSaved") message = "옷차림을 보관했습니다."
             }
-            "battle" -> { battle = data; tab = RoofTab.DUEL }
+            "battle" -> {
+                val invite = battle?.takeIf { it.str("phase") == "incoming" && it.str("id") == data.str("id") }
+                val phase = data.str("phase")
+                // Leaving Cinema stops playback for everyone when this member hosts.
+                if (tab == RoofTab.CINEMA && phase == "finished" && invite != null) {
+                    battle = null
+                } else {
+                    battle = data
+                    if (tab != RoofTab.CINEMA || (phase == "playing" && invite != null)) tab = RoofTab.DUEL
+                }
+            }
             "voiceSignal", "voiceRetry", "voiceError" -> voice?.signal(type, data)
             "error", "battleError", "progressError" -> {
                 if (type == "error") sending = null

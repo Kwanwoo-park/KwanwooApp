@@ -1,6 +1,8 @@
 package com.kwanwoo.app.feature.roof
 
-import com.kwanwoo.app.feature.studio.*
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
 import kotlinx.serialization.json.*
 import kotlin.test.*
 import kotlinx.io.buffered
@@ -29,6 +31,19 @@ class RoofRoomTest {
         assertNull(room.battle)
         assertTrue(room.before.isEmpty())
         assertTrue(room.lines.isEmpty())
+    }
+
+    @Test fun cinemaStaysOpenUntilAnInvitationBecomesAnActiveBattle() {
+        val room = RoofRoom(false).apply { tab = RoofTab.CINEMA }
+        room.packet("battle", """{"phase":"incoming","id":"first"}""")
+        assertEquals(RoofTab.CINEMA, room.tab)
+        assertEquals("first", room.battle?.str("id"))
+        room.packet("battle", """{"phase":"finished","id":"first","result":"cancelled"}""")
+        assertEquals(RoofTab.CINEMA, room.tab)
+        assertNull(room.battle)
+        room.packet("battle", """{"phase":"incoming","id":"next"}""")
+        room.packet("battle", """{"phase":"playing","id":"next"}""")
+        assertEquals(RoofTab.DUEL, room.tab)
     }
 
     @Test fun socketCommandsUseTopLevelFieldsAndEnrollmentChangesOnRejoin() {

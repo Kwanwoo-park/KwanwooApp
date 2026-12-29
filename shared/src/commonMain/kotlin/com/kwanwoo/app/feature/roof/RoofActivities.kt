@@ -5,13 +5,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.number
+import com.kwanwoo.app.core.network.obj
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.shortDate
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.studio
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
-import com.kwanwoo.app.feature.studio.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
@@ -190,7 +194,7 @@ internal fun Gathering(api: KwanwooApi, unauthorized: () -> Unit) {
                     Text("$who · ${it.str("until").shortDate()}까지")
                 }
                 if (members.any { it.flag("mine") }) {
-                    ConfirmAction("집중 중단", "이번 집중 시간을 기록하지 않고 중단할까요?", !panel.busy) {
+                    ConfirmButton("집중 중단", "이번 집중 시간을 기록하지 않고 중단할까요?", !panel.busy) {
                         panel.submit("집중을 중단했습니다.") { studio("/focus", "DELETE") }
                     }
                 } else {

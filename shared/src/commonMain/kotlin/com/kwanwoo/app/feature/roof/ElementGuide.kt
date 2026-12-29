@@ -2,7 +2,12 @@ package com.kwanwoo.app.feature.roof
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import com.kwanwoo.app.feature.studio.*
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.obj
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 import kotlinx.serialization.json.JsonObject
 
 internal fun skillEffect(move: String, power: JsonObject): String {

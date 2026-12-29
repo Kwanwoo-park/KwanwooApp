@@ -1,10 +1,10 @@
 package com.kwanwoo.app.feature.roof
 
 import androidx.compose.runtime.*
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.feature.chat.*
-import com.kwanwoo.app.feature.studio.str
-import com.kwanwoo.app.feature.studio.num
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
@@ -16,7 +16,8 @@ internal fun validRoofDescription(sdp: String): Boolean {
 }
 
 internal class RoofVoice(
-    private val room: RoofRoom, private val round: Int, private val publish: (JsonObject) -> Boolean = room::emit,
+    private val room: RoofRoom, private val round: Int, private val requestedListenOnly: Boolean = false,
+    private val publish: (JsonObject) -> Boolean = room::emit,
 ) {
     private val address = "${room.self}.$round"
     private val join = roofPacket("voiceJoin") { put("round", round) }
@@ -30,6 +31,8 @@ internal class RoofVoice(
     private var announced = false
     var joined by mutableStateOf(false)
         private set
+    val listenOnly get() = requestedListenOnly || media?.listenOnly == true
+    val outputMedia get() = media?.takeIf { joined && !it.systemOutputOnly }
     var muted by mutableStateOf(false)
         private set
     var speaker by mutableStateOf(false)
@@ -41,7 +44,7 @@ internal class RoofVoice(
         scope = this
         media = engine
         try {
-            engine.prepare(false, false, api.callIceServers()) { event ->
+            engine.prepare(false, false, api.callIceServers(), requestedListenOnly) { event ->
                 launch {
                     if (room.voice !== this@RoofVoice) return@launch
                     when (event) {
@@ -50,7 +53,7 @@ internal class RoofVoice(
                         }
                         is CallEvent.Failure -> leave(event.message)
                         is CallEvent.Warning -> room.message = event.message
-                        is CallEvent.SystemMute -> muted = event.muted
+                        is CallEvent.SystemMute -> muted = listenOnly || event.muted
                         is CallEvent.Output -> speaker = event.speaker
                         else -> Unit
                     }
@@ -67,7 +70,15 @@ internal class RoofVoice(
         }
     }
 
-    fun mute() { muted = !muted; media?.microphone(!muted) }
+    fun mute() {
+        if (listenOnly) return
+        muted = !muted
+        media?.microphone(!muted)
+    }
+    fun selectOutput(id: String) {
+        if (outputMedia?.selectDevice(id) != true) room.message = "소리 출력 장치를 변경하지 못했습니다."
+    }
+
     fun output() {
         val desired = !speaker
         if (media?.speaker(desired) == true) speaker = desired

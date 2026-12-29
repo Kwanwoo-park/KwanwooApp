@@ -5,13 +5,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.obj
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.feature.chat.AudioDevicePicker
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
-import com.kwanwoo.app.feature.studio.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
@@ -42,7 +43,9 @@ internal fun RoofScreen(
     }
     if (!active) return
     LaunchedEffect(retry) { room.run(api, unauthorized) }
-    LaunchedEffect(room.battle?.str("id")) { if (room.battle != null) expanded = false }
+    LaunchedEffect(room.tab, room.battle?.str("id")) {
+        if (room.tab == RoofTab.DUEL && room.battle != null) expanded = false
+    }
     room.voice?.let { JoinVoice(it, api, unauthorized) }
     FeaturePage("옥상 놀이터", back, trailing = {
         if (room.self.isNotEmpty()) Text("${room.players.size} / ${room.capacity}명", Modifier.padding(end = 12.dp))
@@ -58,11 +61,22 @@ internal fun RoofScreen(
         val voice = room.voice
         Column(Modifier.padding(horizontal = 12.dp).weight(1f)) {
             Strip {
-                if (voice == null) Action("음성 참여", run = room::joinVoice)
-                else {
+                if (voice == null) {
+                    Action("음성 참여") { room.joinVoice() }
+                    Action("듣기만") { room.joinVoice(listenOnly = true) }
+                } else {
                     Action(if (voice.joined) "음성 나가기 · ${voice.connected.size}명 연결" else "참여 취소") { voice.leave() }
-                    Action(if (voice.muted) "마이크 켜기" else "음소거", voice.joined, voice::mute)
-                    Action(if (voice.speaker) "수화기" else "스피커", voice.joined, voice::output)
+                    if (voice.listenOnly) Text("듣기만")
+                    else Action(if (voice.muted) "마이크 켜기" else "음소거", voice.joined, voice::mute)
+                    voice.outputMedia?.let { media ->
+                        if (media.supportsSpeakerSwitch) {
+                            Action(if (voice.speaker) "수화기" else "스피커", voice.joined, voice::output)
+                        } else {
+                            var picker by remember(voice) { mutableStateOf(false) }
+                            Action("소리 출력") { picker = true }
+                            if (picker) AudioDevicePicker(media, true, voice::selectOutput) { picker = false }
+                        }
+                    }
                 }
                 Action(if (expanded) "지도 접기" else "지도 확대") { expanded = !expanded }
                 Action("단체 사진", !saving && (expanded || room.tab == RoofTab.CHAT)) {
@@ -79,6 +93,20 @@ internal fun RoofScreen(
             }
             if (room.message.isNotEmpty()) {
                 TextButton({ room.message = "" }) { Text(room.message + "  ×") }
+            }
+            if (room.tab == RoofTab.CINEMA) {
+                room.battle?.takeIf { it.str("phase") == "incoming" }?.let { invite ->
+                    val id = invite.str("id")
+                    key(id) {
+                        Strip {
+                            Text(invite.obj("rival").obj("avatar").str("name") + "님의 배틀 초대")
+                            ConfirmButton("수락", "상영회에서 나가 배틀을 시작할까요? 방장이면 모두의 상영이 종료됩니다.", true) {
+                                room.answerInvitation(id, accept = true)
+                            }
+                            Action("거절") { room.answerInvitation(id, accept = false) }
+                        }
+                    }
+                }
             }
             if (expanded || room.tab == RoofTab.CHAT) {
                 BoxWithConstraints(Modifier.fillMaxWidth().weight(if (expanded) 1f else .48f)) {
