@@ -6,6 +6,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import com.kwanwoo.app.core.network.encoded
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.serviceDay
+import com.kwanwoo.app.data.studio
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.data.KwanwooApi
 import kotlinx.serialization.json.*
@@ -139,16 +151,16 @@ private fun Studio.ChallengeDetails(route: FeatureRoute.Studio, path: String, de
             Text("나의 인증 " + history.size + " / " + c.num("days") + "일")
             LinearProgressIndicator(progress = { history.size.toFloat()/c.num("days").coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth())
             Text((if (ended) "최종 " else "현재 ") + streak.num("current") + "일 연속 · 최장 " + streak.num("longest") + "일 연속")
-        } else if (!ended) ConfirmAction("참여하기", "이름과 달성 일수, 오늘의 인증을 참여자들과 공유할까요?", !busy) {
+        } else if (!ended) ConfirmButton("참여하기", "이름과 달성 일수, 오늘의 인증을 참여자들과 공유할까요?", !busy) {
             change("$path/participation", data = buildJsonObject { put("join", true) })
         }
     }
     if ((c.flag("canClose") || c.flag("owner")) && !ended)
-        ConfirmAction("챌린지 종료", "기록을 남기고 모든 참여자의 인증을 종료할까요?", !busy) {
+        ConfirmButton("챌린지 종료", "기록을 남기고 모든 참여자의 인증을 종료할까요?", !busy) {
             change("$path/close")
         }
     if (c.flag("owner") && c.str("scope") == "LINK" && !ended)
-        ConfirmAction("초대 링크 재발급", "기존 링크와 게시글의 초대를 만료할까요? 참여 기록은 유지돼요.", !busy) {
+        ConfirmButton("초대 링크 재발급", "기존 링크와 게시글의 초대를 만료할까요? 참여 기록은 유지돼요.", !busy) {
             perform {
                 route.challengeKey = studio("$path/invite","PUT").jsonObject.str("code")
                 "새 초대 링크를 만들었어요."
@@ -190,6 +202,12 @@ private fun Studio.ChallengeDetails(route: FeatureRoute.Studio, path: String, de
             }
         }
     }
+    val leaders = detail.list("leaders").take(5)
+    if (shared && leaders.isNotEmpty()) Tile("인증 순위") {
+        leaders.forEachIndexed { index, leader ->
+            Text("${index + 1}위 · " + leader.str("name") + " · " + leader.num("count") + "회")
+        }
+    }
     if (shared) Tile((if (ended) "최종 결과 · " else "함께하는 사람 · ") + detail.num("peopleCount")) {
         people.forEach { p ->
             Text(p.str("name")+" · "+(if (ended) rate(p.num("count"))+" · " else "")+
@@ -205,7 +223,7 @@ private fun Studio.ChallengeDetails(route: FeatureRoute.Studio, path: String, de
             if (x.num("boardId") > 0) Action("게시글 열기") { source("/board/view?id="+x.str("boardId")) }
         }
     }
-    if (!c.flag("owner")) ConfirmAction("나가기", "참여자 목록에서 나갈까요?", !busy) {
+    if (!c.flag("owner")) ConfirmButton("나가기", "참여자 목록에서 나갈까요?", !busy) {
         change("$path/participation", data = buildJsonObject { put("join", false) }) { route.challengeKey = "" }
     }
 }
