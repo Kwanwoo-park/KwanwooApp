@@ -3,11 +3,14 @@ package com.kwanwoo.app.feature.admin
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.navigation.studyFeature
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.data.testApi
+import com.kwanwoo.app.feature.studio.AuditFilter
 import com.kwanwoo.app.feature.studio.callSummary
-import com.kwanwoo.app.feature.studio.num
-import com.kwanwoo.app.feature.studio.str
+import com.kwanwoo.app.feature.studio.matchingRoutes
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
@@ -17,6 +20,49 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class AdminCoverageTest {
+    @Test
+    fun liveSamplesRollOffAndRestartWithoutJoiningUnrelatedMeasurements() {
+        fun response(time: Long, since: Long?, vararg times: Long) = buildJsonObject {
+            put("sampledAt", time)
+            if (since != null) put("since", since)
+            putJsonArray("recentHistory") { times.forEach { addJsonObject { put("sampledAt", it) } } }
+        }
+        val first = response(61000L, null, 1000, 2000, 61000)
+        val next = mergeReadings(first, response(62000L, 61000, 62000))
+        assertEquals(listOf(2000L, 61000L, 62000L), next.list("recentHistory").map { it.num("sampledAt") })
+        val restarted = response(63000L, null, 63000)
+        assertEquals(restarted, mergeReadings(next, restarted))
+    }
+
+    @Test
+    fun adminQueriesKeepTheCursorScopedToTheSelectedFilters() {
+        val audit = AuditFilter(30, "failed", "37", "/posts")
+        assertNull(audit.error)
+        assertTrue(audit.request("time|1").contains("days=30&result=failed&actor=37&path=%2Fposts&cursor=time%7C1"))
+        assertNotNull(audit.copy(actor = "9223372036854775808").error)
+        assertNotNull(audit.copy(path = "/posts?private").error)
+        fun route(path: String, failed: Int, average: Double) = buildJsonObject {
+            put("route", path)
+            put("failed", failed)
+            put("averageMs", average)
+        }
+        val slow = route("GET /posts", 1, 34.8)
+        val fast = route("GET /memos", 2, 34.4)
+        val routes = listOf(fast, slow, route("POST /memos", 1, 45.0), route("GET /events", 0, 38.0))
+        assertEquals(listOf(slow, fast), matchingRoutes(routes, "get", "failed", "averageMs"))
+    }
+
+    @Test
+    fun previousBlocksStayOutOfActiveRowsAndOnlyPendingWordsCanBeSelected() {
+        val page = AdminPage(Json.parseToJsonElement("""{"previousBlocks":[{"ipAddress":"192.0.2.1"}],"list":[]}""").jsonObject, null)
+        assertTrue(page.summary.isEmpty() && page.rows.isEmpty())
+        assertEquals(1, page.data.list("previousBlocks").size)
+        fun word(state: String) = buildJsonObject { put("id", 1L); put("status", state) }
+        assertTrue(word("PROPOSAL").selectableWord())
+        assertTrue(word("EXAMINE").selectableWord())
+        assertFalse(word("APPROVAL").selectableWord())
+    }
+
     @Test
     fun securityLinksRequireAdminAndUseReadOnlyRoutes() {
         for ((link, section) in mapOf("/admin/recovery-codes" to Section.RECOVERY, "/admin/login-security" to Section.LOGIN_STATS)) {

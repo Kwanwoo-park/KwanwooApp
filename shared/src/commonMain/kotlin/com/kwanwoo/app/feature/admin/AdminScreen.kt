@@ -1,20 +1,19 @@
 package com.kwanwoo.app.feature.admin
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteMember
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
+import com.kwanwoo.app.feature.studio.Ops
+import com.kwanwoo.app.feature.studio.StudioPanel
 import com.kwanwoo.app.ui.*
-import com.kwanwoo.app.feature.studio.*
 import com.kwanwoo.app.feature.admin.Section.*
 import io.ktor.client.request.*
 import io.ktor.client.call.body
@@ -41,6 +40,15 @@ internal fun AdminScreen(
     val operations = remember(api) { StudioPanel(api, scope, unauthorized) }
     val available = !panel.busy && !operations.busy
     var confirm by remember { mutableStateOf<Confirmation?>(null) }
+    var statusRevision by remember { mutableIntStateOf(0) }
+    var autoRefresh by remember(section) { mutableStateOf(false) }
+    var openLog by remember(query) { mutableStateOf<Long?>(null) }
+    val interval = when (section) {
+        KAFKA, KAFKA_ACTIVITY, REDIS, CACHE_STATS, DEAD, OUTBOX -> 15
+        LOGS -> 10
+        else -> 0
+    }
+    val shouldRefresh = autoRefresh && interval > 0 && query.index == 0 && openLog == null && confirm == null && available
     fun go(next: AdminQuery) {
         if (!available) return
         route.query = next
@@ -48,7 +56,13 @@ internal fun AdminScreen(
         operations.message = ""
     }
     FeaturePage("관리자", back, trailing = {
-        TextButton(onClick = { if (section == OPS) operations.refresh() else panel.reload() }, enabled = available) {
+        TextButton(onClick = {
+            when (section) {
+                OPS -> operations.refresh()
+                STATUS -> statusRevision++
+                else -> panel.reload()
+            }
+        }, enabled = available) {
             Text("새로고침")
         }
     }) {
@@ -65,20 +79,27 @@ internal fun AdminScreen(
                 }
                 if (group == PEOPLE.group) Action("추천 영상 편집", available, videos)
             }
+            if (interval > 0) {
+                val paused = query.index > 0 || openLog != null
+                val label = if (paused && autoRefresh) "첫 쪽 목록에서 갱신 재개" else "${interval}초마다 자동 갱신"
+                FilterChip(autoRefresh, { autoRefresh = !autoRefresh }, { Text(label) })
+            }
             if (section != OPS) panel.Status()
         }
         if (section == OPS) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FeatureForm(padding = 14.dp) {
                 if (operations.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (operations.message.isNotEmpty()) Text(operations.message, color = MaterialTheme.colorScheme.primary)
                 operations.Ops(query.filters["trace"].orEmpty())
             }
+        } else if (section == STATUS) {
+            SystemStatus(api, statusRevision, unauthorized)
         } else if (section == RECOVERY) {
             RecoverySettings(panel, logout, unauthorized) { confirm = it }
         } else if (section == LOGIN_STATS || section == CACHE_STATS || section == KAFKA_ACTIVITY) {
             key(query) {
                 panel.Load(query, { adminPage(query) }) { page ->
+                    if (shouldRefresh) RefreshAfter(page, interval, panel)
                     FeatureForm {
                         when (section) {
                             LOGIN_STATS -> LoginStats(page.data) { go(AdminQuery(BLOCK)) }
@@ -91,6 +112,21 @@ internal fun AdminScreen(
         } else key(query) {
             val state = rememberLazyListState()
             panel.Load(query, { adminPage(query) }) { page ->
+                if (section == LOGS) LaunchedEffect(page) {
+                    if (page.rows.none { it.num("id") == openLog }) openLog = null
+                }
+                if (shouldRefresh) {
+                    RefreshAfter(page, interval, panel)
+                }
+                var selected by remember(page) { mutableStateOf(emptySet<Long>()) }
+                if (section == WORDS && selected.isNotEmpty()) {
+                    Strip {
+                        WordActions(selected.toList(), "${selected.size}건 선택", { confirm = it }, enabled = available)
+                        Action("선택 해제", available) { selected = emptySet() }
+                    }
+                }
+                var previous by remember { mutableStateOf(false) }
+                val kafka = if (section == KAFKA) remember { KafkaSearch() } else null
                 LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item { Filters(query, page, ::go) }
@@ -100,9 +136,12 @@ internal fun AdminScreen(
                             BLOCK, WORDS, INCIDENTS, ROOMS -> AdminTools(section, page) { confirm = it }
                             else -> Unit
                         }
-                        if (section != ALL_POSTS && page.summary.isNotEmpty()) Tile(section.title) { Details(page.summary) }
+                        if (section != ALL_POSTS && page.summary.isNotEmpty()) {
+                            Tile(section.title) { Details(page.summary, query) }
+                        }
                         if (page.key != null && page.rows.isEmpty()) Text("표시할 항목이 없습니다.", Modifier.padding(12.dp))
                     }
+                    if (kafka != null) kafkaResults(kafka, page.data)
                     items(page.rows) { row ->
                         key(row) {
                             val name = listOf("name", "title", "word", "originalFilename", "topic", "email", "requestPath", "ipAddress",
@@ -115,9 +154,31 @@ internal fun AdminScreen(
                                         profile(RemoteMember(email = row.str("email"), name = name.orEmpty(), profile = row.str("profile")))
                                     }
                                 }
+                                val id = row.num("id")
+                                if (section == WORDS && row.selectableWord()) {
+                                    FilterChip(id in selected, {
+                                        selected = if (id in selected) selected - id else selected + id
+                                    }, { Text(if (id in selected) "선택됨" else "일괄 처리 선택") }, enabled = available)
+                                }
+                                if (section == LOGS && id > 0) {
+                                    val expanded = openLog == id
+                                    Action(if (expanded) "접기" else "이벤트 상세") { openLog = if (expanded) null else id }
+                                    if (expanded) panel.Load(id, {
+                                        authorizedGet("/api/admin/event-logs/$id").body<JsonObject>()
+                                    }) { Details(it) }
+                                }
                                 AdminActions(api, query, row, page, label, panel, unauthorized, ::go, source) { confirm = it }
                             }
                         }
+                    }
+                    if (section == BLOCK) {
+                        val history = page.data.list("previousBlocks")
+                        if (history.isNotEmpty()) item {
+                            Action(if (previous) "이전 기록 접기" else "이전 자동 차단 · 현재 미적용 (${history.size}건)") {
+                                previous = !previous
+                            }
+                        }
+                        if (previous) items(history) { PreviousBlock(it) }
                     }
                     item {
                         val next = page.next(query.index)
@@ -189,6 +250,8 @@ private fun Filters(query: AdminQuery, page: AdminPage, go: (AdminQuery) -> Unit
             else options("status", "=전체|4xx|5xx")
         REDIS -> options("target", "SERVICE=서비스|MEMO=메모", "SERVICE")
         DEAD -> options("status", "=전체|NEW=신규|REPLAY_PENDING=대기|REPLAYED=완료|REPLAY_FAILED=실패")
+        APPEAL -> options("status", "PENDING=검토 대기|REVIEWING=검토 중", "PENDING")
+        APPEAL_LOG -> options("status", "=전체|PENDING=검토 대기|REVIEWING=검토 중|ACCEPTED=승인|REJECTED=반려")
         RESOLVED -> options("status", "=전체|RESOLVED=처리 완료|REJECTED=반려")
         LEDGER -> {
             options("days", "7=7일|30=30일|90=90일|0=전체 기간", "7")
@@ -244,7 +307,7 @@ private val codedFields = setOf("role", "status", "state", "reason", "targetType
 internal fun adminLines(data: JsonElement, prefix: String = "", field: String = ""): List<String> = buildList {
     when (data) {
         is JsonObject -> data.forEach { (key, value) ->
-            if (!sensitive.containsMatchIn(key)) {
+            if (key != "contentDeletionSupported" && !sensitive.containsMatchIn(key)) {
                 val label = if (key == "targetId" && data.str("targetType") == "FORBIDDEN_WORD") "신청 단어" else labels[key] ?: key
                 addAll(adminLines(value, prefix + label + " · ", key))
             }
@@ -263,9 +326,9 @@ internal fun adminLines(data: JsonElement, prefix: String = "", field: String = 
 }
 
 @Composable
-internal fun Details(obj: JsonObject) {
+internal fun Details(obj: JsonObject, expansionKey: Any = obj) {
     val lines = remember(obj) { adminLines(obj) }
-    var count by remember(obj) { mutableIntStateOf(7) }
+    var count by remember(expansionKey) { mutableIntStateOf(7) }
     if (lines.isNotEmpty()) Text(lines.take(count).joinToString("\n"), style = MaterialTheme.typography.bodyMedium)
     if (lines.size > 7) Strip {
         if (count < lines.size) Action("더 보기 (${lines.size - count})") { count += 30 }

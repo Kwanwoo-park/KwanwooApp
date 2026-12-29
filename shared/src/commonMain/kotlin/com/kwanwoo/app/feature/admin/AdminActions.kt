@@ -5,15 +5,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.network.encoded
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.AdminFile
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
 import com.kwanwoo.app.feature.member.validRequestedWord
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
-import com.kwanwoo.app.feature.studio.*
 import com.kwanwoo.app.feature.admin.Section.*
 import io.ktor.client.request.*
 import io.ktor.client.call.body
@@ -26,6 +26,15 @@ internal fun AdminTools(section: Section, page: AdminPage, confirm: (Confirmatio
     var value by remember { mutableStateOf("") }
     when (section) {
         BLOCK -> {
+            (page.data["connection"] as? JsonObject)?.let { connection ->
+                Text("현재 접속 · ${connection.str("route")}", style = MaterialTheme.typography.titleSmall)
+                Text("판정 IP ${connection.str("client")} · 연결 IP ${connection.str("peer")}")
+                Text(connection.str("policy"), style = MaterialTheme.typography.bodySmall)
+                if (connection.flag("ignoredHeaders")) {
+                    Text("신뢰하지 않는 연결에서 전달한 IP 헤더를 무시했습니다. 차단 전에 프록시 설정을 확인하세요.",
+                        color = MaterialTheme.colorScheme.error)
+                }
+            }
             Field(value, "차단할 IP 주소 또는 이메일") { value = it.trim() }
             val mail = '@' in value
             Action(if (mail) "이메일 차단" else "IP 차단", value.isNotBlank()) {
@@ -101,8 +110,9 @@ internal fun AdminActions(
                 }
             }
         }
-        APPEAL -> if (id > 0) Strip {
+        APPEAL, APPEAL_LOG -> if (id > 0 && row.str("status") in setOf("PENDING", "REVIEWING")) Strip {
             mapOf("unblock" to "승인 · 차단 해제", "reject" to "반려").forEach { (code, title) ->
+                if (code == "unblock" && !row.flag("memberBlocked")) return@forEach
                 Action(title) { ask(title) { authorizedRequest("/api/admin/appeal/$id/$code", HttpMethod.Patch) } }
             }
         }
@@ -128,9 +138,21 @@ internal fun AdminActions(
                 var until by remember { mutableStateOf("") }
                 Field(until, "임시 정지 종료 시각 (YYYY-MM-DD HH:MM)") { until = it }
                 Strip {
-                    mapOf("REVIEWING" to "검토 중", "REJECTED" to "반려", "NONE" to "처리 완료",
-                        "WARNING" to "경고", "CONTENT_DELETE" to (if (row.str("targetType") == "TEMPLATE") "해당 버전 판매 및 공유 종료" else "콘텐츠 삭제"), "TEMPORARY_SUSPEND" to "임시 정지",
-                        "PERMANENT_BAN" to "영구 차단").forEach { (code, title) ->
+                    val target = row.str("targetType")
+                    val actions = buildMap {
+                        put("REVIEWING", "검토 중")
+                        put("REJECTED", "반려")
+                        put("NONE", "처리 완료")
+                        put("WARNING", "경고")
+                        // Older servers only recorded the decision for ordinary content.
+                        if (target == "TEMPLATE") put("CONTENT_DELETE", "해당 버전 판매 및 공유 종료")
+                        else if (row.flag("contentDeletionSupported") && target in setOf("BOARD", "COMMENT", "CHAT_MESSAGE")) {
+                            put("CONTENT_DELETE", "콘텐츠 삭제")
+                        }
+                        put("TEMPORARY_SUSPEND", "임시 정지")
+                        put("PERMANENT_BAN", "영구 차단")
+                    }
+                    actions.forEach { (code, title) ->
                         val temporary = code == "TEMPORARY_SUSPEND"
                         Action(title, !temporary || Regex("""\d{4}-\d\d-\d\d \d\d:\d\d""").matches(until)) {
                             val data = buildJsonObject {
@@ -140,7 +162,12 @@ internal fun AdminActions(
                                 put("reportMemo", note)
                                 if (temporary) put("suspendedUntil", until.replace(' ', 'T') + ":00")
                             }
-                            ask(if (temporary) "$title ($until)" else title) {
+                            val decision = when {
+                                temporary -> "$title ($until)"
+                                code == "CONTENT_DELETE" && target != "TEMPLATE" -> "신고 원문 삭제 및 신고 처리 완료"
+                                else -> title
+                            }
+                            ask(decision) {
                                 authorizedRequest("/api/admin/report/$id", HttpMethod.Patch) { setBody(data.toString()) }
                             }
                         }
@@ -171,26 +198,19 @@ internal fun AdminActions(
                 }
             }
         }
-        WORDS -> if (id > 0 && row.str("status") != "APPROVAL") Strip {
-            mapOf("examine" to "검토", "approval" to "승인").forEach { (code, title) ->
-                Action(title) { ask(title) {
-                    authorizedRequest("/api/admin/forbidden/word/change/$code", HttpMethod.Patch) {
-                        setBody(mapOf("idList" to listOf(id)))
-                    }
-                } }
-            }
+        WORDS -> if (row.selectableWord()) Strip {
+            WordActions(listOf(id), label, confirm, enabled = !panel.busy)
         }
         FILES -> AdminFile.fromId(row.str("id"))?.let { AdminDownloadButton(api, it, unauthorized) }
         ROOMS -> Action("대화방 열기") { source("/chat/chatRoom?roomId=${row.str("roomId").encoded()}") }
         POSTS, ALL_POSTS -> if (id > 0) Action("게시글 열기") { source("/board/view?id=$id") }
-        INCIDENTS, HISTORY, LOGS -> if (id > 0) {
-            val log = query.section == LOGS
-            if (!log && !row.flag("acknowledged")) Action("장애 확인") { ask("확인 처리") {
+        INCIDENTS, HISTORY -> if (id > 0) {
+            if (!row.flag("acknowledged")) Action("장애 확인") { ask("확인 처리") {
                 authorizedRequest("/api/admin/system/incidents/$id/acknowledge", HttpMethod.Patch)
             } }
-            editor(if (log) "이벤트 상세" else "접속 위치 확인")
+            editor("접속 위치 확인")
             if (editing) panel.Load(id, {
-                authorizedGet(if (log) "/api/admin/event-logs/$id" else "/api/admin/system/incidents/$id/location").body<JsonObject>()
+                authorizedGet("/api/admin/system/incidents/$id/location").body<JsonObject>()
             }) { Details(it) }
         }
         OUTBOX, DEAD -> if (id > 0 && (query.section == OUTBOX || row.flag("replayable"))) {

@@ -3,10 +3,10 @@ package com.kwanwoo.app.feature.admin
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.navigation.studyFeature
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.data.testApi
 import com.kwanwoo.app.feature.member.*
-import com.kwanwoo.app.feature.studio.str
 import io.ktor.client.engine.mock.*
 import io.ktor.http.HttpMethod
 import kotlin.test.*

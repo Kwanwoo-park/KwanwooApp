@@ -1,9 +1,15 @@
 package com.kwanwoo.app.feature.admin
 
 import com.kwanwoo.app.core.navigation.traceFormat
-import com.kwanwoo.app.core.network.*
+import com.kwanwoo.app.core.network.ActionToken
+import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.actionToken
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.secureRedirect
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.feature.studio.*
 import io.ktor.client.call.body
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
@@ -88,7 +94,7 @@ internal data class AdminQuery(
     fun params() = buildMap {
         putAll(filters.filterValues(String::isNotEmpty))
         if (section.path.startsWith("/admin/")) put("native", "1")
-        if (section == Section.APPEAL_LOG) put("history", "true")
+        if (section == Section.APPEAL_LOG && filters["status"].isNullOrEmpty()) put("history", "true")
         when (section) {
             Section.LOGIN_STATS, Section.RECOVERY, Section.CACHE_STATS, Section.KAFKA_ACTIVITY -> Unit
             Section.LOGS, Section.DEAD, Section.OUTBOX -> cursors.lastOrNull()?.let { put("beforeId", it) }
@@ -100,7 +106,8 @@ internal data class AdminQuery(
 internal class AdminPage(val data: JsonObject, val auth: ActionToken?) {
     val key = listOf("list", "entries", "content", "rooms").firstOrNull { data[it] is JsonArray }
     val rows = key?.let { data.list(it) }.orEmpty()
-    val summary = JsonObject(data.filterKeys { it != key && it !in setOf("pageable", "sort", "paging", "result", "roots") })
+    val summary = JsonObject(data - setOfNotNull(key, "pageable", "sort", "paging", "result", "roots",
+        "previousBlocks", "connection", "topics", "consumerGroups"))
     fun next(index: Int): String? {
         val cursor = data.str("nextBeforeId").ifBlank { data.str("nextCursor") }
         if (cursor.isNotBlank()) return cursor

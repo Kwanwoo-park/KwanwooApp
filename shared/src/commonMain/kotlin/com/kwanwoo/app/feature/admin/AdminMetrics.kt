@@ -4,7 +4,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.kwanwoo.app.feature.studio.*
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.ui.RemotePanel
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
