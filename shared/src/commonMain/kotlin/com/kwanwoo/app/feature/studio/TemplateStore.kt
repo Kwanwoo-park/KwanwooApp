@@ -3,6 +3,18 @@ package com.kwanwoo.app.feature.studio
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.network.encoded
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.serviceDay
+import com.kwanwoo.app.core.time.shortDate
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.feature.board.PurchaseAccount
 import com.kwanwoo.app.feature.board.checkout
@@ -44,7 +56,7 @@ private fun Studio.SettlementAccount(
             else if (selling) "기존 공유 링크를 만료하고 스토어에 $amount 가격으로 공개할까요?"
             else "모의 계좌 끝자리 " + account.account.takeLast(4) + "에서 $amount 결제할까요?"
         key(account.account, price) {
-            ConfirmAction(action ?: if (selling) "판매 등록" else "$amount 결제", confirm,
+            ConfirmButton(action ?: if (selling) "판매 등록" else "$amount 결제", confirm,
                 valid && !busy && price in 1L..1_000_000L && (selling || account.amount >= price)) {
                 submit(account.account)
             }
@@ -232,7 +244,7 @@ private fun Studio.OrderActions(order: JsonObject, buyer: Boolean) {
             Input("리뷰 내용",content,true) { content=it.take(400) }
             Strip {
                 Action("리뷰 등록",!busy && content.isNotBlank()) { submit(rating) }
-                if(order.num("rating")>0) ConfirmAction("삭제","리뷰를 지울까요?",!busy) { submit(0) }
+                if(order.num("rating")>0) ConfirmButton("삭제","리뷰를 지울까요?",!busy) { submit(0) }
             }
         }
         if(requesting) {
@@ -253,7 +265,7 @@ private fun Studio.OrderActions(order: JsonObject, buyer: Boolean) {
             if (declining) {
                 var reason by remember { mutableStateOf("") }
                 Input("거절 사유",reason) { reason=it.take(200) }
-                ConfirmAction("거절 확정","환불 요청을 거절할까요?",!busy && reason.isNotBlank()) {
+                ConfirmButton("거절 확정","환불 요청을 거절할까요?",!busy && reason.isNotBlank()) {
                     refund("DECLINE",reason=reason)
                 }
             }

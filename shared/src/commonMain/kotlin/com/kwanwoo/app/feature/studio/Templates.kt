@@ -4,6 +4,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.serviceDay
+import com.kwanwoo.app.core.time.shortDate
+import com.kwanwoo.app.data.studio
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.core.network.MobileFeature
@@ -75,7 +86,7 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
                 val item = raw.jsonObject
                 Text(item.str("savedAt").shortDate()+" · "+item.str("body").take(80))
                 Strip {
-                    ConfirmAction("복구", if (changed) "현재 내용을 초안으로 저장한 뒤 불러올까요?" else "이 초안을 불러올까요?", !busy) {
+                    ConfirmButton("복구", if (changed) "현재 내용을 초안으로 저장한 뒤 불러올까요?" else "이 초안을 불러올까요?", !busy) {
                         val before = draft()
                         perform {
                             if (changed) writes.withLock { studio("$path/drafts","PUT",before) }
@@ -89,7 +100,7 @@ internal fun Studio.DocumentEditor(doc: JsonObject?, path: String, canRename: Bo
                             status
                         }
                     }
-                    ConfirmAction("폐기","이 초안을 삭제할까요?",!busy) {
+                    ConfirmButton("폐기","이 초안을 삭제할까요?",!busy) {
                         change("$path/drafts/"+item.str("key"),"DELETE")
                     }
                 }
@@ -153,11 +164,11 @@ internal fun Studio.Templates(route: FeatureRoute.Studio) {
         }
         return
     }
-    var creating by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf<JsonObject?>(null) }
     var selected by remember { mutableLongStateOf(0L) }
     var editing by remember { mutableStateOf(false) }
-    if (creating) {
-        Tile("새 템플릿") { DocumentEditor(null, "/templates", true) { creating = false } }
+    creating?.let { seed ->
+        Tile("새 템플릿") { DocumentEditor(seed, "/templates", true) { creating = null } }
         return
     }
     if (selected > 0) {
@@ -170,7 +181,23 @@ internal fun Studio.Templates(route: FeatureRoute.Studio) {
         return
     }
     val store = MobileFeature.TEMPLATE_STORE.key in api.serverFeatures.collectAsState().value
-    Action("비공개 템플릿 만들기") { creating = true }
+    Strip {
+        Action("예시로 시작") {
+            creating = buildJsonObject {
+                put("title", "일주일 프로젝트")
+                put("body", """
+                    # 이번 주 목표
+                    목표를 한 문장으로 정리해 보세요.
+                    - [ ] 범위 정하기 @+0
+                    - [ ] 중간 점검 @+3
+                    - [ ] 결과 정리 @+6
+                    # 회고
+                    다음에는 무엇을 바꿀까요?
+                """.trimIndent())
+            }
+        }
+        Action("비공개 템플릿 만들기") { creating = buildJsonObject {} }
+    }
     Text("링크를 공유하면 회원이 볼 수 있고 게시글에도 첨부할 수 있어요.")
     val clipboard = LocalClipboardManager.current
     var query by remember { mutableStateOf("") }
@@ -192,14 +219,14 @@ internal fun Studio.Templates(route: FeatureRoute.Studio) {
                     Strip {
                         Action("열기 · 복제") { editing = false; selected = id }
                         Action("수정") { editing = true; selected = id }
-                        ConfirmAction("삭제", "템플릿과 공유 링크를 삭제할까요?", !busy) { change(path, "DELETE") }
+                        ConfirmButton("삭제", "템플릿과 공유 링크를 삭제할까요?", !busy) { change(path, "DELETE") }
                     }
                     Strip {
                         if (shared) Action("링크 복사") {
                             clipboard.setText(AnnotatedString(KwanwooApi.BASE_URL + "/studio#templates/$token"))
                             message = "링크를 복사했어요."
                         }
-                        if (shared || !t.flag("restricted")) ConfirmAction(if (price > 0) "판매 종료" else if (shared) "공유 중지" else "링크 공유",
+                        if (shared || !t.flag("restricted")) ConfirmButton(if (price > 0) "판매 종료" else if (shared) "공유 중지" else "링크 공유",
                             if (shared) "기존 링크를 만료할까요? 구매본과 복제본은 유지돼요." else "링크가 있는 모든 회원이 보고 복제할 수 있도록 공유할까요?",
                             !busy) {
                             change("$path/share", data = buildJsonObject {
@@ -279,7 +306,7 @@ private fun Studio.TemplateSettings(path: String,t: JsonObject) {
             Differences(remember(current,old) { compareLines(current.str("body"),old.str("body")) },
                 "현재 버전","복원할 버전")
             if (!matches) Action("버전이 바뀌었어요. 다시 불러오기") { refresh() }
-            ConfirmAction("비공개로 복원","현재 판매와 기존 링크를 종료하고 이전 내용으로 복원할까요?",matches && !busy) {
+            ConfirmButton("비공개로 복원","현재 판매와 기존 링크를 종료하고 이전 내용으로 복원할까요?",matches && !busy) {
                 change(path,data=old) { open=false }
             }
         }
