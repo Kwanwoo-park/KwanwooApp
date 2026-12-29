@@ -7,8 +7,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kwanwoo.app.core.network.encoded
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
 import com.kwanwoo.app.core.network.secureStudyUrl
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.serviceDay
+import com.kwanwoo.app.core.time.shortDate
+import com.kwanwoo.app.data.studio
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.feature.memo.loadMemo
 import com.kwanwoo.app.feature.organizer.ORGANIZER
 import com.kwanwoo.app.feature.organizer.SavedPost
@@ -266,7 +279,7 @@ private fun Studio.ProjectDetail(route: FeatureRoute.Studio, path: String, p: Js
         Action(if (linking) "닫기" else "자료 연결") { linking = !linking }
         if (linking) Attach(path, room.isEmpty()) { linking = false }
     }
-    if (p.flag("manage")) ConfirmAction("프로젝트 삭제", "메모와 연결을 삭제할까요? 원본 자료와 할 일은 유지돼요.", !busy) {
+    if (p.flag("manage")) ConfirmButton("프로젝트 삭제", "메모와 연결을 삭제할까요? 원본 자료와 할 일은 유지돼요.", !busy) {
         change(path, "DELETE") { route.project = null }
     }
 }
@@ -285,7 +298,7 @@ private fun Studio.openTask(room: String, card: JsonObject) {
 
 @Composable
 private fun Studio.Unlink(path: String, item: JsonObject) {
-    if (item.flag("removable")) ConfirmAction("해제", "원본을 유지하고 연결만 해제할까요?", !busy) {
+    if (item.flag("removable")) ConfirmButton("해제", "원본을 유지하고 연결만 해제할까요?", !busy) {
         change("$path/items/"+item.num("id"), "DELETE")
     }
 }

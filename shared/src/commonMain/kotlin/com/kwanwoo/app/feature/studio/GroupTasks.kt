@@ -3,6 +3,17 @@ package com.kwanwoo.app.feature.studio
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.network.encoded
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.serviceDay
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.feature.todo.TodoDatePicker
 import kotlinx.serialization.json.*
 import kotlin.uuid.ExperimentalUuidApi
@@ -28,7 +39,7 @@ internal fun Studio.Task(room: String, data: JsonObject, task: JsonObject, prefi
                 Action("수정") { editing = true }
             }
             if (meeting > 0) Action("모임 보기") { navigate(FeatureRoute.Studio(StudioTab.ROOMS, room, "MEETING/$meeting")) }
-            if (task.flag("removable")) ConfirmAction("삭제", "이 그룹 할 일을 삭제할까요?", !busy) { change(path, "DELETE") }
+            if (task.flag("removable")) ConfirmButton("삭제", "이 그룹 할 일을 삭제할까요?", !busy) { change(path, "DELETE") }
         }
     }
 }
