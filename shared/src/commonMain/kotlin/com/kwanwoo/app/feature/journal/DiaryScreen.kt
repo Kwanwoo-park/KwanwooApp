@@ -165,7 +165,7 @@ private fun DiaryEditor(
 
     fun leave() {
         if (busy) return
-        val unsavedText = !draft.enabled && draft.text != original
+        val unsavedText = !draft.hasStoredDraft && draft.text != original
         if (unsavedText || attachments.isNotEmpty() ||
             images.toList() != initial?.images.orEmpty()
         ) confirmLeave = true else onBack()
@@ -198,7 +198,7 @@ private fun DiaryEditor(
                 PreferenceSwitch("이 기기에만 일기 임시저장", draft.enabled, !busy, onChange = draft::enable)
                 if (draft.hasStoredDraft) {
                     Text("본문 임시저장됨 · 사진은 다시 선택해야 합니다", style = MaterialTheme.typography.bodySmall)
-                    TextButton(enabled = !busy, onClick = { draft.clear(restoreOriginal = true) }) { Text("임시저장 지우기") }
+                    TextButton(enabled = !busy, onClick = { draft.clear() }) { Text("임시저장 지우기") }
                 }
             }
             FeatureError(error)

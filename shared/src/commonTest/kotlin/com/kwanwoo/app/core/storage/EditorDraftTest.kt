@@ -121,8 +121,9 @@ class EditorDraftTest {
         assertFalse(diary.hasStoredDraft)
         diary.enable(true)
         assertEquals(updated, draft(7, "diary:new", false).text)
-        diary.clear(restoreOriginal = true)
-        assertEquals(empty, diary.text)
+        diary.clear()
+        assertEquals(updated, diary.text)
+        assertFalse(diary.hasStoredDraft)
         assertEquals(empty, draft(7, "diary:new", false).text)
         assertEquals(updated, draft(7, "board", true).text)
     }

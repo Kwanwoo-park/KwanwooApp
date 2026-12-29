@@ -233,15 +233,15 @@ private fun CollectionEditor(api: KwanwooApi, onBack: () -> Unit, onSaved: () ->
             error = selection.error
         }
     }
-    val link = safeHttpLink(url)
+    val link = if (url.isBlank()) "" else safeHttpLink(url)
     FeaturePage("소장본 추가", { if (!busy) onBack() }) {
         FeatureForm {
-            FeatureField(description, { description = it }, "설명", 255, !busy)
-            FeatureField(url, { url = it }, "링크 (https://…)", 2048, !busy)
+            FeatureField(description, { description = it }, "설명 (선택)", 255, !busy)
+            FeatureField(url, { url = it }, "링크 (선택, https://…)", 255, !busy)
             AttachmentPreviews(listOfNotNull(asset), !busy) { photo = null; uploaded = null }
             TextButton(enabled = !busy, onClick = pick) { Text(if (asset == null) "사진 선택" else "사진 변경") }
-            FeatureError(error)
-            Button(enabled = !busy && description.isNotBlank() && link != null && asset != null, onClick = {
+            FeatureError(if (link == null) "http:// 또는 https://로 시작하는 주소를 입력해 주세요." else error)
+            Button(enabled = !busy && link != null && asset != null, onClick = {
                 if (!busy && link != null && asset != null) scope.launch {
                     busy = true
                     error = null
