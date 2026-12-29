@@ -6,6 +6,7 @@ import Testing
 @MainActor final class FakeCallMedia: CallMedia {
     var onEvent: ((MediaEvent) -> Void)?
     var denied = false
+    var listenOnly = false
     var preparedVideo: Bool?
     var gotServers = false
     var offers = [String]()
@@ -20,11 +21,12 @@ import Testing
     var cameras = [CameraChoice(id: "front", name: "카메라 1"), CameraChoice(id: "rear", name: "카메라 2")]
     var closeCount = 0
 
-    func prepare(video: Bool, servers: [CallServer]) async throws {
-        if denied { throw ChatError.rejected(0, "마이크 권한 없음") }
+    func prepare(video: Bool, servers: [CallServer], listenOnly: Bool) async throws {
+        self.listenOnly = denied || listenOnly
+        micOn = !self.listenOnly
         gotServers = servers.first?.urls == ["stun:example.invalid"]
         preparedVideo = video
-        if video { cameraID = "front" }
+        if video && !self.listenOnly { cameraID = "front" }
     }
     func offer(_ peer: String, restart: Bool) async throws -> String {
         offers.append(peer)
@@ -195,19 +197,25 @@ private extension Peer {
     #expect(media.closeCount == 1)
 }
 
-@MainActor @Test func permissionFailureDeclinesWithoutOpeningCallSocket() async throws {
-    let server = Fixture()
-    try await installCallFixtures(server, incoming: testInvite)
-    await server.stub("POST", "/api/chat/audio/test-call/reject", #"{"result":1}"#)
-    let media = FakeCallMedia()
-    media.denied = true
-    let calls = CallCenter(api: try await server.session(), makeMedia: { media })
-    calls.receive(testInvite)
-    calls.accept(title: "스터디")
-    try await waitFor { await server.requests.last?.url?.path.hasSuffix("/reject") == true }
-    #expect(calls.session?.ended == "마이크 권한 없음")
-    #expect(await server.peer.writes.isEmpty)
-    #expect(media.closeCount == 1)
+@MainActor @Test func listenOnlyAcceptsVideoWithoutSendingMedia() async throws {
+    for explicit in [false, true] {
+        let server = Fixture()
+        try await installCallFixtures(server, incoming: testInvite)
+        let media = FakeCallMedia()
+        media.denied = !explicit
+        let calls = CallCenter(api: try await server.session(), makeMedia: { media })
+        calls.receive(testInvite)
+        calls.accept(title: "스터디", listenOnly: explicit)
+        defer { calls.hangUp() }
+        let call = try #require(calls.session)
+        try await waitFor { call.started }
+        let start = try #require(await server.peer.sentCalls.first)
+        #expect(start.type == "ACCEPT" && start.video == true && media.listenOnly)
+        call.toggleMic()
+        await call.camera(true)
+        #expect(call.listenOnly && !call.micOn && !call.cameraOn && media.soundOn)
+        #expect(!media.micOn && media.cameraID == nil)
+    }
 }
 
 @MainActor @Test func incomingChatSubscriptionRejectAndSharedPreference() async throws {

@@ -135,7 +135,11 @@ private struct MiniCall: View {
             HStack {
                 Text(call.status).monospacedDigit().lineLimit(1)
                 Spacer()
-                Button("음소거", systemImage: call.micOn ? "mic.fill" : "mic.slash.fill") { call.toggleMic() }
+                if call.listenOnly {
+                    Label("듣기만", systemImage: "headphones")
+                } else {
+                    Button("음소거", systemImage: call.micOn ? "mic.fill" : "mic.slash.fill") { call.toggleMic() }
+                }
                 if call.sharing {
                     Button("공유 중지", systemImage: "rectangle.on.rectangle.slash") { call.toggleShare() }
                 }

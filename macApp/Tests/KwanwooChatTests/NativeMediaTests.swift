@@ -56,3 +56,33 @@ import Testing
     #expect(metal == RTCMTLNSVideoView.isMetalAvailable())
     view.setTrack(nil)
 }
+
+@MainActor @Test func listenOnlyOffersReceiveMediaWithoutLocalTracks() async throws {
+    for video in [false, true] {
+        let media = NativeCallMedia()
+        defer { media.close() }
+        try await media.prepare(video: video, servers: [], listenOnly: true)
+        let offer = try await media.offer("peer", restart: false)
+        #expect(offer.contains("m=audio"))
+        #expect(offer.contains("m=video") == video)
+        #expect(offer.components(separatedBy: "a=recvonly").count == (video ? 3 : 2))
+        #expect(!offer.contains("a=sendrecv") && !offer.contains("a=sendonly"))
+        #expect(media.listenOnly && !media.device.micEnabled && media.cameraID == nil)
+    }
+}
+
+@MainActor @Test func listenOnlyAnswersWithRemoteVideo() async throws {
+    let factory = PeerConnection.factory()
+    let camera = factory.videoTrack(with: factory.videoSource(), trackId: "cam")
+    let sender = try PeerConnection(id: "listener", factory: factory, servers: [], microphone: nil,
+                                    video: camera, playAudio: false) { _ in }
+    defer { sender.close() }
+    let listener = NativeCallMedia()
+    defer { listener.close() }
+    try await listener.prepare(video: true, servers: [], listenOnly: true)
+    let offer = try await sender.offer(restart: false)
+    let answer = try await listener.answer("peer", offer: offer)
+    #expect(answer.contains("m=video") && answer.contains("a=recvonly"))
+    #expect(!answer.contains("a=sendrecv") && !answer.contains("a=sendonly"))
+    try await sender.receiveAnswer(answer)
+}

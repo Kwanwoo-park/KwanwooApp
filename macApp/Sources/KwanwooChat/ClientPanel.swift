@@ -87,6 +87,7 @@ struct ClientPanel: View {
     @State private var busy = false
     @State private var progress: Double?
     @State private var revoke: ChatDevice?
+    @State private var handoff: (call: ActiveCall, listenOnly: Bool)?
     private var client: ChatClient { inbox.client }
     private var api: ChatAPI { inbox.api }
 
@@ -122,6 +123,15 @@ struct ClientPanel: View {
         }
     }
 
+    private func requestEntry(_ chat: Conversation, _ entry: ActiveCall, listenOnly: Bool) {
+        if entry.takeover {
+            handoff = (entry, listenOnly)
+            return
+        }
+        inbox.calls.enter(chat.room, entry, listenOnly: listenOnly)
+        dismiss()
+    }
+
     private func roomTools(_ chat: Conversation) -> some View {
         Form {
             Section("온라인 · 공개한 참여자") {
@@ -130,9 +140,11 @@ struct ClientPanel: View {
                     HStack {
                         Text((entry.video ? "영상 · " : "음성 · ") + entry.joined.joined(separator: ", "))
                         Spacer()
+                        Button(entry.takeover ? "듣기만 이어받기" : "듣기만") {
+                            requestEntry(chat, entry, listenOnly: true)
+                        }.disabled(inbox.calls.session != nil)
                         Button(entry.takeover ? "이 Mac으로 이어받기" : "통화 참여") {
-                            inbox.calls.enter(chat.room, entry)
-                            dismiss()
+                            requestEntry(chat, entry, listenOnly: false)
                         }.disabled(inbox.calls.session != nil)
                     }
                 }
@@ -171,6 +183,17 @@ struct ClientPanel: View {
                 }
             }
         }.formStyle(.grouped)
+        .alert("이 Mac으로 통화를 이어받을까요?",
+               isPresented: Binding(get: { handoff != nil }, set: { if !$0 { handoff = nil } }),
+               presenting: handoff) { choice in
+            Button("취소", role: .cancel) {}
+            Button(choice.listenOnly ? "듣기만 이어받기" : "이어받기") {
+                inbox.calls.enter(chat.room, choice.call, listenOnly: choice.listenOnly)
+                dismiss()
+            }.disabled(inbox.calls.session != nil)
+        } message: { _ in
+            Text("다른 기기에서 진행 중인 통화가 종료됩니다.")
+        }
     }
 
     private var deviceList: some View {

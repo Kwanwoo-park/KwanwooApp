@@ -18,11 +18,13 @@ final class NativeCallMedia: CallMedia {
     private var screenTrack: RTCVideoTrack?
     private(set) var cameraID: String?
     private var playAudio = true
+    private(set) var listenOnly = false
+    private var receiveVideo = false
     let device = CallAudioDevice()
     private var inputID: UInt32 = 0
     private var outputID: UInt32 = 0
     func setRoute(mic: Bool, id: UInt32) {
-        guard id != 0, id != (mic ? inputID : outputID) else { return }
+        guard !(mic && listenOnly), id != 0, id != (mic ? inputID : outputID) else { return }
         if mic { inputID = id } else { outputID = id }
         device.selectInput(mic, device: id)
     }
@@ -35,43 +37,64 @@ final class NativeCallMedia: CallMedia {
         return RTCCameraVideoCapturer.captureDevices().map { CameraChoice(id: $0.uniqueID, name: $0.localizedName) }
     }
 
-    func prepare(video: Bool, servers: [CallServer]) async throws {
-        guard await AVCaptureDevice.requestAccess(for: .audio) else {
-            throw ChatError.rejected(0, "시스템 설정의 개인정보 보호 및 보안에서 마이크를 허용해 주세요.")
-        }
+    private func canCapture(video: Bool) async throws -> Bool {
+        guard AudioRoute.current(input: true) != 0,
+              !video || !RTCCameraVideoCapturer.captureDevices().isEmpty,
+              await AVCaptureDevice.requestAccess(for: .audio) else { return false }
         try checkActive()
-        if video {
-            guard await AVCaptureDevice.requestAccess(for: .video) else {
-                throw ChatError.rejected(0, "시스템 설정의 개인정보 보호 및 보안에서 카메라를 허용해 주세요.")
-            }
-            try checkActive()
-        }
+        if video { return await AVCaptureDevice.requestAccess(for: .video) }
+        return true
+    }
+
+    func prepare(video: Bool, servers: [CallServer], listenOnly: Bool) async throws {
+        receiveVideo = video
+        self.listenOnly = listenOnly
+        if !listenOnly { self.listenOnly = try await !canCapture(video: video) }
+        try checkActive()
+        device.micEnabled = !self.listenOnly
         self.servers = servers.map { RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential) }
-        setRoute(mic: true, id: AudioRoute.current(input: true))
+        if !self.listenOnly { setRoute(mic: true, id: AudioRoute.current(input: true)) }
         setRoute(mic: false, id: AudioRoute.current(input: false))
         device.failure = { [weak self] input in
             Task { @MainActor in
                 guard let self, !self.closed else { return }
-                if input { self.inputID = 0 } else { self.outputID = 0 }
-                self.onEvent?(.warning(input ? "마이크를 시작하지 못했습니다. 소리 설정을 확인해 주세요." :
-                                             "스피커를 시작하지 못했습니다. 소리 설정을 확인해 주세요."))
+                if input {
+                    guard !self.listenOnly else { return }
+                    self.inputID = 0
+                    self.listenOnly = true
+                    self.onEvent?(.inputFailed)
+                    for peer in self.peers.values { peer.stopSending() }
+                } else {
+                    self.outputID = 0
+                    self.onEvent?(.warning("스피커를 시작하지 못했습니다. 소리 설정을 확인해 주세요."))
+                }
             }
         }
         let factory = PeerConnection.factory(audio: device)
         self.factory = factory
-        let source = factory.audioSource(with: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil))
-        mic = factory.audioTrack(with: source, trackId: "mic")
+        guard !self.listenOnly else { return }
         if video {
             let source = factory.videoSource()
             capturer = RTCCameraVideoCapturer(delegate: source)
             cameraTrack = factory.videoTrack(with: source, trackId: "camera")
-            try await camera(true, device: nil)
+            do {
+                try await camera(true, device: nil)
+            } catch {
+                try checkActive()
+                self.listenOnly = true
+                device.micEnabled = false
+                capturer = nil
+                cameraTrack = nil
+                return
+            }
             for event in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
                 observers.append(NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
                     Task { @MainActor in self?.onEvent?(.devices) }
                 })
             }
         }
+        let source = factory.audioSource(with: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil))
+        mic = factory.audioTrack(with: source, trackId: "mic")
     }
 
     private func checkActive() throws {
@@ -79,7 +102,10 @@ final class NativeCallMedia: CallMedia {
         if closed { throw CancellationError() }
     }
 
-    func microphone(_ on: Bool) { device.micEnabled = on; mic?.isEnabled = on || device.mixEnabled }
+    func microphone(_ on: Bool) {
+        device.micEnabled = on && !listenOnly
+        mic?.isEnabled = device.micEnabled || device.mixEnabled
+    }
     func playback(_ on: Bool) {
         playAudio = on
         for peer in peers.values { peer.playback(on) }
@@ -161,7 +187,9 @@ final class NativeCallMedia: CallMedia {
             if let active = self.screenTrack, let camera = self.cameraTrack {
                 active.isEnabled = false
                 self.screenTrack = nil
-                for peer in self.peers.values { peer.replaceVideo(camera) }
+                if !self.listenOnly {
+                    for peer in self.peers.values { peer.replaceVideo(camera) }
+                }
                 self.onEvent?(.video("", nil))
             }
             self.onEvent?(.sharing(false))
@@ -171,22 +199,29 @@ final class NativeCallMedia: CallMedia {
         share.choose()
     }
 
-    private func connection(_ peer: String) throws -> PeerConnection {
+    private func connection(_ peer: String, offering: Bool) throws -> PeerConnection {
         try checkActive()
         if let current = peers[peer] { return current }
-        guard let factory, let mic else { throw ChatError.disconnected }
+        guard let factory else { throw ChatError.disconnected }
+        // A remote offer creates its own receivers. Only a local offer needs them up front.
+        var receivers = [RTCRtpMediaType]()
+        if listenOnly && offering {
+            receivers.append(.audio)
+            if receiveVideo { receivers.append(.video) }
+        }
         let link = try PeerConnection(id: peer, factory: factory, servers: servers,
-                                      microphone: mic, video: screenTrack ?? cameraTrack, playAudio: playAudio) { [weak self] in
+                                      microphone: listenOnly ? nil : mic, video: listenOnly ? nil : screenTrack ?? cameraTrack,
+                                      playAudio: playAudio, receiveOnly: receivers) { [weak self] in
             self?.onEvent?($0)
         }
         peers[peer] = link
         return link
     }
     func offer(_ peer: String, restart: Bool) async throws -> String {
-        try await connection(peer).offer(restart: restart)
+        try await connection(peer, offering: true).offer(restart: restart)
     }
     func answer(_ peer: String, offer: String) async throws -> String {
-        try await connection(peer).answer(offer)
+        try await connection(peer, offering: false).answer(offer)
     }
     func receiveAnswer(_ peer: String, sdp: String) async throws {
         guard let current = peers[peer] else { throw ChatError.disconnected }

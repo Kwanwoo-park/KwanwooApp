@@ -14,13 +14,15 @@ enum MediaEvent {
     case video(String, RTCVideoTrack?)
     case sharing(Bool)
     case devices
+    case inputFailed
     case warning(String)
 }
 
 @MainActor
 protocol CallMedia: AnyObject {
     var onEvent: ((MediaEvent) -> Void)? { get set }
-    func prepare(video: Bool, servers: [CallServer]) async throws
+    var listenOnly: Bool { get }
+    func prepare(video: Bool, servers: [CallServer], listenOnly: Bool) async throws
     func offer(_ peer: String, restart: Bool) async throws -> String
     func answer(_ peer: String, offer: String) async throws -> String
     func receiveAnswer(_ peer: String, sdp: String) async throws
@@ -63,7 +65,7 @@ final class PeerConnection: NSObject {
 
     init(id: String, factory: RTCPeerConnectionFactory, servers: [RTCIceServer],
          microphone: RTCAudioTrack?, video: RTCVideoTrack?, playAudio: Bool,
-         output: @escaping (MediaEvent) -> Void) throws {
+         receiveOnly: [RTCRtpMediaType] = [], output: @escaping (MediaEvent) -> Void) throws {
         self.id = id
         self.output = output
         self.playAudio = playAudio
@@ -76,6 +78,11 @@ final class PeerConnection: NSObject {
             throw Self.failure
         }
         self.pc = pc
+        for type in receiveOnly {
+            let options = RTCRtpTransceiverInit()
+            options.direction = .recvOnly
+            guard pc.addTransceiver(of: type, init: options) != nil else { close(); throw Self.failure }
+        }
         if let microphone, pc.add(microphone, streamIds: ["study"]) == nil { close(); throw Self.failure }
         if let video {
             sender = pc.add(video, streamIds: ["study"])
@@ -84,6 +91,10 @@ final class PeerConnection: NSObject {
     }
 
     func replaceVideo(_ track: RTCVideoTrack) { sender?.track = track }
+
+    func stopSending() {
+        for sender in pc?.senders ?? [] { sender.track = nil }
+    }
 
     func playback(_ enabled: Bool) {
         playAudio = enabled

@@ -84,12 +84,12 @@ final class CallCenter {
         if incoming?.callId == id { clearIncoming() }
     }
 
-    func enter(_ room: Room, _ entry: ActiveCall) {
+    func enter(_ room: Room, _ entry: ActiveCall, listenOnly: Bool = false) {
         guard !locked, session == nil, !rejecting, RoomInvite.valid(entry.id) else { return }
         if incoming?.callId == entry.id { clearIncoming() }
         guard incoming == nil else { return }
         begin(CallSignal(roomId: room.id, callId: entry.id, type: entry.takeover ? "TAKEOVER" : "JOIN",
-                         video: entry.video), title: room.title)
+                         video: entry.video), title: room.title, listenOnly: listenOnly)
     }
 
     func receive(_ signal: CallSignal) {
@@ -163,11 +163,11 @@ final class CallCenter {
         }
     }
 
-    func accept(title: String) {
+    func accept(title: String, listenOnly: Bool = false) {
         guard !locked, let invitation = incoming, !rejecting, session == nil else { return }
         var start = invitation.control("ACCEPT")
         start.video = invitation.video
-        begin(start, title: title)
+        begin(start, title: title, listenOnly: listenOnly)
     }
 
     func dial(_ room: Room, video: Bool) {
@@ -180,12 +180,13 @@ final class CallCenter {
         guard let previous = session, previous.ended != nil, !locked, incoming == nil else { return }
         let start = CallSignal(roomId: previous.start.roomId, callId: UUID().uuidString.lowercased(),
                                type: "CALL", video: previous.video)
-        begin(start, title: previous.title)
+        begin(start, title: previous.title, listenOnly: previous.listenOnly)
     }
 
-    private func begin(_ start: CallSignal, title: String) {
+    private func begin(_ start: CallSignal, title: String, listenOnly: Bool = false) {
         clearIncoming()
-        let call = CallSession(start: start, title: title, api: api, window: window, media: makeMedia())
+        let call = CallSession(start: start, title: title, api: api, window: window, media: makeMedia(),
+                               listenOnly: listenOnly)
         call.mediaEvents = mediaEvents
         session = call
         call.onFinish = { [weak self] finished in

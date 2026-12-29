@@ -35,6 +35,9 @@ struct CallBanner: View {
                 Spacer()
                 Button("거절", systemImage: "phone.down.fill") { Task { await calls.decline() } }
                     .buttonStyle(.borderedProminent).tint(.red)
+                Button("듣기만", systemImage: "headphones") {
+                    calls.accept(title: room?.title ?? invitation.caller, listenOnly: true)
+                }
                 Button("받기", systemImage: invitation.video == true ? "video.fill" : "phone.fill") {
                     calls.accept(title: room?.title ?? invitation.caller)
                 }.buttonStyle(.borderedProminent).tint(.green)
@@ -51,9 +54,13 @@ struct CallBanner: View {
                 if call.sharing {
                     Button("공유 중지") { call.toggleShare() }.tint(.orange)
                 }
-                Button(call.micOn ? "음소거" : "음소거 해제", systemImage: call.micOn ? "mic.fill" : "mic.slash.fill") {
-                    call.toggleMic()
-                }.disabled(!call.ready)
+                if call.listenOnly {
+                    Label("듣기만", systemImage: "headphones")
+                } else {
+                    Button(call.micOn ? "음소거" : "음소거 해제", systemImage: call.micOn ? "mic.fill" : "mic.slash.fill") {
+                        call.toggleMic()
+                    }.disabled(!call.ready)
+                }
                 Button("통화 보기") { call.hidePanel(); call.compact = false }
                 Button("종료", systemImage: "phone.down.fill") { calls.hangUp() }
                     .buttonStyle(.borderedProminent).tint(.red)
@@ -96,12 +103,13 @@ struct CallView: View {
                     HStack(spacing: 7) {
                         Circle().fill(call.connected ? .green : .orange).frame(width: 7, height: 7)
                         Text(call.status).font(.callout).monospacedDigit()
+                        if call.listenOnly { Label("듣기만", systemImage: "headphones") }
                     }
                     ForEach(call.peers.values.filter(\.active).sorted { $0.id < $1.id }, id: \.id) { peer in
                         Text(peer.name + " · " + (call.peerMedia[peer.id] ?? peer.state.rawValue))
                     }
                     if let quality = call.quality {
-                        Text("왕복 \(quality.rttMs)ms · 손실 \(quality.lossPercent, specifier: "%.1f")%")
+                        CallQualityControl(call: call, sample: quality)
                     }
                     if let warning = call.warning {
                         Text(warning).foregroundStyle(.orange).lineLimit(2)
@@ -209,11 +217,13 @@ struct CallView: View {
     private var controls: some View {
         HStack(alignment: .top, spacing: 13) {
             AudioRouteButton(call: call)
-            control(call.micOn ? "음소거" : "마이크 켜기", call.micOn ? "mic.fill" : "mic.slash.fill",
-                    active: !call.micOn, action: call.toggleMic).disabled(!call.ready || call.waitingAlone || call.locked)
+            if !call.listenOnly {
+                control(call.micOn ? "음소거" : "마이크 켜기", call.micOn ? "mic.fill" : "mic.slash.fill",
+                        active: !call.micOn, action: call.toggleMic).disabled(!call.ready || call.waitingAlone || call.locked)
+            }
             control(call.playbackOn ? "소리 끄기" : "소리 켜기", call.playbackOn ? "speaker.wave.2.fill" : "speaker.slash.fill",
                     active: !call.playbackOn, action: call.togglePlayback).disabled(!call.ready)
-            if call.video {
+            if call.video && !call.listenOnly {
                 control(call.cameraOn ? "카메라 끄기" : "카메라 켜기", call.cameraOn ? "video.fill" : "video.slash.fill",
                         active: !call.cameraOn) { Task { await call.camera(!call.cameraOn) } }
                     .disabled(!call.ready || call.locked || call.waitingAlone || call.cameraBusy || call.sharing || call.choosingScreen)
@@ -255,5 +265,41 @@ struct CallView: View {
                 .background(destructive ? Color.red : active ? Color.white : Color.white.opacity(0.14), in: Circle())
             Text(name).font(.caption).lineLimit(1)
         }.frame(width: 68)
+    }
+}
+
+private struct CallQualityControl: View {
+    let call: CallSession
+    let sample: CallSession.Quality
+    @State private var selected: CallSession.Quality?
+    @State private var result: String?
+
+    var body: some View {
+        HStack {
+            Text("왕복 \(sample.rttMs)ms · 손실 \(sample.lossPercent, specifier: "%.1f")%")
+            Button(call.savingQuality ? "기록 중…" : "품질 기록") { selected = sample }
+                .disabled(call.savingQuality || call.locked)
+        }
+        .alert("통화 품질을 기록할까요?",
+               isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+               presenting: selected) { snapshot in
+            Button("취소", role: .cancel) {}
+            Button("기록하기") {
+                Task {
+                    do {
+                        try await call.recordQuality(snapshot)
+                        result = "통화 품질을 기록했습니다."
+                    } catch { result = errorText(error) }
+                }
+            }
+        } message: { snapshot in
+            Text("왕복 \(snapshot.rttMs)ms · 손실 \(snapshot.lossPercent, specifier: "%.1f")%\n이 측정값만 서버로 전송해 내 통화 기록에 남깁니다.")
+        }
+        if let result {
+            Text(result).task(id: result) {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                self.result = nil
+            }
+        }
     }
 }

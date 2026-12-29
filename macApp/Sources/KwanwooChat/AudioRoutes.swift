@@ -104,9 +104,9 @@ struct AudioRouteButton: View {
             .popover(isPresented: $show) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("통화 오디오").font(.headline)
-                    devices(true)
+                    if !call.listenOnly { devices(true) }
                     devices(false)
-                    if call.video {
+                    if call.video && !call.listenOnly {
                         Divider()
                         Toggle("화면 공유에 시스템 소리 포함", isOn: $call.systemAudio)
                             .disabled(call.sharing || call.choosingScreen)

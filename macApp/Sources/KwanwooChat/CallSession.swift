@@ -36,7 +36,8 @@ final class CallSession {
         let rttMs: Int32
         let lossPercent: Double
     }
-    var quality: Quality?
+    private(set) var quality: Quality?
+    private(set) var savingQuality = false
     var mediaEvents = false
     var peerMedia = [String: String]()
     private var previousMedia = ""
@@ -46,7 +47,8 @@ final class CallSession {
     private(set) var started = false
     private(set) var joined = false
     private(set) var ended: String?
-    private(set) var micOn = true
+    private(set) var listenOnly: Bool
+    private(set) var micOn = false
     private(set) var playbackOn = true
     private(set) var cameraOn = false
     private(set) var cameraBusy = false
@@ -84,7 +86,8 @@ final class CallSession {
     @ObservationIgnored private var localIce = [String: [IceCandidate]]()
     @ObservationIgnored private var negotiating = [String: Int]()
 
-    init(start: CallSignal, title: String, api: ChatAPI, window: SendWindow, media: any CallMedia) {
+    init(start: CallSignal, title: String, api: ChatAPI, window: SendWindow, media: any CallMedia,
+         listenOnly: Bool = false) {
         var start = start
         start.resumeKey = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
         self.start = start
@@ -92,6 +95,7 @@ final class CallSession {
         self.title = title
         self.api = api
         self.media = media
+        self.listenOnly = listenOnly
         socket = CallSocket(api: api, start: start, window: window)
     }
 
@@ -104,7 +108,11 @@ final class CallSession {
                 let servers = try await api.callServers()
                 try Task.checkCancellation()
                 do {
-                    try await media.prepare(video: video, servers: servers)
+                    try await media.prepare(video: video, servers: servers, listenOnly: listenOnly)
+                    if media.listenOnly && !listenOnly {
+                        warning = "입력 장치를 사용할 수 없어 듣기만 모드로 참여합니다."
+                        listenOnly = true
+                    }
                 } catch {
                     if start.type == "ACCEPT", !Task.isCancelled {
                         mediaDeclined = true
@@ -118,8 +126,9 @@ final class CallSession {
                 activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated],
                                                                 reason: "Kwanwoo Chat 통화")
                 if let native = media as? NativeCallMedia { audio.attach(native) }
-                cameraOn = video
-                if video { cameras = media.cameras }
+                micOn = !listenOnly
+                cameraOn = video && !listenOnly
+                if cameraOn { cameras = media.cameras }
                 cameraID = media.cameraID
                 timer = Task { [weak self] in
                     while !Task.isCancelled {
@@ -207,6 +216,7 @@ final class CallSession {
     func unlock() { locked = false }
 
     private func pauseDevices(_ message: String) {
+        guard !listenOnly else { return }
         media.microphone(false)
         micOn = false
         media.screen(false)
@@ -256,7 +266,7 @@ final class CallSession {
     }
 
     func toggleMic() {
-        guard ready, !locked, !waitingAlone else { return }
+        guard ready, !listenOnly, !locked, !waitingAlone else { return }
         micOn.toggle()
         if micOn { warning = nil }
         media.microphone(micOn)
@@ -269,12 +279,12 @@ final class CallSession {
     }
 
     func camera(_ enabled: Bool, device: String? = nil) async {
-        guard video, ready, !locked, !waitingAlone, !cameraBusy, !sharing, !choosingScreen else { return }
+        guard video, ready, !listenOnly, !locked, !waitingAlone, !cameraBusy, !sharing, !choosingScreen else { return }
         cameraBusy = true
         defer { cameraBusy = false }
         do {
             try await media.camera(enabled, device: device)
-            guard ready, !locked, !waitingAlone else { media.pauseCamera(); return }
+            guard ready, !listenOnly, !locked, !waitingAlone else { media.pauseCamera(); return }
             cameraID = media.cameraID
             cameras = media.cameras
             cameraOn = enabled
@@ -289,12 +299,22 @@ final class CallSession {
     }
 
     func toggleShare() {
-        guard video, ready, !cameraBusy else { return }
+        guard video, ready, !listenOnly, !cameraBusy else { return }
         if sharing || choosingScreen { media.screen(false) }
         else if connected && !locked {
             choosingScreen = true
             media.shareScreen(systemAudio: systemAudio)
         }
+    }
+
+    func recordQuality(_ sample: Quality) async throws {
+        guard !locked, ready, joined, ended == nil, mediaEvents, !savingQuality else {
+            throw ChatError.rejected(409, "현재 통화 품질을 기록할 수 없습니다.")
+        }
+        savingQuality = true
+        defer { savingQuality = false }
+        _ = try await api.request("/api/chat/client/calls/" + api.key(start.callId), method: "PATCH",
+                                  json: JSONEncoder().encode(sample))
     }
 
     func tick() {
@@ -321,12 +341,8 @@ final class CallSession {
             if seconds % 15 == 0, let native = media as? NativeCallMedia {
                 native.sampleQuality { [weak self] rtt, loss in
                     guard let self, ended == nil else { return }
-                    let value = Quality(rttMs: rtt, lossPercent: loss)
-                    quality = value
-                    Task { [api, start] in
-                        _ = try? await api.request("/api/chat/client/calls/" + api.key(start.callId), method: "PATCH",
-                                                   json: JSONEncoder().encode(value))
-                    }
+                    guard (0...60_000).contains(rtt), (0...100).contains(loss) else { return }
+                    quality = Quality(rttMs: rtt, lossPercent: loss)
                 }
             }
             let flags = (micOn ? "1" : "0") + (cameraOn ? "1" : "0") + (sharing ? "1" : "0")
@@ -387,6 +403,9 @@ final class CallSession {
         guard ended == nil else { return }
         switch event {
         case .devices: refreshCameras()
+        case .inputFailed:
+            pauseDevices("마이크를 시작하지 못해 듣기만 모드로 전환했습니다.")
+            listenOnly = true
         case .video(let id, let track):
             if id.isEmpty || peers[id]?.active == true { videos[id] = track }
         case .sharing(let enabled):
