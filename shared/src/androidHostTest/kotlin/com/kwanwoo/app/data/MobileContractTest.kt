@@ -1,6 +1,7 @@
 package com.kwanwoo.app.data
 
 import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.feature.account.transferReceipt
 import com.kwanwoo.app.feature.board.BoardSearchGroup
 import com.kwanwoo.app.feature.board.loadBoardMatches
 import com.kwanwoo.app.feature.chat.adminRoomPage
@@ -80,6 +81,8 @@ class MobileContractTest {
         }
         engine.use {
             val api = engine.testApi()
+            val receipt = api.transferReceipt("123", 10000, "456", "00000000-0000-4000-8000-000000000001")
+            assertEquals(10L, receipt.result)
             val members = api.searchMembers("소연")
             assertEquals(MemberSearchHit(4, "소연", "/img/friend.png"), members.list.single())
             assertEquals(null, members.nextBeforeId)

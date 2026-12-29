@@ -10,11 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Card
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,7 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.design.AppHeader
+import com.kwanwoo.app.design.PagingButtons
+import com.kwanwoo.app.design.BackHeader
 import com.kwanwoo.app.design.ConfirmAction
 import com.kwanwoo.app.ui.SystemBackHandler
 import com.kwanwoo.app.ui.requestError
@@ -61,10 +58,10 @@ internal fun TransactionScreen(account: String, name: String?, api: KwanwooApi, 
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        AppHeader(
+        BackHeader(
             title = "거래 내역",
+            onBack = onBack,
             subtitle = name?.takeIf { it.isNotBlank() } ?: account,
-            leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
             trailing = { TextButton(enabled = !loading, onClick = { retry++ }) { Text("새로고침") } },
         )
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -81,10 +78,14 @@ internal fun TransactionScreen(account: String, name: String?, api: KwanwooApi, 
             }
         }
         if (current != null && current.totalPages > 1) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !loading && current.hasPrevious, onClick = { page-- }) { Text("이전") }
+            PagingButtons(
+                hasPrevious = !loading && current.hasPrevious,
+                hasNext = !loading && current.hasNext,
+                onPrevious = { page-- },
+                onNext = { page++ },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            ) {
                 Text("${current.page + 1} / ${current.totalPages}", style = MaterialTheme.typography.labelLarge)
-                TextButton(enabled = !loading && current.hasNext, onClick = { page++ }) { Text("다음") }
             }
         }
     }

@@ -196,6 +196,7 @@ private fun AccountActionDialog(
     var name by remember(account.account) { mutableStateOf(account.name) }
     var settlementAccount by remember(account.account) { mutableStateOf(checking.singleOrNull()) }
     var settlement by remember(account.account) { mutableStateOf<AccountSettlement?>(null) }
+    var receiptOnly by remember(account.account, action) { mutableStateOf(false) }
     var confirmed by remember(account.account, action) { mutableStateOf(action == AccountAction.DELETE) }
     var previewing by remember(account.account) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -205,10 +206,12 @@ private fun AccountActionDialog(
     val moves = if (moving) rememberMoves(owner) else null
     val target = recipientAccount.takeIf { action == AccountAction.TRANSFER }
     val retry = sum != null && moves?.pending(account.account, sum, target) == true
+    val exceedsBalance = action == AccountAction.TRANSFER && sum != null && sum > account.amount
     val sink = settlementAccount
     val estimate = settlement
     if (confirmed) {
-        val title = if (retry) "이전 요청 번호로 다시 시도할까요?" else when (action) {
+        val title = if (receiptOnly) "이전 이체 결과를 확인할까요?"
+        else if (retry) "이전 요청 번호로 다시 시도할까요?" else when (action) {
             AccountAction.TRANSFER -> "이 계좌로 이체할까요?"
             AccountAction.DEPOSIT -> "입금할까요?"
             AccountAction.RENAME -> "계좌 이름을 바꿀까요?"
@@ -226,16 +229,18 @@ private fun AccountActionDialog(
             }
         }
         var resultMessage by remember { mutableStateOf("요청을 완료했습니다") }
-        ConfirmAction(title, summary, action.label, {
+        ConfirmAction(title, summary, if (receiptOnly) "결과 확인" else action.label, {
             if (action == AccountAction.DELETE) onDismiss() else confirmed = false
         }, onUnauthorized, action = {
             when (action) {
                 AccountAction.TRANSFER, AccountAction.DEPOSIT -> {
                     val total = requireNotNull(sum)
-                    val result = requireNotNull(moves).submit(account.account, total, target) { key ->
-                        api.moveAccountFunds(account.account, total, target, key)
+                    val result = requireNotNull(moves).submit(account.account, total, target, receiptOnly) { key ->
+                        if (receiptOnly) api.transferReceipt(account.account, total, requireNotNull(target), key)
+                        else api.moveAccountFunds(account.account, total, target, key)
                     }
-                    result.message?.let { resultMessage = it }
+                    if (receiptOnly) resultMessage = "이전 이체가 정상적으로 처리되었음을 확인했습니다."
+                    else result.message?.let { resultMessage = it }
                 }
                 AccountAction.RENAME -> api.renameAccount(account.account, name.trim())
                 AccountAction.DELETE -> api.removeAccount(account.account)
@@ -269,9 +274,11 @@ private fun AccountActionDialog(
                     FeatureField(amount, { amount = it.asciiDigits() }, "금액 (원)", 18, keyboardOptions = numberKeyboard)
                     Text("최소 10,000원", style = MaterialTheme.typography.bodySmall)
                     if (retry) {
-                        Text("결과를 확인하지 못한 거래입니다. 이미 처리됐다면 다시 반영되지 않습니다.",
+                        val notice = if (exceedsBalance) "이전에 요청한 이체 결과만 확인합니다. 새 이체는 실행하지 않습니다."
+                            else "결과를 확인하지 못한 거래입니다. 이미 처리됐다면 다시 반영되지 않습니다."
+                        Text(notice,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    } else if (action == AccountAction.TRANSFER && sum != null && sum > account.amount) {
+                    } else if (exceedsBalance) {
                         FeatureError("보낼 계좌의 잔액이 부족합니다")
                     }
                 }
@@ -286,6 +293,8 @@ private fun AccountActionDialog(
         confirmButton = {
             TextButton(enabled = valid && !previewing, onClick = {
                 if (action != AccountAction.TERMINATE) {
+                    // A balance update while the confirmation is visible must never turn a lookup into a transfer.
+                    receiptOnly = exceedsBalance
                     confirmed = true
                 } else if (sink != null && !previewing) scope.launch {
                     previewing = true

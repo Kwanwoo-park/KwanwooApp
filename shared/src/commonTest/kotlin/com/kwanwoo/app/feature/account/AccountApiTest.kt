@@ -1,5 +1,6 @@
 package com.kwanwoo.app.feature.account
 
+import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.studyHost
 import com.kwanwoo.app.data.AuthTokens
 import com.kwanwoo.app.data.MemoryTokens
@@ -19,6 +20,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -26,6 +28,36 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToJsonElement
 
 class AccountApiTest {
+    @Test
+    fun receiptLookupNeverFallsBackToTransferOnLegacyServers() = runTest {
+        var saved: String? = null
+        val moves = PendingMoves({ saved }) { saved = it; true }
+        var key = ""
+        assertFailsWith<IllegalStateException> {
+            moves.submit("123", 100000L, "456") { key = it; error("lost response") }
+        }
+        var lookups = 0
+        MockEngine { request ->
+            if (request.url.encodedPath == "/api/mobile/auth/me") return@MockEngine respond("{}", headers = jsonHeaders)
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/account/tran/receipt", request.url.encodedPath)
+            assertEquals(Json.parseToJsonElement("""{"account":"123","amount":100000,"tranAccount":"456","operationKey":"$key"}"""),
+                Json.parseToJsonElement(request.body.toByteArray().decodeToString()))
+            lookups++
+            if (lookups == 1) respond("{}", HttpStatusCode.NotFound, jsonHeaders)
+            else respond("""{"result":10}""", headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            suspend fun lookup() = moves.submit("123", 100000L, "456", receiptOnly = true) {
+                api.transferReceipt("123", 100000L, "456", it)
+            }
+            assertEquals(404, assertFailsWith<ApiException> { lookup() }.statusCode)
+            assertEquals(10L, lookup().result)
+            assertFailsWith<ApiException> { lookup() }
+            assertEquals(2, lookups)
+        }
+    }
+
     @Test
     fun approvalStopsIfLoginChangesBeforeConfirmation() = runTest {
         var attempts = 0

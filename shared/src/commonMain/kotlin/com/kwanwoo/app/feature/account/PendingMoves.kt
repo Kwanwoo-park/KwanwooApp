@@ -2,6 +2,7 @@ package com.kwanwoo.app.feature.account
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.data.SecureVault
 import kotlin.uuid.Uuid
 import kotlinx.serialization.json.Json
@@ -34,9 +35,14 @@ internal class PendingMoves(private val load: () -> String?, private val save: (
         known?.contains("$source:$amount:${target.orEmpty()}") == true
 
     @OptIn(kotlin.uuid.ExperimentalUuidApi::class)
-    suspend fun <T> submit(source: String, amount: Long, target: String?, send: suspend (String) -> T): T {
+    suspend fun <T> submit(
+        source: String, amount: Long, target: String?, receiptOnly: Boolean = false, send: suspend (String) -> T,
+    ): T {
         val request = "$source:$amount:${target.orEmpty()}"
         val entries = read()
+        if (receiptOnly && request !in entries) {
+            throw ApiException("일치하는 미확인 이체가 없습니다. 거래 내역을 확인해 주세요.", 409)
+        }
         val id = entries[request] ?: Uuid.random().toString().also {
             persist(entries + (request to it))
         }

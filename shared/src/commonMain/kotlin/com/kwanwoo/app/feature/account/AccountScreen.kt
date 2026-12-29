@@ -14,11 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -30,7 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.kwanwoo.app.design.AppHeader
+import com.kwanwoo.app.design.BackHeader
 import com.kwanwoo.app.ui.model.Account
 
 @Composable
@@ -51,9 +47,9 @@ fun AccountScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            AppHeader(
+            BackHeader(
                 "계좌 조회",
-                leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
+                onBack = onBack,
                 trailing = { TextButton(onClick = onOpenManagement) { Text("계좌 관리") } },
             )
         }

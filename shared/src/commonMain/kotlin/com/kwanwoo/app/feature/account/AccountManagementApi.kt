@@ -57,6 +57,17 @@ internal suspend fun KwanwooApi.moveAccountFunds(account: String, amount: Long, 
         setBody(AccountTransfer(account, amount, destination, operationKey))
     }.body<ResultResponse>().requireSuccess()
 
+internal suspend fun KwanwooApi.transferReceipt(
+    account: String, amount: Long, destination: String, operationKey: String,
+): ResultResponse = try {
+    // Keep this separate from /tran. An older server can ignore extra request fields.
+    authorizedPost("/api/account/tran/receipt", AccountTransfer(account, amount, destination, operationKey))
+        .body<ResultResponse>().requireSuccess()
+} catch (error: ApiException) {
+    if (error.statusCode != 404 && error.statusCode != 405) throw error
+    throw ApiException("이체 결과를 조회할 수 없습니다. 새 이체를 실행하지 않았습니다. 거래 내역을 확인해 주세요.", error.statusCode)
+}
+
 internal suspend fun KwanwooApi.renameAccount(account: String, name: String): ResultResponse =
     authorizedRequest("/api/account/change/name", HttpMethod.Patch) {
         setBody(AccountName(account, name))
