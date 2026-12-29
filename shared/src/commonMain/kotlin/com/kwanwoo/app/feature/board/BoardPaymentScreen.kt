@@ -12,6 +12,7 @@ import com.kwanwoo.app.design.ConfirmAction
 import com.kwanwoo.app.design.FeatureField
 import com.kwanwoo.app.design.FeatureForm
 import com.kwanwoo.app.design.FeaturePage
+import com.kwanwoo.app.design.HistoryCards
 import com.kwanwoo.app.design.PreferenceSwitch
 import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.ui.model.Post
@@ -118,19 +119,13 @@ internal fun PurchasesScreen(
             FeatureForm {
                 Text("지금 열람할 수 있는 글을 최근 구매 순으로 표시합니다. 전체 결제 내역은 계좌에서 확인할 수 있어요.")
                 panel.Load(page, { purchasedBoards(page) }) { result ->
-                    if (result.posts.isEmpty()) Text("표시할 구매 기록이 없어요.")
-                    result.posts.forEach { item ->
-                        OutlinedCard(onClick = { open(item.id) }, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(item.info, style = MaterialTheme.typography.labelMedium)
-                                Text(item.preview, style = MaterialTheme.typography.titleMedium)
-                                Text("${item.amount} · 다시 읽기", color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { changePage(page - 1) }, enabled = page > 0) { Text("이전") }
-                        TextButton(onClick = { changePage(page + 1) }, enabled = result.hasNext) { Text("다음") }
+                    HistoryCards(
+                        result.posts, "표시할 구매 기록이 없어요.", page, result.hasNext,
+                        onPage = changePage, onOpen = { open(it.id) }, showSinglePageControls = true,
+                    ) { item ->
+                        Text(item.info, style = MaterialTheme.typography.labelMedium)
+                        Text(item.preview, style = MaterialTheme.typography.titleMedium)
+                        Text("${item.amount} · 다시 읽기", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }

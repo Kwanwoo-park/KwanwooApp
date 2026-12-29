@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -81,6 +80,7 @@ import com.kwanwoo.app.core.storage.PhotoAttachment
 import com.kwanwoo.app.data.BoardVisibility
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.Avatar
+import com.kwanwoo.app.design.BackHeader
 import com.kwanwoo.app.design.PreferenceSwitch
 import com.kwanwoo.app.ui.model.Post
 import kotlinx.coroutines.flow.first
@@ -210,7 +210,9 @@ private fun PostCard(
     modifier: Modifier = Modifier,
     onAuthorClick: () -> Unit = { actions.onAuthorClick(post) },
     onOpen: (() -> Unit)? = null,
+    showReport: Boolean = onOpen != null,
 ) {
+    val canReport = showReport && actions.viewerEmail != null && actions.viewerEmail != post.memberEmail
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
@@ -247,7 +249,7 @@ private fun PostCard(
                             Text("${post.price.groupedDigits()}원 · " + if (onOpen == null) "구매하기" else "상세 보기")
                         }
                         BookmarkButton(post, actions)
-                        if (onOpen != null) TextButton(onClick = { actions.onReport(post) }) { Text("신고") }
+                        if (canReport) TextButton(onClick = { actions.onReport(post) }) { Text("신고") }
                     }
                 }
                 return@Column
@@ -293,7 +295,7 @@ private fun PostCard(
                     if (post.acceptsSupport && post.authorId > 0 && actions.viewerEmail != null && actions.viewerEmail != post.memberEmail) {
                         TextButton(onClick = { actions.onSupport(post) }) { Text("후원하기") }
                     }
-                    if (onOpen != null && actions.viewerEmail != null && actions.viewerEmail != post.memberEmail) {
+                    if (canReport) {
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { actions.onReport(post) }) { Text("신고", color = MaterialTheme.colorScheme.error) }
                     }
@@ -357,9 +359,10 @@ internal fun PostDetailScreen(
 
     LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            AppHeader(
+            BackHeader(
                 title = "게시글 상세",
-                leading = { IconButton(enabled = !saving, onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
+                onBack = onBack,
+                backEnabled = !saving,
                 trailing = {
                     if (management != null) Row {
                         TextButton(enabled = !isLoading && errorMessage == null, onClick = { adding = true }) { Text("사진 추가") }
@@ -379,7 +382,7 @@ internal fun PostDetailScreen(
         }
         if (post != null) item {
             PostCard(
-                post, actions, onAuthorClick = onAuthorClick,
+                post, actions, onAuthorClick = onAuthorClick, showReport = moderating,
                 modifier = Modifier.padding(horizontal = 14.dp),
             )
             if (onPrevious != null || onNext != null) {

@@ -25,8 +25,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
 import com.kwanwoo.app.feature.studio.BlockTools
 import androidx.compose.runtime.collectAsState
 import com.kwanwoo.app.core.network.MobileFeature
@@ -47,6 +45,8 @@ import com.kwanwoo.app.core.storage.rememberPhotoPicker
 import com.kwanwoo.app.core.storage.writePost
 import com.kwanwoo.app.data.BoardVisibility
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.Strip
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.feature.account.groupedDigits
 import com.kwanwoo.app.design.AttachmentPreviews
