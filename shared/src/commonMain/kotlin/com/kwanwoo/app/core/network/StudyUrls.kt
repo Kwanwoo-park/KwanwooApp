@@ -5,9 +5,12 @@ import com.kwanwoo.app.data.SERVER_ENVIRONMENT
 import io.ktor.http.URLBuilder
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.takeFrom
 
 internal val studyHost = Url(KwanwooApi.BASE_URL).host
+
+internal fun String.encoded(): String = encodeURLParameter()
 
 // Preserve production keys across upgrades. Test accounts may have the same numeric IDs as real users.
 internal fun serverStorage(name: String): String =
