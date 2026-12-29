@@ -86,13 +86,19 @@ internal class AppNotifications(private val api: KwanwooApi) {
     }
 
     suspend fun pollIncomingCalls(foreground: Boolean, onUnauthorized: () -> Unit) {
+        if (api.chatClient.current?.calls != true) {
+            if (!openedFromPush) incomingCall = null
+            return
+        }
         do {
             var wait = 8_000L
             try {
                 val revision = incomingRevision
-                val live = if (api.chatClient.current?.calls != false) api.loadIncomingCall() else null
+                val live = api.loadIncomingCall()
                 // A push tap may have already fetched a newer, room-specific result.
-                if (revision == incomingRevision) incomingCall = live?.takeUnless { it.callId == dismissedCallId }
+                if (revision == incomingRevision && api.chatClient.current?.calls == true) {
+                    incomingCall = live?.takeUnless { it.callId == dismissedCallId }
+                }
             } catch (exception: Exception) {
                 exception.requestError("수신 통화를 확인하지 못했습니다", onUnauthorized)
                 if (exception is ApiException && exception.statusCode in setOf(401, 403, 404)) return
@@ -125,7 +131,9 @@ internal class AppNotifications(private val api: KwanwooApi) {
                             if (!alreadySeen) {
                                 seen[event.id] = revision
                                 if (seen.size > 100) seen.remove(seen.keys.first())
-                                if (isForeground() && event.readStatus == "UNREAD" && event.notiGroup != "CALL") {
+                                if (isForeground() && event.readStatus == "UNREAD" && event.notiGroup != "CALL" &&
+                                    (event.notiGroup != "CHAT" || api.chatClient.current?.messages == true)
+                                ) {
                                     banner = event
                                 }
                             }
@@ -170,13 +178,14 @@ internal fun rememberNotifications(
     LaunchedEffect(state) {
         if (loggedIn) state.listen({ currentForeground }, { unauthorized() })
     }
-    LaunchedEffect(state, foreground, callInProgress, state.callRevision) {
+    val showCalls = api.chatClient.current?.calls == true
+    LaunchedEffect(state, foreground, callInProgress, state.callRevision, showCalls) {
         if (loggedIn && !callInProgress) state.pollIncomingCalls(foreground) { unauthorized() }
     }
     val call = state.incomingCall
-    DisposableEffect(state, callAlerts, call?.callId, state.openedFromPush) {
+    DisposableEffect(state, callAlerts, call?.callId, state.openedFromPush, showCalls) {
         // Registered devices receive their own background alert from FCM or APNs.
-        if (loggedIn && call != null && !state.openedFromPush && openedPush.value == null &&
+        if (loggedIn && showCalls && call != null && !state.openedFromPush && openedPush.value == null &&
             (foreground || pushToken.value == null)
         ) {
             callAlerts.show(call)
@@ -184,8 +193,11 @@ internal fun rememberNotifications(
         onDispose { call?.let { callAlerts.dismiss(it.callId) } }
     }
     val banner = state.banner
-    LaunchedEffect(state, banner) {
-        if (banner != null) {
+    val showMessages = api.chatClient.current?.messages == true
+    LaunchedEffect(state, banner, showMessages) {
+        if (banner?.notiGroup == "CHAT" && !showMessages) {
+            state.dismissBanner(banner)
+        } else if (banner != null) {
             delay(5_000)
             state.dismissBanner(banner)
         }

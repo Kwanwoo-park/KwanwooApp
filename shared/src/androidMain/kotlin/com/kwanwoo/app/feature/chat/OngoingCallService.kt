@@ -94,7 +94,8 @@ object AndroidCallHost {
 
 internal class AndroidCall(
     val context: Context, val video: Boolean, private val incoming: Boolean,
-    private val event: (CallEvent) -> Unit, private val setMic: (Boolean) -> Unit,
+    private val event: (CallEvent) -> Unit, private val isListener: () -> Boolean,
+    private val setMic: (Boolean) -> Unit,
     private val setCamera: (Boolean) -> Unit, val stopSharing: () -> Unit,
 ) {
     val token = UUID.randomUUID().toString()
@@ -124,7 +125,8 @@ internal class AndroidCall(
     private var systemMuted = false
     private var cameraWanted = video
     val canShowVideo get() = connected && video && AndroidCallHost.canCapture(context)
-    private val micOff get() = muted || systemMuted
+    val listenOnly get() = isListener()
+    private val micOff get() = listenOnly || muted || systemMuted
 
     suspend fun start(): Boolean {
         AndroidCallHost.active = this
@@ -168,10 +170,11 @@ internal class AndroidCall(
     }
 
     fun updateCamera() {
-        if (video) setCamera(cameraWanted && AndroidCallHost.canCapture(context))
+        if (video && !listenOnly) setCamera(cameraWanted && AndroidCallHost.canCapture(context))
     }
 
     fun mute(value: Boolean) {
+        if (listenOnly) return
         muted = value
         if (!value && systemMuted) event(CallEvent.Warning("기기의 마이크 음소거를 먼저 해제해 주세요."))
         applyMute()
@@ -182,6 +185,11 @@ internal class AndroidCall(
         setMic(!micOff)
         event(CallEvent.SystemMute(micOff))
         refresh()
+    }
+
+    fun inputsLost() {
+        applyMute()
+        runCatching { updateForeground?.invoke() }
     }
 
     fun hangup() {
@@ -213,7 +221,12 @@ internal class AndroidCall(
     private fun muteIntent() = command(if (micOff) UNMUTE else MUTE)
 
     fun notification(): Notification {
-        val name = title + (if (micOff) " · 음소거" else "") + (if (sharing) " · 화면 공유 중" else "")
+        val state = when {
+            listenOnly -> " · 듣기만"
+            micOff -> " · 음소거"
+            else -> ""
+        }
+        val name = title + state + (if (sharing) " · 화면 공유 중" else "")
         val person = Person.Builder().setName(name).setImportant(true).build()
         val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.sym_call_outgoing)
@@ -222,7 +235,7 @@ internal class AndroidCall(
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentText(if (connected) "통화 중" else "연결 중")
             .setOnlyAlertOnce(true).setOngoing(true).setSilent(true)
-            .addAction(muteIcon, muteTitle, muteIntent())
+        if (!listenOnly) builder.addAction(muteIcon, muteTitle, muteIntent())
         if (sharing) builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "공유 중지", command(STOP_SHARE))
         context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -237,7 +250,7 @@ internal class AndroidCall(
             RemoteAction(Icon.createWithResource(activity, icon), label, label, intent)
         val end = action(android.R.drawable.sym_call_missed, "통화 종료", command(END))
         val params = PictureInPictureParams.Builder().setAspectRatio(Rational(4, 3))
-            .setActions(listOf(action(muteIcon, muteTitle, muteIntent()), end))
+            .setActions(if (listenOnly) listOf(end) else listOf(action(muteIcon, muteTitle, muteIntent()), end))
         if (Build.VERSION.SDK_INT >= 31) params.setAutoEnterEnabled(true)
         return params.build()
     }
@@ -286,7 +299,7 @@ class OngoingCallService : Service() {
     // Projection permission is granted separately, after this call service has already started.
     private fun promote(call: AndroidCall) {
         var types = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (Build.VERSION.SDK_INT >= 30 && !call.listenOnly) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             if (call.video) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         }

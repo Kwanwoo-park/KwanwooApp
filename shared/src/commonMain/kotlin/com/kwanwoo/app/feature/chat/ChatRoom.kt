@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
@@ -44,6 +43,7 @@ import com.kwanwoo.app.core.storage.rememberDraftStore
 import com.kwanwoo.app.core.storage.rememberPhotoPicker
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.RemoteMember
+import com.kwanwoo.app.design.AppBackButton
 import com.kwanwoo.app.feature.board.rememberBoardPreviews
 import com.kwanwoo.app.ui.model.ChatRoom
 import com.kwanwoo.app.ui.requestError
@@ -59,6 +59,7 @@ internal fun ChatRoomScreen(
     owner: RemoteMember,
     links: ChatMessageLinks,
     appInForeground: Boolean,
+    inCall: Boolean,
     startMessageId: String? = null,
     onManage: (() -> Unit)? = null,
     onTeam: (() -> Unit)? = null,
@@ -81,10 +82,30 @@ internal fun ChatRoomScreen(
     val composer = remember(store, memberId, room.roomId) { ChatComposer(store, memberId, room.roomId) }
     val session = remember(api, composer, email) { ChatSession(api, email, composer) }
     val history = session.history
+    val hint = rememberRoomUpdates(api, session)
     val state = remember(session, listState) { ChatRoomState(listState, startMessageId) }
     val presence = rememberRoomPresence(state, session, api, room.roomId, appInForeground, onUnauthorized)
+    var canCall by remember(session) { mutableStateOf(room.participants.isNotEmpty()) }
+    LaunchedEffect(session, history.activity.members, appInForeground) {
+        if (appInForeground) {
+            try {
+                canCall = api.loadRoomDetails(room.roomId).participants.size >= 2
+            } catch (exception: Exception) {
+                exception.requestError("참여자 조회 실패", onUnauthorized)
+            }
+        }
+    }
+    LaunchedEffect(state, history.activity.removed) {
+        state.search.results = state.search.results?.filterNot { it.id in history.activity.removed }
+    }
     LaunchedEffect(state, startMessageId) {
-        if (startMessageId != null) state.dialog = RoomDialog.Reference(startMessageId)
+        if (!inCall && startMessageId != null) state.dialog = RoomDialog.Reference(startMessageId)
+    }
+    LaunchedEffect(state, inCall) {
+        if (inCall) {
+            state.feature = null
+            state.dialog = null
+        }
     }
     var preference by remember(room.roomId) { mutableStateOf<RoomPreference?>(null) }
     LaunchedEffect(room.roomId, onManage != null, appInForeground) {
@@ -132,18 +153,18 @@ internal fun ChatRoomScreen(
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {
         ChatRoomHeader(
-            room, onBack, onVoiceCall,
+            room, onBack, if (inCall || !canCall) null else onVoiceCall,
             onSearch = { state.dialog = RoomDialog.Search },
             onDetails = { state.feature = RoomFeature.DETAILS },
         )
-        ClientTools(api, session, onJoin)
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        ClientTools(api, session, onJoin, showTools = !inCall, hint = hint, foreground = appInForeground)
+        if (!inCall) Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             if (onTeam != null) TextButton(onClick = onTeam) { Text("모임 · 그룹 할 일") }
             if (onManage != null) TextButton(onClick = onManage) { Text("방 관리 · 예약") }
             TextButton(onClick = onSplit) { Text("더치페이") }
             if (onResources != null) TextButton(onClick = onResources) { Text("자료함") }
         }
-        if (onManage != null) {
+        if (!inCall && onManage != null) {
             preference?.let { row ->
                 if (row.notice != null && row.noticeId != null && !history.isRemoved(row.noticeId)) {
                     TextButton(onClick = { state.dialog = RoomDialog.Reference(row.noticeId) }) {
@@ -239,7 +260,7 @@ private fun ChatSeparator(label: String) {
 private fun ChatRoomHeader(
     room: ChatRoom,
     onBack: () -> Unit,
-    onCall: () -> Unit,
+    onCall: (() -> Unit)?,
     onSearch: () -> Unit,
     onDetails: () -> Unit,
 ) {
@@ -247,9 +268,9 @@ private fun ChatRoomHeader(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") }
+        AppBackButton(onBack)
         Text(room.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (room.participants.isNotEmpty()) {
+        if (onCall != null) {
             IconButton(onClick = onCall) { Icon(Icons.Outlined.Call, "음성·영상 통화", tint = MaterialTheme.colorScheme.primary) }
         }
         IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "대화 검색") }

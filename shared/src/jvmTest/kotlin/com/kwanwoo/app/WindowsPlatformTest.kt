@@ -147,17 +147,20 @@ class WindowsPlatformTest {
         runBlocking {
             try {
                 withTimeout(25_000) {
-                    left.prepare(false, false, emptyList()) {
+                    left.prepare(false, false, emptyList(), listenOnly = true) {
                         if (it is CallEvent.Connection && it.connected) connected.complete(Unit)
                     }
-                    right.prepare(false, true, emptyList()) {}
+                    right.prepare(false, true, emptyList(), listenOnly = false) {}
                     val offer = left.offer("right", false)
-                    assertTrue("m=audio" in offer)
+                    assertTrue(left.listenOnly)
+                    assertTrue("m=audio" in offer && "a=recvonly" in offer)
+                    assertFalse("m=video" in offer || "a=sendrecv" in offer)
                     right.answer("left", left.completeSdp("right"))
                     left.receiveAnswer("right", right.completeSdp("left"))
                     connected.await()
                     right.microphone(false)
-                    right.speaker(false)
+                    assertFalse(right.supportsSpeakerSwitch)
+                    assertFalse(right.speaker(false))
                 }
             } finally {
                 right.close()

@@ -9,17 +9,17 @@ import android.os.Build
 import com.kwanwoo.app.core.network.ApiException
 import org.webrtc.audio.JavaAudioDeviceModule
 
+internal fun AudioManager.callMicrophones() = getDevices(AudioManager.GET_DEVICES_INPUTS).filter {
+    it.type in setOf(AudioDeviceInfo.TYPE_BUILTIN_MIC, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY)
+}
+
 internal class CallInputs(private val manager: AudioManager, private val module: JavaAudioDeviceModule) {
     private var preferred: Int? = null
 
-    private fun microphones() = manager.getDevices(AudioManager.GET_DEVICES_INPUTS).filter {
-        it.type in setOf(AudioDeviceInfo.TYPE_BUILTIN_MIC, AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_BLE_HEADSET)
-    }
-
     fun choices(): List<CallAudioDevice> {
-        val devices = microphones()
+        val devices = manager.callMicrophones()
         val active = manager.activeRecordingConfigurations.firstOrNull {
             it.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION
         }?.audioDevice?.id
@@ -31,7 +31,7 @@ internal class CallInputs(private val manager: AudioManager, private val module:
     }
 
     fun select(id: String): Boolean {
-        val device = microphones().firstOrNull { "mic-${it.id}" == id } ?: return false
+        val device = manager.callMicrophones().firstOrNull { "mic-${it.id}" == id } ?: return false
         module.setPreferredInputDevice(device)
         preferred = device.id
         return true

@@ -167,18 +167,20 @@ internal fun AppState.MainScreen(
             }
             Screen.Memos -> {
                 val back = navigation::back
-                MemoAccess(back) { owner -> MemoScreen(api, owner, back, ::sessionExpired) { excerpt ->
-                    views.memoExcerpt = excerpt
-                    navigation.openScreen(Screen.Write)
-                } }
+                MemberAccess(back) { owner -> MemoScreen(api, owner, back, ::sessionExpired, ::writeFromMemo) }
             }
         }
     }
 }
 
-// Opening the editor with a temporary owner would reset its text as soon as /me returns.
+internal fun AppState.writeFromMemo(excerpt: String) {
+    views.memoExcerpt = excerpt
+    navigation.openScreen(Screen.Write)
+}
+
+// Opening an editor with a temporary owner would reset its text as soon as /me returns.
 @Composable
-internal fun AppState.MemoAccess(onBack: () -> Unit, content: @Composable (Long) -> Unit) {
+internal fun AppState.MemberAccess(onBack: () -> Unit, title: String = "개인 메모", content: @Composable (Long) -> Unit) {
     val owner = currentMember?.id?.takeIf { it > 0 }
     if (owner != null) {
         key(owner) { content(owner) }
@@ -193,7 +195,7 @@ internal fun AppState.MemoAccess(onBack: () -> Unit, content: @Composable (Long)
             error = exception.requestError("회원 정보를 불러오지 못했습니다", ::sessionExpired)
         }
     }
-    FeaturePage("개인 메모", onBack) {
+    FeaturePage(title, onBack) {
         if (error == null) LinearProgressIndicator()
         else FeatureError(error) { attempt++ }
     }
@@ -328,13 +330,14 @@ private fun AppState.Chat(room: ChatRoom, owner: RemoteMember, appInForeground: 
         ),
         api = api,
         owner = owner,
-        appInForeground = appInForeground && calls.request == null,
+        appInForeground = appInForeground && (calls.request == null || calls.chatSession != null),
+        inCall = calls.chatSession?.start?.roomId == room.roomId,
         startMessageId = chats.sourceMessageId,
         onManage = if (MobileFeature.ORGANIZER.key in supported) ({
             openChatSettings(room.roomId)
         }) else null,
-        onBack = navigation::back,
-        onLeave = { chats.leave(room) },
+        onBack = ::backFromContent,
+        onLeave = { chats.leave(room.roomId) },
         onShare = rememberShareLink(),
         onVoiceCall = { calls.open(VoiceCall(room.roomId)) },
         onJoin = { calls.open(it) },

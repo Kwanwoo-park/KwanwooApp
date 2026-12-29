@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.data.studio
 import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.navigation.guestAccessible
@@ -52,11 +54,11 @@ import com.kwanwoo.app.feature.chat.rememberCallAlerts
 import com.kwanwoo.app.feature.member.ReportTarget
 import com.kwanwoo.app.feature.member.ReportTargetType
 import com.kwanwoo.app.feature.chat.CompactCall
+import com.kwanwoo.app.feature.chat.CallChatBar
 import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.feature.notification.rememberNotifications
 import com.kwanwoo.app.feature.studio.MaintenanceNotice
 import com.kwanwoo.app.feature.studio.StudioTab
-import com.kwanwoo.app.feature.studio.studio
 import com.kwanwoo.app.ui.SystemBackHandler
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.model.toAuthor
@@ -117,7 +119,9 @@ private fun AppState.Session(foreground: Boolean, dark: Boolean) {
             if (calls.pictureInPicture) {
                 CompactCall(activeCall, visible = loggedIn && !requiresUnlock())
             } else PrivacyGate(foreground) {
-                Column(Modifier.fillMaxSize()) {
+                val chatCall = calls.chatSession
+                Column(Modifier.fillMaxSize().then(if (chatCall != null) Modifier.statusBarsPadding() else Modifier)) {
+                    if (chatCall != null) CallChatBar(chatCall, calls::showCall, calls::end)
                     if (loggedIn) MaintenanceNotice(api, foreground, currentMember?.id, ::sessionExpired)
                     Box(Modifier.weight(1f)) { Content(foreground, notifications) }
                 }
@@ -174,7 +178,7 @@ private fun AppState.Content(appInForeground: Boolean, notifications: AppNotific
     val wide = loggedIn && feature == null && wideDesktop()
     val bottomBar: @Composable () -> Unit = { if (!wide) NavigationBar(notifications.unreadCount) }
     if (loggedIn && feature == null && navigation.backScreen != null && !dialogs.settingsOpen && navigation.postSheet == null) {
-        SystemBackHandler(onBack = navigation::back)
+        SystemBackHandler(onBack = ::backFromContent)
     }
     val chat = navigation.screen == Screen.Chats || navigation.screen == Screen.ChatRoom
     val bounded = LocalDesktop.current && (loggedIn || feature != null) && !(wide && chat)
@@ -192,6 +196,13 @@ private fun AppState.Content(appInForeground: Boolean, notifications: AppNotific
             }
         }
     }
+}
+
+internal fun AppState.backFromContent() {
+    val roomId = calls.chatSession?.start?.roomId
+    if (roomId != null && navigation.screen == Screen.ChatRoom && chats.current?.roomId == roomId) {
+        calls.showCall()
+    } else navigation.back()
 }
 
 @Composable
@@ -308,11 +319,14 @@ private fun AppState.Login() {
     LoginScreen(
         isLoading = loginLoading,
         errorMessage = loginError,
+        waitFor = ::loginWait,
+        onWaitExpired = ::clearExpiredLoginWaits,
+        onEmailChange = { loginError = null },
         rooftopLogin = rooftopLogin,
         onRooftopLogin = { rooftopLogin = it },
         onLogin = { email, password ->
             scope.launch {
-                signIn("로그인에 실패했습니다") { api.login(email, password) }
+                signIn("로그인에 실패했습니다", email) { api.login(email, password) }
             }
         },
         onOAuthLogin = { provider ->

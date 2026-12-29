@@ -13,6 +13,7 @@ import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.feature.studio.StudioTab
 import com.kwanwoo.app.core.navigation.PostSheet
 import com.kwanwoo.app.core.navigation.allowsCallPrompt
+import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.storage.clearMemberShares
 import com.kwanwoo.app.core.storage.rememberDraftStore
@@ -166,18 +167,30 @@ internal fun AppState.Banner(appInForeground: Boolean, notifications: AppNotific
 
 @Composable
 internal fun AppState.CallOverlay(appInForeground: Boolean, notifications: AppNotifications) {
+    if (calls.chatSession != null) return
     val canPrompt = features.lastOrNull().allowsCallPrompt() && dialogs.reportTarget == null &&
         dialogs.roomAction == null && !dialogs.settingsOpen && navigation.postSheet == null &&
         !dialogs.photoEditorOpen && !dialogs.withdrawDialogOpen
     if (calls.request != null) {
-        VoiceCallWindow(calls)
+        VoiceCallWindow(calls, ::sessionExpired) { active ->
+            val id = active.start.roomId
+            ensureMember()
+            val room = chats.current?.takeIf { it.roomId == id } ?: chats.findJoinedRoom(id)
+                ?: throw ApiException("참여 중인 채팅방을 찾을 수 없습니다.")
+            if (calls.session === active && active.ready && active.ended == null) {
+                if (navigation.screen != Screen.ChatRoom || features.isNotEmpty() || chats.current?.roomId != id) {
+                    chats.open(room)
+                }
+                calls.showChat(active)
+            }
+        }
     } else if (appInForeground && (notifications.openedFromPush || canPrompt)) {
         notifications.incomingCall?.let { call ->
             IncomingCallDialog(
                 api, call,
-                onAccept = {
+                onAccept = { listenOnly ->
                     notifications.dismissCall(call.callId)
-                    calls.open(VoiceCall(call.roomId, call.callId, call.video))
+                    calls.open(VoiceCall(call.roomId, call.callId, call.video, listenOnly = listenOnly))
                 },
                 onDismiss = { notifications.dismissCall(call.callId) },
                 onUnauthorized = ::sessionExpired,

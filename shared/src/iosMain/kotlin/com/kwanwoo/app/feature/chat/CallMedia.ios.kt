@@ -36,8 +36,9 @@ interface IosRtcEvents {
 }
 
 interface IosRtcEngine {
+    val listenOnly: Boolean
     fun localSdp(peer: String, completeOnly: Boolean): String?
-    fun prepare(video: Boolean, incoming: Boolean, roomVoice: Boolean, servers: List<RtcIceServer>, events: IosRtcEvents, completion: IosRtcCompletion)
+    fun prepare(video: Boolean, incoming: Boolean, roomVoice: Boolean, listenOnly: Boolean, servers: List<RtcIceServer>, events: IosRtcEvents, completion: IosRtcCompletion)
     fun offer(peer: String, restart: Boolean, completion: IosRtcCompletion)
     fun answer(peer: String, offer: String, completion: IosRtcCompletion)
     fun receiveAnswer(peer: String, answer: String, completion: IosRtcCompletion)
@@ -79,7 +80,12 @@ private class IosCallMedia(private val engine: IosRtcEngine, private val roomVoi
             })
         }
 
-    override suspend fun prepare(video: Boolean, incoming: Boolean, servers: List<RtcIceServer>, event: (CallEvent) -> Unit) {
+    override val listenOnly get() = engine.listenOnly
+    override val systemOutputOnly get() = listenOnly
+
+    override suspend fun prepare(
+        video: Boolean, incoming: Boolean, servers: List<RtcIceServer>, listenOnly: Boolean, event: (CallEvent) -> Unit,
+    ) {
         val callbacks = object : IosRtcEvents {
             override fun ice(peer: String, candidate: String, mid: String?, line: Int) =
                 event(CallEvent.LocalIce(peer, Candidate(candidate, mid, line)))
@@ -91,7 +97,7 @@ private class IosCallMedia(private val engine: IosRtcEngine, private val roomVoi
             override fun problem(message: String, fatal: Boolean) =
                 event(if (fatal) CallEvent.Failure(message) else CallEvent.Warning(message))
         }
-        request { engine.prepare(video, incoming, roomVoice, servers, callbacks, it) }
+        request { engine.prepare(video, incoming, roomVoice, listenOnly, servers, callbacks, it) }
     }
 
     override fun localSdp(peer: String, completeOnly: Boolean) = engine.localSdp(peer, completeOnly)

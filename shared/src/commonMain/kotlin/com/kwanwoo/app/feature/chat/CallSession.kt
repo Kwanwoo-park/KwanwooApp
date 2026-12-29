@@ -5,14 +5,15 @@ import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.*
-import io.ktor.client.request.setBody
-import io.ktor.http.HttpMethod
 import kotlinx.coroutines.channels.Channel
 
 private const val PEER_CONNECTION_FAILED = "참여자와 연결하지 못했습니다."
 
 // Keep native media alive across signaling reconnects. Serialize callbacks and network events on Main.
-internal class CallSession(val start: CallSignal, val media: CallMedia) {
+internal class CallSession(
+    val start: CallSignal, val media: CallMedia, private val requestedListenOnly: Boolean = false,
+) {
+    val listenOnly get() = requestedListenOnly || media.listenOnly
     val video = start.video == true
     var title by mutableStateOf(callMediaLabel(video))
         private set
@@ -61,7 +62,7 @@ internal class CallSession(val start: CallSignal, val media: CallMedia) {
             prepare(api)
             processEvents(api, onUnauthorized)
         } catch (e: Exception) {
-            ended = e.requestError("통화를 시작하지 못했습니다. 연결과 기기 권한을 확인해 주세요.", onUnauthorized)
+            ended = e.requestError("통화를 시작하지 못했습니다. 연결 상태를 확인해 주세요.", onUnauthorized)
         } finally {
             // Release media immediately. The signaling job can still be flushing HANGUP.
             ready = false
@@ -80,16 +81,18 @@ internal class CallSession(val start: CallSignal, val media: CallMedia) {
         details.name.takeIf { it.isNotBlank() }?.let { title = it }
         val servers = api.callIceServers()
         try {
-            media.prepare(video, incoming, servers) { events.trySend(it) }
+            media.prepare(video, incoming, servers, requestedListenOnly) { events.trySend(it) }
         } catch (e: Exception) {
             if (e !is CancellationException && incoming) {
                 withTimeoutOrNull(2_000) { runCatching { api.rejectIncomingCall(start.callId) } }
             }
             throw e
         }
+        micOn = !listenOnly
+        cameraOn = video && !listenOnly
         ready = true
-        if (privacyLocked && video) media.camera(false)
-        if (video && media.useSpeakerForVideo()) loudspeaker = media.speaker(true)
+        if (privacyLocked && cameraOn) media.camera(false)
+        if (video && media.supportsSpeakerSwitch && media.useSpeakerForVideo()) loudspeaker = media.speaker(true)
     }
 
     private suspend fun CoroutineScope.processEvents(api: KwanwooApi, onUnauthorized: () -> Unit) {
@@ -109,15 +112,7 @@ internal class CallSession(val start: CallSignal, val media: CallMedia) {
         try {
             while (ended == null) {
                 ensureActive()
-                val event = events.receive()
-                handle(event)
-                if (event is CallEvent.Quality && api.chatClient.available && roomIdentifier.matches(start.callId)) {
-                    launch {
-                        runCatching {
-                            api.authorizedRequest("/api/chat/client/calls/" + start.callId, HttpMethod.Patch) { setBody(event) }
-                        }
-                    }
-                }
+                handle(events.receive())
             }
         } finally {
             socket.cancel()
@@ -126,7 +121,7 @@ internal class CallSession(val start: CallSignal, val media: CallMedia) {
     }
 
     fun toggleMic() {
-        if (!ready) return
+        if (!ready || listenOnly) return
         micOn = !micOn
         media.microphone(micOn)
     }
@@ -141,7 +136,7 @@ internal class CallSession(val start: CallSignal, val media: CallMedia) {
     }
 
     fun toggleCamera() {
-        if (!ready || privacyLocked || !video || sharing) return
+        if (!ready || listenOnly || privacyLocked || !video || sharing) return
         cameraOn = !cameraOn
         media.camera(cameraOn)
     }
@@ -152,7 +147,7 @@ internal class CallSession(val start: CallSignal, val media: CallMedia) {
     }
 
     fun toggleSpeaker() {
-        if (!ready) return
+        if (!ready || !media.supportsSpeakerSwitch) return
         if (media.speaker(!loudspeaker)) {
             loudspeaker = !loudspeaker
             warning = null
@@ -170,15 +165,20 @@ internal class CallSession(val start: CallSignal, val media: CallMedia) {
             is CallEvent.Received -> receive(event.signal)
             is CallEvent.Failure -> ended = event.message
             is CallEvent.Warning -> warning = event.message
-            is CallEvent.SystemMute -> micOn = !event.muted
+            is CallEvent.SystemMute -> {
+                micOn = !listenOnly && !event.muted
+                if (listenOnly) cameraOn = false
+            }
             is CallEvent.Output -> loudspeaker = event.speaker
             is CallEvent.Sharing -> {
-                if (event.active && (privacyLocked || !video)) media.stopSharing()
+                if (event.active && (listenOnly || privacyLocked || !video)) media.stopSharing()
                 else sharing = event.active
             }
             is CallEvent.LocalIce -> participants.localIce(event)
             is CallEvent.Connection -> participants.connection(event, seconds, reconnectingSince == null)
-            is CallEvent.Quality -> quality = event
+            is CallEvent.Quality -> if (event.rttMs in 0..60_000 && event.lossPercent in 0.0..100.0) {
+                quality = event
+            }
             CallEvent.Tick -> tick()
         }
     }

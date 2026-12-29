@@ -40,34 +40,35 @@ private final class NativeCallMedia: NSObject, IosRtcEngine {
     private var closed = false
 
     private var roomVoice = false
+    private var receiveVideo = false
+    private(set) var listenOnly = false
 
     func localSdp(peer: String, completeOnly: Bool) -> String? {
         guard let pc = peers[peer], !completeOnly || pc.iceGatheringState == .complete else { return nil }
         return pc.localDescription?.sdp
     }
 
-    func prepare(video: Bool, incoming: Bool, roomVoice: Bool, servers: [RtcIceServer], events: IosRtcEvents, completion: IosRtcCompletion) {
+    func prepare(video: Bool, incoming: Bool, roomVoice: Bool, listenOnly: Bool,
+                 servers: [RtcIceServer], events: IosRtcEvents, completion: IosRtcCompletion) {
         self.roomVoice = roomVoice
         self.events = events
         self.incoming = incoming
+        receiveVideo = video
         iceServers = servers.map { RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential) }
+        if listenOnly || AVCaptureDevice.default(for: .audio) == nil ||
+            (video && RTCCameraVideoCapturer.captureDevices().isEmpty) {
+            start(listenOnly: true, completion: completion)
+            return
+        }
         requestAccess(.audio) { [weak self] granted in
             guard let self, !self.closed else { return }
-            guard granted else {
-                completion.finish(value: nil, error: "설정에서 마이크 권한을 허용해 주세요.")
-                return
-            }
-            if video {
+            if granted && video {
                 self.requestAccess(.video) { [weak self] allowed in
                     guard let self, !self.closed else { return }
-                    guard allowed else {
-                        completion.finish(value: nil, error: "설정에서 카메라 권한을 허용해 주세요.")
-                        return
-                    }
-                    self.start(video: true, completion: completion)
+                    self.start(listenOnly: !allowed, completion: completion)
                 }
             } else {
-                self.start(video: false, completion: completion)
+                self.start(listenOnly: !granted, completion: completion)
             }
         }
     }
@@ -78,7 +79,8 @@ private final class NativeCallMedia: NSObject, IosRtcEngine {
         }
     }
 
-    private func start(video: Bool, completion: IosRtcCompletion) {
+    private func start(listenOnly: Bool, completion: IosRtcCompletion) {
+        self.listenOnly = listenOnly
         audio.onEnd = { [weak self] in
             self?.microphoneTrack?.isEnabled = false
             self?.camera(enabled: false)
@@ -89,13 +91,13 @@ private final class NativeCallMedia: NSObject, IosRtcEngine {
             self?.events?.mute(muted: muted)
         }
         audio.onOutput = { [weak self] loud in self?.events?.output(speaker: loud) }
-        audio.start(video: video, incoming: incoming, roomVoice: roomVoice) { [weak self] success in
+        audio.start(video: receiveVideo, incoming: incoming, roomVoice: roomVoice, listenOnly: listenOnly) { [weak self] success in
             guard let self, !self.closed else { return }
             guard success else {
                 completion.finish(value: nil, error: "통화 오디오를 사용할 수 없습니다.")
                 return
             }
-            self.startTracks(video: video, completion: completion)
+            self.startTracks(completion: completion)
         }
     }
 
@@ -126,15 +128,31 @@ private final class NativeCallMedia: NSObject, IosRtcEngine {
         }
     }
 
-    private func startTracks(video: Bool, completion: IosRtcCompletion) {
-        let factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(),
-                                                decoderFactory: RTCDefaultVideoDecoderFactory())
+    private func makeFactory() -> RTCPeerConnectionFactory {
+        let encoder = RTCDefaultVideoEncoderFactory()
+        let decoder = RTCDefaultVideoDecoderFactory()
+        if listenOnly {
+            return RTCPeerConnectionFactory(encoderFactory: encoder, decoderFactory: decoder, audioDevice: PlaybackDevice())
+        }
+        return RTCPeerConnectionFactory(encoderFactory: encoder, decoderFactory: decoder)
+    }
+
+    private func startTracks(completion: IosRtcCompletion) {
+        let factory = makeFactory()
         self.factory = factory
         previousIdleTimer = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = video
+        UIApplication.shared.isIdleTimerDisabled = receiveVideo
+        if receiveVideo {
+            picture = CallPictureInPicture()
+            picture?.visibilityChanged = { [weak self] in self?.updateCapture() }
+        }
+        guard !listenOnly else {
+            completion.finish(value: nil, error: nil)
+            return
+        }
         let source = factory.audioSource(with: constraints)
         microphoneTrack = factory.audioTrack(with: source, trackId: "mic")
-        guard video else {
+        guard receiveVideo else {
             completion.finish(value: nil, error: nil)
             return
         }
@@ -150,8 +168,6 @@ private final class NativeCallMedia: NSObject, IosRtcEngine {
             backgroundCamera = true
         }
         wantsCamera = true
-        picture = CallPictureInPicture()
-        picture?.visibilityChanged = { [weak self] in self?.updateCapture() }
         let center = NotificationCenter.default
         for name in [UIApplication.didEnterBackgroundNotification, UIApplication.didBecomeActiveNotification,
                      UIApplication.protectedDataWillBecomeUnavailableNotification,
@@ -201,8 +217,21 @@ private final class NativeCallMedia: NSObject, IosRtcEngine {
     }
 
     private func cameraError(_ message: String, completion: IosRtcCompletion?) {
-        if let completion { completion.finish(value: nil, error: message) }
-        else { events?.problem(message: message, fatal: false) }
+        guard let completion else {
+            events?.problem(message: message, fatal: false)
+            return
+        }
+        // Camera startup failed after permission was granted. No peer has been created yet.
+        listenOnly = true
+        wantsCamera = false
+        capturing = false
+        capturer?.stopCapture()
+        capturer = nil
+        tracks.removeValue(forKey: local)
+        videoSource = nil
+        microphoneTrack = nil
+        factory = makeFactory()
+        completion.finish(value: nil, error: nil)
     }
 
     private var mirror: CGAffineTransform {
@@ -300,22 +329,40 @@ private final class NativeCallMedia: NSObject, IosRtcEngine {
         RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
     }
 
-    private func connection(_ peer: String) -> RTCPeerConnection? {
+    private func connection(_ peer: String, offering: Bool = false) -> RTCPeerConnection? {
         if let current = peers[peer] { return current }
         let config = RTCConfiguration()
         config.iceServers = iceServers
         config.sdpSemantics = .unifiedPlan
         config.bundlePolicy = .maxBundle
-        guard !closed, let microphoneTrack,
-              let pc = factory?.peerConnection(with: config, constraints: constraints, delegate: self) else { return nil }
+        guard !closed, let pc = factory?.peerConnection(with: config, constraints: constraints, delegate: self) else { return nil }
+        if listenOnly {
+            // When answering, setRemoteDescription provides the media sections.
+            if offering {
+                let receive = RTCRtpTransceiverInit()
+                receive.direction = .recvOnly
+                guard pc.addTransceiver(of: .audio, init: receive) != nil,
+                      !receiveVideo || pc.addTransceiver(of: .video, init: receive) != nil else {
+                    pc.close()
+                    return nil
+                }
+            }
+        } else {
+            guard let microphoneTrack, pc.add(microphoneTrack, streamIds: ["study"]) != nil else {
+                pc.close()
+                return nil
+            }
+            if let camera = tracks[local], pc.add(camera, streamIds: ["study"]) == nil {
+                pc.close()
+                return nil
+            }
+        }
         peers[peer] = pc
-        guard pc.add(microphoneTrack, streamIds: ["study"]) != nil else { return nil }
-        if let camera = tracks[local], pc.add(camera, streamIds: ["study"]) == nil { return nil }
         return pc
     }
 
     func offer(peer: String, restart: Bool, completion: IosRtcCompletion) {
-        guard let pc = connection(peer) else {
+        guard let pc = connection(peer, offering: true) else {
             completion.finish(value: nil, error: negotiationError)
             return
         }

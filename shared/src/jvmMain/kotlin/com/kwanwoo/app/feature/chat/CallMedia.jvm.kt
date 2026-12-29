@@ -20,16 +20,21 @@ import dev.onvoid.webrtc.RTCPeerConnection
 import dev.onvoid.webrtc.RTCPeerConnectionState
 import dev.onvoid.webrtc.RTCRtpSender
 import dev.onvoid.webrtc.RTCRtpTransceiver
+import dev.onvoid.webrtc.RTCRtpTransceiverDirection
+import dev.onvoid.webrtc.RTCRtpTransceiverInit
 import dev.onvoid.webrtc.RTCSdpType
 import dev.onvoid.webrtc.RTCSessionDescription
 import dev.onvoid.webrtc.RTCStatsType
 import dev.onvoid.webrtc.SetSessionDescriptionObserver
 import dev.onvoid.webrtc.media.MediaDevices
+import dev.onvoid.webrtc.media.MediaStreamTrack
 import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 import dev.onvoid.webrtc.media.audio.AudioOptions
 import dev.onvoid.webrtc.media.audio.AudioTrack
+import dev.onvoid.webrtc.media.audio.CustomAudioSource
+import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
 import dev.onvoid.webrtc.media.video.VideoTrack
@@ -55,7 +60,9 @@ internal class WindowsCallMedia(
     private var cameraEnabled = false
     private var screen: VideoDesktopSource? = null
     private var screenTrack: VideoTrack? = null
-    private var output = true
+    override var listenOnly = false
+        private set
+    private var receiveVideo = false
     private var inputId: String? = null
     private var outputId: String? = null
     private var closed = false
@@ -67,7 +74,8 @@ internal class WindowsCallMedia(
     private val video = WindowsVideo()
 
     override suspend fun prepare(
-        video: Boolean, incoming: Boolean, servers: List<RtcIceServer>, event: (CallEvent) -> Unit,
+        video: Boolean, incoming: Boolean, servers: List<RtcIceServer>,
+        listenOnly: Boolean, event: (CallEvent) -> Unit,
     ) {
         emit = event
         try {
@@ -84,6 +92,17 @@ internal class WindowsCallMedia(
             devices = module
             val engine = PeerConnectionFactory(module)
             factory = engine
+            receiveVideo = video
+            this.listenOnly = listenOnly || !openInputs(module, engine, video)
+        } catch (_: LinkageError) {
+            throw ApiException("Windows 통화 라이브러리를 불러오지 못했습니다.")
+        }
+    }
+
+    private fun openInputs(module: AudioDeviceModuleBase, engine: PeerConnectionFactory, video: Boolean): Boolean {
+        try {
+            if (module.recordingDevices.isEmpty()) return false
+            module.initRecording()
             val source = engine.createAudioSource(AudioOptions().apply {
                 echoCancellation = true
                 noiseSuppression = true
@@ -98,13 +117,43 @@ internal class WindowsCallMedia(
                 cameraTrack = engine.createVideoTrack("camera", sourceCamera)
                 this.video.attach(null, cameraTrack)
             }
-            event(CallEvent.Output(true))
-        } catch (_: LinkageError) {
-            throw ApiException("Windows 통화 라이브러리를 불러오지 못했습니다.")
+            return true
+        } catch (_: Exception) {
+            // A partial video setup must not turn into an audio-only broadcast.
+            runCatching { camera?.stop() }
+            cameraTrack?.dispose()
+            camera?.dispose()
+            microphone?.dispose()
+            runCatching { module.stopRecording() }
+            cameraEnabled = false
+            cameraTrack = null
+            camera = null
+            microphone = null
+            return false
         }
     }
 
-    private fun connection(peer: String): RTCPeerConnection = peers.getOrPut(peer) {
+    // webrtc-java requires a track to specify the media kind. These empty sources
+    // never open a capture device, and are detached before creating the offer.
+    private fun addReceivers(pc: RTCPeerConnection, engine: PeerConnectionFactory) {
+        fun receive(track: MediaStreamTrack) {
+            try {
+                track.isEnabled = false
+                val options = RTCRtpTransceiverInit().apply { direction = RTCRtpTransceiverDirection.RECV_ONLY }
+                pc.removeTrack(pc.addTransceiver(track, options).sender)
+            } finally {
+                track.dispose()
+            }
+        }
+        val audioSource = CustomAudioSource()
+        try { receive(engine.createAudioTrack("receive-audio", audioSource)) } finally { audioSource.dispose() }
+        if (receiveVideo) {
+            val videoSource = CustomVideoSource()
+            try { receive(engine.createVideoTrack("receive-video", videoSource)) } finally { videoSource.dispose() }
+        }
+    }
+
+    private fun connection(peer: String, offering: Boolean): RTCPeerConnection = peers.getOrPut(peer) {
         val engine = checkNotNull(factory)
         val pc = engine.createPeerConnection(configuration, object : PeerConnectionObserver {
             override fun onIceCandidate(candidate: RTCIceCandidate) {
@@ -125,28 +174,35 @@ internal class WindowsCallMedia(
                     if (peer !in peers) return@invokeLater
                     when (track) {
                         is VideoTrack -> video.attach(peer, track)
-                        is AudioTrack -> {
-                            track.isEnabled = output
-                            audio[peer] = track
-                        }
+                        is AudioTrack -> audio[peer] = track
                     }
                 }
             }
         })
-        pc.addTrack(checkNotNull(microphone), listOf("call"))
-        (screenTrack ?: cameraTrack)?.let { senders[peer] = pc.addTrack(it, listOf("call")) }
-        pc
+        try {
+            if (listenOnly) {
+                // Answerers reuse the receivers created by the remote offer.
+                if (offering) addReceivers(pc, engine)
+            } else {
+                pc.addTrack(checkNotNull(microphone), listOf("call"))
+                (screenTrack ?: cameraTrack)?.let { senders[peer] = pc.addTrack(it, listOf("call")) }
+            }
+            pc
+        } catch (failure: Throwable) {
+            pc.close()
+            throw failure
+        }
     }
 
     override suspend fun offer(peer: String, restart: Boolean): String {
-        val pc = connection(peer)
+        val pc = connection(peer, offering = true)
         val offer = createSdp { pc.createOffer(RTCOfferOptions().apply { iceRestart = restart }, it) }
         setSdp { pc.setLocalDescription(offer, it) }
         return offer.sdp
     }
 
     override suspend fun answer(peer: String, offer: String): String {
-        val pc = connection(peer)
+        val pc = connection(peer, offering = false)
         setSdp { pc.setRemoteDescription(RTCSessionDescription(RTCSdpType.OFFER, offer), it) }
         val answer = createSdp { pc.createAnswer(RTCAnswerOptions(), it) }
         setSdp { pc.setLocalDescription(answer, it) }
@@ -181,17 +237,15 @@ internal class WindowsCallMedia(
     }
 
     override fun microphone(enabled: Boolean) { microphone?.isEnabled = enabled }
-    override fun useSpeakerForVideo() = true
-
-    override fun speaker(enabled: Boolean): Boolean {
-        output = enabled
-        audio.values.forEach { it.isEnabled = enabled }
-        return true
-    }
+    // Desktop routes audio to a playout device, with no phone earpiece mode.
+    override val supportsSpeakerSwitch = false
+    override fun useSpeakerForVideo() = false
+    override fun speaker(enabled: Boolean) = false
 
     private fun deviceList(): List<Pair<Boolean, AudioDevice>> {
         val module = devices ?: return emptyList()
-        return module.recordingDevices.map { true to it } + module.playoutDevices.map { false to it }
+        val inputs = if (listenOnly) emptyList() else module.recordingDevices.map { true to it }
+        return inputs + module.playoutDevices.map { false to it }
     }
 
     private fun id(input: Boolean, device: AudioDevice) = (if (input) "in:" else "out:") + device.descriptor
@@ -227,7 +281,7 @@ internal class WindowsCallMedia(
     }
 
     override fun camera(enabled: Boolean) {
-        if (cameraEnabled == enabled) return
+        if (listenOnly || cameraEnabled == enabled) return
         cameraEnabled = enabled
         cameraTrack?.isEnabled = enabled
         if (screen == null) {
@@ -247,6 +301,7 @@ internal class WindowsCallMedia(
 
     @Composable
     override fun ShareControl() {
+        if (listenOnly) return
         val owner = LocalWindowsFrame.current
         TextButton(onClick = {
             runCatching {

@@ -26,7 +26,14 @@ internal sealed interface CallEvent {
 
 // Only the platform adapter owns native references. Events cross threads through a single call mailbox.
 internal interface CallMedia {
-    suspend fun prepare(video: Boolean, incoming: Boolean, servers: List<RtcIceServer>, event: (CallEvent) -> Unit)
+    // Capture failure can put a call in receive-only mode even when normal participation was requested.
+    val listenOnly: Boolean
+    val systemOutputOnly: Boolean get() = false
+    val supportsSpeakerSwitch: Boolean get() = !systemOutputOnly
+    suspend fun prepare(
+        video: Boolean, incoming: Boolean, servers: List<RtcIceServer>,
+        listenOnly: Boolean = false, event: (CallEvent) -> Unit,
+    )
     suspend fun offer(peer: String, restart: Boolean): String
     suspend fun answer(peer: String, offer: String): String
     suspend fun receiveAnswer(peer: String, answer: String)

@@ -3,13 +3,13 @@ package com.kwanwoo.app.feature.chat
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.feature.notification.AppNotifications
 import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.data.testApi
 import com.kwanwoo.app.feature.roof.RoofRoom
 import com.kwanwoo.app.feature.roof.RoofVoice
-import com.kwanwoo.app.feature.studio.str
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.*
 import io.ktor.client.engine.mock.MockEngine
@@ -113,14 +113,25 @@ class CallSessionTest {
         val polling = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         MockEngine { request ->
+            if (request.url.encodedPath == "/api/chat/client/devices") {
+                val device = ChatDevice("device", "Test", "ANDROID", "test", "1.0",
+                    messages = true, calls = true, online = true, current = true)
+                return@MockEngine respond(Json.encodeToString(listOf(device)), headers = jsonHeaders)
+            }
+            assertEquals("/api/chat/audio/incoming", request.url.encodedPath)
             if (request.url.parameters["roomId"] == null) {
                 polling.complete(Unit)
                 finish.await()
                 respond("", io.ktor.http.HttpStatusCode.NoContent)
             } else respond("""{"callId":"id","roomId":"room"}""", headers = jsonHeaders)
         }.use { engine ->
-            val state = AppNotifications(engine.testApi())
-            val old = launch { state.pollIncomingCalls(false) { fail() } }
+            val api = engine.testApi()
+            api.chatClient.register()
+            val state = AppNotifications(api)
+            val old = launch {
+                state.pollIncomingCalls(false) { fail() }
+                assertTrue(polling.isCompleted, "Expected a background incoming-call request")
+            }
             polling.await()
             val notification = RemoteNotification(1, "", notiGroup = "CALL", url = "/chat/chatRoom?roomId=room&callId=id")
             assertTrue(state.openCall(notification))
@@ -346,16 +357,68 @@ class CallSessionTest {
     }
 
     @Test
-    fun rejectedPermissionDeclinesIncomingCallAndReleasesMedia() = runTest {
-        val media = TestMedia(denyPermission = true)
+    fun unavailableDevicesKeepIncomingVideoReceiveOnly() = runTest {
+        val signaling = CompletableDeferred<Unit>()
+        val media = TestMedia(unavailable = true)
+        val call = CallSession(accept, media)
+        callEngine(onSignaling = { signaling.complete(Unit) }).use { engine ->
+            val job = backgroundScope.launch { call.run(engine.testApi()) { fail() } }
+            signaling.await()
+            assertTrue(call.ready && call.video && call.listenOnly)
+            call.toggleMic()
+            call.toggleCamera()
+            call.handle(CallEvent.SystemMute(false))
+            call.privacyChanged(true)
+            call.privacyChanged(false)
+            assertFalse(call.micOn)
+            assertFalse(call.cameraOn)
+            assertTrue(media.operations.isEmpty())
+            call.signal("OFFER", "peer", "remote")
+            assertEquals("ANSWER", call.outgoing.receive().type)
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun engineFailureDeclinesIncomingCallAndReleasesMedia() = runTest {
+        val media = TestMedia(failEngine = true)
         var rejected = false
         callEngine(onReject = { rejected = true }).use { engine ->
             val session = CallSession(accept, media)
             // MockEngine runs requests on another dispatcher. Keep the 2s decline timeout on real time.
             withContext(Dispatchers.Default) { session.run(engine.testApi()) { fail("unexpected logout") } }
-            assertEquals("권한 필요", session.ended)
+            assertEquals("오디오 출력 오류", session.ended)
             assertTrue(rejected)
             assertEquals(listOf("close"), media.operations)
+        }
+    }
+
+    @Test
+    fun openingRoomChatAndReturningPreservesTheActiveCall() = runTest {
+        for (video in listOf(false, true)) {
+            val signaling = CompletableDeferred<Unit>()
+            val media = TestMedia()
+            callEngine(onSignaling = { signaling.complete(Unit) }).use { engine ->
+                val calls = CallController(engine.testApi()) { backgroundScope }
+                val request = VoiceCall("room", video = video, listenOnly = video)
+                calls.open(request)
+                calls.start(request, media)
+                signaling.await()
+                val active = assertNotNull(calls.session)
+                calls.showChat(active)
+                assertSame(active, calls.chatSession)
+                calls.showCall()
+                assertNull(calls.chatSession)
+                assertSame(active, calls.session)
+                assertSame(request, calls.request)
+                assertTrue(active.ready)
+                assertTrue(media.operations.isEmpty())
+                calls.showChat(active)
+                calls.end()
+                media.released.await()
+                assertNull(calls.chatSession)
+                assertEquals(listOf("close"), media.operations)
+            }
         }
     }
 
@@ -462,7 +525,8 @@ class CallSessionTest {
     }
 
     private class TestMedia(
-        private val denyPermission: Boolean = false, private val waitForPermission: Boolean = false,
+        private val failEngine: Boolean = false, private val waitForPermission: Boolean = false,
+        private val unavailable: Boolean = false,
         private val gathered: String? = null,
     ) : CallMedia {
         val preparing = CompletableDeferred<Unit>()
@@ -470,10 +534,12 @@ class CallSessionTest {
         var connectedCount = 0
         override fun connected() { connectedCount++ }
         val operations = mutableListOf<String>()
-        override suspend fun prepare(video: Boolean, incoming: Boolean, servers: List<RtcIceServer>, event: (CallEvent) -> Unit) {
+        override var listenOnly = false
+        override suspend fun prepare(video: Boolean, incoming: Boolean, servers: List<RtcIceServer>, listenOnly: Boolean, event: (CallEvent) -> Unit) {
+            this.listenOnly = listenOnly || unavailable
             preparing.complete(Unit)
             if (waitForPermission) awaitCancellation()
-            if (denyPermission) throw ApiException("권한 필요")
+            if (failEngine) throw ApiException("오디오 출력 오류")
         }
         override suspend fun offer(peer: String, restart: Boolean): String {
             operations += "offer $peer $restart"

@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kwanwoo.app.core.network.ApiException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.webrtc.*
@@ -39,11 +39,9 @@ internal actual fun rememberCallMedia(roomVoice: Boolean): CallMedia {
                 if (video) add(Manifest.permission.CAMERA)
             }
             val missing = required.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-            if (missing.isNotEmpty()) {
+            if (missing.isEmpty()) true else {
                 launcher.launch(missing.toTypedArray())
-                if (!permission.await()) throw ApiException(
-                    if (video) "설정에서 마이크와 카메라 권한을 허용해 주세요." else "설정에서 마이크 권한을 허용해 주세요.",
-                )
+                permission.await() && required.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
             }
         }
     }
@@ -62,8 +60,11 @@ private object RtcRuntime {
 private class AndroidCallMedia(
     private val context: Context,
     private val roomVoice: Boolean,
-    private var permissions: (suspend (Boolean) -> Unit)?,
+    private var permissions: (suspend (Boolean) -> Boolean)?,
 ) : CallMedia {
+    override var listenOnly by mutableStateOf(false)
+        private set
+    private var videoCall = false
     private val main = Handler(Looper.getMainLooper())
     private lateinit var event: (CallEvent) -> Unit
     private var audio: CallAudio? = null
@@ -87,9 +88,19 @@ private class AndroidCallMedia(
     private lateinit var iceServers: List<PeerConnection.IceServer>
     private var closed = false
 
-    override suspend fun prepare(video: Boolean, incoming: Boolean, servers: List<RtcIceServer>, event: (CallEvent) -> Unit) {
-        try {
-            permissions?.invoke(video)
+    override suspend fun prepare(
+        video: Boolean, incoming: Boolean, servers: List<RtcIceServer>, listenOnly: Boolean, event: (CallEvent) -> Unit,
+    ) {
+        val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        videoCall = video
+        this.listenOnly = try {
+            listenOnly || manager.callMicrophones().isEmpty() ||
+                (video && !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) ||
+                permissions?.invoke(video) != true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
+            true
         } finally {
             // Do not retain an ActivityResultLauncher after the UI grants access.
             permissions = null
@@ -100,15 +111,18 @@ private class AndroidCallMedia(
             PeerConnection.IceServer.builder(it.urls).setUsername(it.username.orEmpty())
                 .setPassword(it.credential.orEmpty()).createIceServer()
         }
-        val call = if (roomVoice) null else AndroidCall(context, video, incoming, event, { mic?.setEnabled(it) }, ::capture, ::stopSharing)
+        val call = if (roomVoice) null else AndroidCall(
+            context, video, incoming, event, { this.listenOnly }, { mic?.setEnabled(it) }, ::capture, ::stopSharing,
+        )
         system = call
         if (call == null || !call.start()) {
-            audio = CallAudio(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager, event)
+            audio = CallAudio(manager, event)
             audio?.start()
         }
-        val module = JavaAudioDeviceModule.builder(context).createAudioDeviceModule()
+        val module = JavaAudioDeviceModule.builder(context)
+            .setAudioRecordErrorCallback(recordErrors).createAudioDeviceModule()
         audioModule = module
-        inputs = CallInputs(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager, module)
+        if (this.listenOnly) module.setAudioRecordEnabled(false)
         val builder = PeerConnectionFactory.builder().setAudioDeviceModule(module)
         if (video) {
             val graphics = EglBase.create().also { egl = it }
@@ -116,10 +130,44 @@ private class AndroidCallMedia(
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(graphics.eglBaseContext))
         }
         val rtc = builder.createPeerConnectionFactory().also { factory = it }
-        val source = rtc.createAudioSource(MediaConstraints()).also { audioSource = it }
-        mic = rtc.createAudioTrack("mic", source)
-        call?.applyMute()
-        if (video) prepareCamera(rtc)
+        if (this.listenOnly) return
+        try {
+            inputs = CallInputs(manager, module)
+            val source = rtc.createAudioSource(MediaConstraints()).also { audioSource = it }
+            mic = rtc.createAudioTrack("mic", source)
+            call?.applyMute()
+            if (video) prepareCamera(rtc)
+        } catch (_: Exception) {
+            stopSending()
+        }
+    }
+
+    // WebRTC can discover a busy or unavailable input only after negotiation starts.
+    private val recordErrors = object : JavaAudioDeviceModule.AudioRecordErrorCallback {
+        private fun unavailable() { main.post { stopSending() } }
+        override fun onWebRtcAudioRecordInitError(message: String) = unavailable()
+        override fun onWebRtcAudioRecordStartError(code: JavaAudioDeviceModule.AudioRecordStartErrorCode, message: String) = unavailable()
+        override fun onWebRtcAudioRecordError(message: String) = unavailable()
+    }
+
+    private fun stopSending() {
+        if (closed || listenOnly) return
+        listenOnly = true
+        inputs = null
+        mic?.setEnabled(false)
+        tracks[null]?.setEnabled(false)
+        audioModule?.setAudioRecordEnabled(false)
+        stopSharing()
+        if (capturing) {
+            capturing = false
+            runCatching { camera?.stopCapture() }
+        }
+        for (pc in connections.values) {
+            pc.setAudioRecording(false)
+            pc.senders.forEach { it.setTrack(null, false) }
+        }
+        system?.inputsLost() ?: event(CallEvent.SystemMute(true))
+        event(CallEvent.Warning("입력 장치를 사용할 수 없어 듣기만 모드로 전환했어요."))
     }
 
     private fun prepareCamera(rtc: PeerConnectionFactory) {
@@ -132,10 +180,7 @@ private class AndroidCallMedia(
         val capturer = devices.createCapturer(name, object : CameraVideoCapturer.CameraEventsHandler {
             private fun interrupted() {
                 main.post {
-                    if (!closed && capturing) {
-                        capture(false)
-                        event(CallEvent.Warning("카메라가 중단되었습니다. 음성 통화는 계속됩니다."))
-                    }
+                    if (capturing) stopSending()
                 }
             }
             override fun onCameraError(error: String) = interrupted()
@@ -156,7 +201,7 @@ private class AndroidCallMedia(
 
     private fun capture(enabled: Boolean) {
         val track = tracks[null] ?: return
-        if (closed || screen != null) return
+        if (closed || listenOnly || screen != null) return
         track.setEnabled(enabled)
         if (enabled == capturing) return
         capturing = enabled
@@ -165,6 +210,7 @@ private class AndroidCallMedia(
 
     @Composable
     override fun ShareControl() {
+        if (listenOnly) return
         ProjectionButton(onRequest = { awaitingConsent = true }, onResult = { result ->
             if (awaitingConsent && result != null) share(result)
             awaitingConsent = false
@@ -174,7 +220,7 @@ private class AndroidCallMedia(
     private fun share(consent: Intent) {
         val call = system ?: return
         val source = videoSource ?: return
-        if (closed || screen != null || !AndroidCallHost.canCapture(context)) return
+        if (closed || listenOnly || screen != null || !AndroidCallHost.canCapture(context)) return
         if (!call.projection(true)) {
             event(CallEvent.Warning("화면 공유 서비스를 시작하지 못했습니다."))
             return
@@ -213,6 +259,7 @@ private class AndroidCallMedia(
 
     override fun connected() { system?.connected() }
     override fun microphone(enabled: Boolean) {
+        if (listenOnly) return
         if (roomVoice) mic?.setEnabled(enabled) else system?.mute(!enabled)
     }
     override fun camera(enabled: Boolean) { system?.camera(enabled) }
@@ -241,7 +288,7 @@ private class AndroidCallMedia(
         else audio?.output(id) ?: (system?.output(id) == true)
     }.getOrDefault(false)
 
-    private fun connection(peer: String): PeerConnection {
+    private fun connection(peer: String, offering: Boolean): PeerConnection {
         connections[peer]?.let { return it }
         val config = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -251,8 +298,18 @@ private class AndroidCallMedia(
         val pc = factory?.createPeerConnection(config, observer) ?: throw ApiException("통화 연결을 만들지 못했습니다.")
         observer.owner = pc
         connections[peer] = pc
-        pc.addTrack(checkNotNull(mic), listOf("study"))
-        tracks[null]?.let { pc.addTrack(it, listOf("study")) }
+        if (listenOnly) {
+            pc.setAudioRecording(false)
+            // A remote offer creates its own receive transceivers when setRemoteDescription runs.
+            if (offering) {
+                val receive = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
+                pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, receive)
+                if (videoCall) pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, receive)
+            }
+        } else {
+            pc.addTrack(checkNotNull(mic), listOf("study"))
+            tracks[null]?.let { pc.addTrack(it, listOf("study")) }
+        }
         return pc
     }
 
@@ -298,7 +355,7 @@ private class AndroidCallMedia(
     }
 
     override suspend fun offer(peer: String, restart: Boolean): String {
-        val pc = connection(peer)
+        val pc = connection(peer, offering = true)
         if (restart) pc.restartIce()
         val offer = checkNotNull(sdp { pc.createOffer(it, MediaConstraints()) })
         sdp { pc.setLocalDescription(it, offer) }
@@ -306,7 +363,7 @@ private class AndroidCallMedia(
     }
 
     override suspend fun answer(peer: String, offer: String): String {
-        val pc = connection(peer)
+        val pc = connection(peer, offering = false)
         sdp { pc.setRemoteDescription(it, SessionDescription(SessionDescription.Type.OFFER, offer)) }
         val answer = checkNotNull(sdp { pc.createAnswer(it, MediaConstraints()) })
         sdp { pc.setLocalDescription(it, answer) }

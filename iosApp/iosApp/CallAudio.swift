@@ -15,6 +15,7 @@ final class CallAudio: NSObject, CXProviderDelegate {
     private var previousInput: AVAudioSessionPortDescription?
     private var activation: AVAudioSession?
     private var directAudio = false
+    private var playbackOnly = false
     private var incoming = false
     private var closed = false
     private var registered = false
@@ -37,7 +38,8 @@ final class CallAudio: NSObject, CXProviderDelegate {
         provider.setDelegate(self, queue: .main)
     }
 
-    func start(video: Bool, incoming: Bool, roomVoice: Bool = false, completion: @escaping (Bool) -> Void) {
+    func start(video: Bool, incoming: Bool, roomVoice: Bool, listenOnly: Bool, completion: @escaping (Bool) -> Void) {
+        playbackOnly = listenOnly
         self.incoming = incoming
         pending = completion
         previous = RTCAudioSessionConfiguration.current()
@@ -46,7 +48,7 @@ final class CallAudio: NSObject, CXProviderDelegate {
         audio.isAudioEnabled = false
         NotificationCenter.default.addObserver(self, selector: #selector(routeChanged),
             name: AVAudioSession.routeChangeNotification, object: nil)
-        if roomVoice { fallback(); return }
+        if roomVoice || playbackOnly { fallback(); return }
         let name = video ? "영상 통화" : "음성 통화"
         let handle = CXHandle(type: .generic, value: name)
         let update = CXCallUpdate()
@@ -97,7 +99,12 @@ final class CallAudio: NSObject, CXProviderDelegate {
         registered = false
         audio.lockForConfiguration()
         do {
-            try audio.setConfiguration(RTCAudioSessionConfiguration.webRTC(), active: true)
+            if playbackOnly {
+                try audio.setCategory(.playback, mode: .spokenAudio, options: [])
+                try audio.setActive(true)
+            } else {
+                try audio.setConfiguration(RTCAudioSessionConfiguration.webRTC(), active: true)
+            }
             directAudio = true
             audio.unlockForConfiguration()
             audio.isAudioEnabled = true
@@ -168,6 +175,10 @@ final class CallAudio: NSObject, CXProviderDelegate {
 
     func speaker(_ enabled: Bool) -> Bool {
         guard !closed else { return false }
+        if playbackOnly {
+            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+            return enabled == outputs.contains { $0.portType == .builtInSpeaker }
+        }
         requestSpeaker = enabled
         if !directAudio && activation == nil { return true }
         audio.lockForConfiguration()
@@ -183,7 +194,7 @@ final class CallAudio: NSObject, CXProviderDelegate {
     func devices() -> [CallAudioDevice] {
         guard !closed else { return [] }
         let session = AVAudioSession.sharedInstance()
-        let inputs = session.availableInputs ?? []
+        let inputs = playbackOnly ? [] : (session.availableInputs ?? [])
         let route = session.currentRoute
         var choices = inputs.map { input in
             CallAudioDevice(id: "mic-" + input.uid, label: input.portName, input: true,
@@ -286,4 +297,91 @@ final class CallAudio: NSObject, CXProviderDelegate {
         audio.unlockForConfiguration()
         audio.useManualAudio = false
     }
+}
+
+// The default iOS WebRTC audio unit opens both input and output. A listener
+// needs only the remote PCM stream, including when recording access is denied.
+final class PlaybackDevice: NSObject, RTCAudioDevice {
+    private var delegate: RTCAudioDeviceDelegate?
+    private let engine = AVAudioEngine()
+    private var source: AVAudioSourceNode?
+    private var routeObserver: NSObjectProtocol?
+
+    let deviceOutputSampleRate = 48_000.0
+    let outputNumberOfChannels = 1
+    let outputIOBufferDuration = 0.01
+    var outputLatency: TimeInterval { AVAudioSession.sharedInstance().outputLatency }
+    var isInitialized: Bool { delegate != nil }
+    var isPlayoutInitialized: Bool { source != nil }
+    private(set) var isPlaying = false
+
+    func initialize(with delegate: RTCAudioDeviceDelegate) -> Bool {
+        self.delegate = delegate
+        return true
+    }
+
+    func initializePlayout() -> Bool {
+        if source != nil { return true }
+        guard let delegate,
+              let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: deviceOutputSampleRate,
+                                      channels: 1, interleaved: true),
+              let mix = AVAudioFormat(standardFormatWithSampleRate: deviceOutputSampleRate, channels: 1) else { return false }
+        let read = delegate.getPlayoutData
+        let node = AVAudioSourceNode(format: pcm) { _, time, count, output in
+            var flags = AudioUnitRenderActionFlags()
+            return read(&flags, time, 0, count, output)
+        }
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: mix)
+        source = node
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self, weak delegate] _ in
+            delegate?.dispatchAsync { [weak self] in
+                guard let self, let device = self.delegate, self.isPlaying, !self.engine.isRunning else { return }
+                device.notifyAudioOutputInterrupted()
+                device.notifyAudioOutputParametersChange()
+                _ = self.startPlayout()
+            }
+        }
+        return true
+    }
+
+    func startPlayout() -> Bool {
+        do {
+            try engine.start()
+            isPlaying = true
+            return true
+        } catch {
+            isPlaying = false
+            return false
+        }
+    }
+
+    func stopPlayout() -> Bool {
+        isPlaying = false
+        engine.stop()
+        delegate?.dispatchSync { [weak self] in self?.delegate?.notifyAudioOutputInterrupted() }
+        return true
+    }
+
+    func terminateDevice() -> Bool {
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
+        _ = stopPlayout()
+        if let source { engine.detach(source) }
+        source = nil
+        delegate = nil
+        return true
+    }
+
+    let deviceInputSampleRate = 48_000.0
+    let inputNumberOfChannels = 1
+    let inputIOBufferDuration = 0.01
+    let inputLatency = 0.0
+    let isRecordingInitialized = false
+    let isRecording = false
+    func initializeRecording() -> Bool { false }
+    func startRecording() -> Bool { false }
+    func stopRecording() -> Bool { true }
 }
