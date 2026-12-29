@@ -1,6 +1,10 @@
 package com.kwanwoo.app.feature.hub
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.FilterChip
@@ -61,6 +65,8 @@ internal fun HubContents(
     query: String = "", filter: HubScope = HubScope.ALL,
 ) {
     val studio = MobileFeature.STUDIO.key in api.serverFeatures.collectAsState().value
+    var layout by remember { mutableStateOf<HomeLayout?>(null) }
+    var editing by remember { mutableStateOf<HomeLayout?>(null) }
     var partial by remember { mutableStateOf(false) }
     var sections by remember { mutableStateOf<List<HubSection>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -73,19 +79,69 @@ internal fun HubContents(
             val result = api.loadHub(query, filter)
             sections = result.sections
             partial = result.partial
+            layout = result.layout
         } catch (e: Exception) {
             error = e.requestError("내 기록을 불러오지 못했어요", expired)
         } finally { loading = false }
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (query.isBlank() && !loading && error == null && layout != null) {
+            TextButton({ editing = layout }) { Text("순서·표시 설정") }
+        }
+        editing?.let { draft ->
+            LayoutEditor(api, draft, expired, { editing = it }, { editing = null; attempt++ })
+        }
         if (partial && !loading && error == null) FeatureError("일부 항목을 불러오지 못했습니다.") { attempt++ }
         when {
             loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
             error != null -> FeatureError(error) { attempt++ }
+            query.isBlank() && layout?.hidden?.size == HomeSection.entries.size ->
+                Text("모든 항목이 숨겨져 있습니다. 설정에서 표시할 항목을 선택하세요.")
             sections.isEmpty() -> Text(if (query.isEmpty()) "이어서 할 작업이 없어요" else "일치하는 기록이 없어요")
             else -> HubSections(sections, expired, open)
         }
     }
+}
+
+@Composable
+private fun LayoutEditor(api: KwanwooApi, draft: HomeLayout, expired: () -> Unit,
+                         change: (HomeLayout?) -> Unit, saved: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) change(null) },
+        title = { Text("오늘 이어서 하기") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                draft.order.forEachIndexed { index, id ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(id !in draft.hidden, { change(draft.toggle(id)) }, enabled = !busy)
+                        Text(HomeSection.entries[id].title, Modifier.weight(1f))
+                        TextButton({ change(draft.move(index, index - 1)) }, enabled = !busy && index > 0) { Text("위로") }
+                        TextButton({ change(draft.move(index, index + 1)) },
+                            enabled = !busy && index < draft.order.lastIndex) { Text("아래로") }
+                    }
+                }
+                TextButton({ change(HomeLayout()) }, enabled = !busy) { Text("기본값") }
+                error?.let { FeatureError(it) }
+            }
+        },
+        dismissButton = { TextButton({ change(null) }, enabled = !busy) { Text("취소") } },
+        confirmButton = {
+            TextButton({
+                busy = true
+                scope.launch {
+                    try {
+                        api.saveHomeLayout(draft)
+                        saved()
+                    } catch (e: Exception) {
+                        error = e.requestError("홈 설정을 저장하지 못했습니다.", expired)
+                    } finally { busy = false }
+                }
+            }, enabled = !busy) { Text("저장") }
+        },
+    )
 }
 
 @Composable
