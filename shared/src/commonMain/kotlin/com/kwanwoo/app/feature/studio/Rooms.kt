@@ -7,6 +7,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.TextFieldValue
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.network.encoded
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.storage.editorDraftKey
+import com.kwanwoo.app.core.storage.readDraft
+import com.kwanwoo.app.core.storage.rememberDraftStore
+import com.kwanwoo.app.core.time.shortDate
+import kotlinx.serialization.Serializable
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.feature.organizer.MeetingPolls
 import com.kwanwoo.app.ui.RemotePanel
@@ -32,7 +47,7 @@ internal fun Studio.Rooms(route: FeatureRoute.Studio, organizer: RemotePanel?) {
                 choices.forEach { item ->
                     DropdownMenuItem(text = { Text(item.str("name")) }, onClick = {
                         expanded = false
-                        route.selectedRoom = item.str("id")
+                        if (room != item.str("id")) leave { route.selectedRoom = item.str("id") }
                     })
                 }
             }
@@ -81,7 +96,7 @@ private fun Studio.Room(room: String, section: StudioTab, target: String) {
                         key(card.num("id")) { Meeting(room, data, card) }
                     }
                     if (cards.isEmpty()) Text("이 페이지에 모임이 없어요.")
-                    PageControls(page, cards.size == 10) { page = it }
+                    PageControls(page, cards.size == 10) { leave { page = it } }
                 }
             }
             else -> Unit
@@ -112,11 +127,11 @@ private fun Studio.ManageRoom(room: String, path: String, data: JsonObject) {
                 put("member", id)
             })
             Strip {
-                ConfirmAction("방장 위임", "${name(person)}님에게 방장 권한을 넘길까요?", person > 0 && !busy) {
+                ConfirmButton("방장 위임", "${name(person)}님에게 방장 권한을 넘길까요?", person > 0 && !busy) {
                     role("HOST", person)
                 }
                 Action("부방장 지정", !busy && person > 0 && person != deputy) { role("DEPUTY", person) }
-                if (deputy > 0) ConfirmAction("부방장 해제", "${name(deputy)}님의 부방장 권한을 해제할까요?", !busy) {
+                if (deputy > 0) ConfirmButton("부방장 해제", "${name(deputy)}님의 부방장 권한을 해제할까요?", !busy) {
                     role("DEPUTY", null)
                 }
             }
@@ -140,6 +155,9 @@ internal fun MemberPicker(members: List<JsonObject>, selected: Long, select: (Lo
     }
 }
 
+@Serializable
+private data class MeetingDraft(val revision: Long, val notes: String?, val at: String?)
+
 private val answers = mapOf("YES" to "참석", "NO" to "불참", "MAYBE" to "미정")
 
 @Composable
@@ -147,6 +165,10 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, ini
     val id = card.num("id")
     val path = "/rooms/${room.encoded()}/meetings/$id"
     val manager = card.flag("manager")
+    val store = rememberDraftStore()
+    val draftKey = editorDraftKey(memberId, "meeting:$room:$id")
+    var recovery by remember(draftKey) { mutableStateOf(store.readDraft<MeetingDraft>(draftKey)) }
+    DisposableEffect(path) { onDispose { dirtyMeetings.remove(path) } }
     Tile(card.str("title")) {
         val time = card.str("at").shortDate()
         val replies = card.list("replies")
@@ -157,6 +179,7 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, ini
         if (!editing) TextButton({ expanded = !expanded }) {
             Text(if (expanded) "접기" else "참석 · 회의록 보기")
         }
+        if (!editing && recovery != null) Text("이 기기에 공유하지 않은 회의록이 있어요.")
         if (!expanded) return@Tile
         if (replies.isNotEmpty()) Text(replies.joinToString(" · ") { it.str("name") + " " + (answers[it.str("answer")] ?: "미응답") })
         Strip {
@@ -166,16 +189,39 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, ini
             }
         }
         if (!editing) {
-            Action("참석자와 더치페이") { navigate(FeatureRoute.Payments(PaymentPage.Create(room, id))) }
+            Action("채팅방 열기") { leave { source("/chat/chatRoom?roomId=" + room.encoded()) } }
+            Action("참석자와 더치페이") { leave { navigate(FeatureRoute.Payments(PaymentPage.Create(room, id))) } }
             Text(card.str("notes").ifBlank { "등록된 회의록이 없어요." })
-            Action(if (manager) "회의록 · 시간 편집" else "회의록 편집") { editing = true }
+            Action(if (recovery != null) "임시 회의록 복구" else if (manager) "회의록 · 시간 편집" else "회의록 편집") { editing = true }
         } else {
             var base by remember { mutableStateOf(card) }
-            var at by remember { mutableStateOf(time) }
-            var notes by remember { mutableStateOf(TextFieldValue(card.str("notes"))) }
-            val stale = base.num("revision") != card.num("revision")
-            if (manager) Input("한국 시간 YYYY-MM-DD HH:mm", at) { if (!busy) at = it }
-            OutlinedTextField(notes, { if (it.text.length <= 8000) notes = it }, Modifier.fillMaxWidth(), enabled = !busy,
+            var revision by remember { mutableLongStateOf(recovery?.revision ?: card.num("revision")) }
+            var at by remember { mutableStateOf(recovery?.at ?: time) }
+            var notes by remember { mutableStateOf(TextFieldValue(recovery?.notes ?: card.str("notes"))) }
+            val stale = revision != card.num("revision")
+            fun finish() {
+                store.write(draftKey, null)
+                dirtyMeetings.remove(path)
+                recovery = null
+                editing = false
+            }
+            fun updateDraft() {
+                val body = notes.text.takeUnless { it == base.str("notes") }
+                val whenEdited = at.takeIf { manager && it != base.str("at").shortDate() }
+                val draft = if (body == null && whenEdited == null) null else MeetingDraft(revision, body, whenEdited)
+                store.write(draftKey, draft?.let { Json.encodeToString(it) })
+                recovery = draft
+                if (draft == null) dirtyMeetings.remove(path) else dirtyMeetings[path] = Unit
+            }
+            LaunchedEffect(draftKey) { updateDraft() }
+            if (manager) Input("한국 시간 YYYY-MM-DD HH:mm", at) { if (!busy) { at = it; updateDraft() } }
+            OutlinedTextField(notes, {
+                if (it.text.length <= 8000) {
+                    val changed = notes.text != it.text
+                    notes = it
+                    if (changed) updateDraft()
+                }
+            }, Modifier.fillMaxWidth(), enabled = !busy,
                 label = { Text("회의록 · 문장을 선택해 할 일 배정") }, minLines = 4, maxLines = 12)
             if (stale) {
                 Text("다른 참여자가 수정했어요. 최신본과 비교해 주세요.", color = MaterialTheme.colorScheme.error)
@@ -184,6 +230,8 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, ini
                     if (at == base.str("at").shortDate()) at = time
                     if (notes.text == base.str("notes")) notes = TextFieldValue(card.str("notes"))
                     base = card
+                    revision = card.num("revision")
+                    updateDraft()
                 }
             }
             val changedTime = manager && at.trim() != base.str("at").shortDate()
@@ -193,9 +241,10 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, ini
                         put("revision", base.num("revision"))
                         put("notes", notes.text)
                         if (changedTime) put("at", at.trim().replace(" ", "T"))
-                    }) { editing = false }
+                    }, after = ::finish)
                 }
-                Action("취소", !busy) { editing = false }
+                if (recovery == null) Action("취소", !busy) { editing = false }
+                else ConfirmButton("임시본 삭제", "수정한 내용을 버리고 편집을 닫을까요?", !busy, ::finish)
             }
             val selected = notes.text.substring(notes.selection.min, notes.selection.max).trim()
             var seed by remember { mutableStateOf("") }
@@ -206,7 +255,7 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, ini
             }
         }
         data.list("tasks").filter { it.num("meetingId") == id }.forEach { task ->
-            TextButton({ navigate(FeatureRoute.Studio(StudioTab.ROOMS, room, "TASK/" + task.num("id"))) }) {
+            TextButton({ leave { navigate(FeatureRoute.Studio(StudioTab.ROOMS, room, "TASK/" + task.num("id"))) } }) {
                 Text("연결된 할 일 · " + task.str("body"))
             }
         }
@@ -216,7 +265,7 @@ private fun Studio.Meeting(room: String, data: JsonObject, card: JsonObject, ini
             if (!repeating) return@Tile
             var weeks by remember { mutableStateOf("1") }
             Input("매주 같은 시각에 추가할 횟수 (1~12)", weeks) { weeks = it.filter(Char::isDigit).take(2) }
-            ConfirmAction("반복 추가", "매주 같은 시각에 모임을 ${weeks}회 추가할까요?",
+            ConfirmButton("반복 추가", "매주 같은 시각에 모임을 ${weeks}회 추가할까요?",
                 !busy && (weeks.toIntOrNull() ?: 0) in 1..12) { change("$path/repeat?weeks=$weeks", "POST") }
         }
     }

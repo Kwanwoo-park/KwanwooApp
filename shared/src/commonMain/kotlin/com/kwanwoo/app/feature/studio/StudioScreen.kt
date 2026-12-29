@@ -1,12 +1,9 @@
 package com.kwanwoo.app.feature.studio
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -20,45 +17,10 @@ import com.kwanwoo.app.feature.todo.TodoScreen
 import com.kwanwoo.app.ui.RemotePanel
 import com.kwanwoo.app.ui.rememberPanel
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.FeatureForm
+import com.kwanwoo.app.design.Strip
 import com.kwanwoo.app.design.FeaturePage
-
-@Composable
-internal fun Strip(content: @Composable RowScope.() -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        content = content,
-    )
-}
-
-@Composable
-internal fun Tile(title: String, content: @Composable ColumnScope.() -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            content()
-        }
-    }
-}
-
-@Composable
-internal fun Input(name: String, value: String, multiline: Boolean = false, enabled: Boolean = true, set: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = set,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(name) },
-        singleLine = !multiline,
-        minLines = if (multiline) 4 else 1,
-        maxLines = if (multiline) 12 else 1,
-    )
-}
-
-@Composable
-internal fun Action(text: String, enabled: Boolean = true, run: () -> Unit) {
-    OutlinedButton(onClick = run, enabled = enabled) { Text(text) }
-}
 
 @Composable
 private fun WorkspaceTabs(tabs: List<StudioTab>, active: StudioTab, enabled: Boolean, choose: (StudioTab) -> Unit) {
@@ -92,6 +54,7 @@ private fun WorkspaceTabs(tabs: List<StudioTab>, active: StudioTab, enabled: Boo
 @Composable
 internal fun StudioScreen(
     route: FeatureRoute.Studio,
+    memberId: Long,
     api: KwanwooApi,
     roomsChanged: () -> Unit,
     bookmarkRemoved: (Long) -> Unit,
@@ -110,7 +73,7 @@ internal fun StudioScreen(
         return
     }
     val scope = rememberCoroutineScope()
-    val studio = remember(route) { Studio(api, scope, unauthorized, source, external, navigate, film, roof, watch) }
+    val studio = remember(route, memberId) { Studio(api, scope, unauthorized, source, external, navigate, film, roof, watch, memberId) }
     val features by api.serverFeatures.collectAsState()
     val organizerEnabled = MobileFeature.ORGANIZER.key in features
     val studioEnabled = MobileFeature.STUDIO.key in features
@@ -187,9 +150,10 @@ internal fun StudioScreen(
         }
         WorkspaceTabs(tabs, tab, available, ::choose)
         studio.pendingExit?.let { exit ->
+            val meeting = studio.dirtyMeetings.isNotEmpty()
             AlertDialog(onDismissRequest = { studio.pendingExit = null },
-                title = { Text("저장하지 않은 내용을 버릴까요?") },
-                confirmButton = { TextButton({ studio.pendingExit = null; exit() }) { Text("버리기") } },
+                title = { Text(if (meeting) "회의록을 이 기기에만 임시 보관하고 이동할까요?" else "저장하지 않은 내용을 버릴까요?") },
+                confirmButton = { TextButton({ studio.pendingExit = null; exit() }) { Text(if (meeting) "보관하고 이동" else "버리기") } },
                 dismissButton = { TextButton({ studio.pendingExit = null }) { Text("계속 편집") } })
         }
         if (studio.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -197,10 +161,7 @@ internal fun StudioScreen(
             Text(studio.message, Modifier.padding(10.dp), color = MaterialTheme.colorScheme.primary)
         }
         key(tab) {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            FeatureForm {
                 if (tab == StudioTab.NOTES && organizerEnabled) {
                     Action("메모 휴지통", available) { choose(StudioTab.TRASH) }
                 }
@@ -241,18 +202,6 @@ private fun Studio.TabContent(route: FeatureRoute.Studio, tab: StudioTab, organi
         StudioTab.ROOF -> Roof()
         StudioTab.CHAT, StudioTab.FOLDERS, StudioTab.TRASH, StudioTab.QUIET, StudioTab.REPORTS -> Unit
     }
-}
-
-@Composable
-internal fun ConfirmAction(label: String, question: String, enabled: Boolean, onConfirm: () -> Unit) {
-    var visible by remember(question) { mutableStateOf(false) }
-    Action(label, enabled) { visible = true }
-    if (visible) AlertDialog(
-        onDismissRequest = { visible = false },
-        title = { Text(question) },
-        confirmButton = { TextButton({ visible = false; onConfirm() }, enabled = enabled) { Text(label) } },
-        dismissButton = { TextButton({ visible = false }) { Text("취소") } },
-    )
 }
 
 @Composable

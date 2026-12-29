@@ -1,10 +1,16 @@
 package com.kwanwoo.app.data
 
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.core.session.RequestFailure
 import com.kwanwoo.app.feature.hub.*
 import com.kwanwoo.app.feature.member.sendBugReport
-import com.kwanwoo.app.feature.studio.*
+import com.kwanwoo.app.feature.studio.NoteRevision
+import com.kwanwoo.app.feature.studio.NoteText
+import com.kwanwoo.app.feature.studio.SharedDraft
+import com.kwanwoo.app.feature.studio.TaskFields
+import com.kwanwoo.app.feature.studio.noteRevision
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -17,7 +23,7 @@ class WorkspaceApiTest {
     private val me = """{"features":["personalHub","memberStudio","bugReports"]}"""
     private val trace = "01234567-89ab-cdef-0123-456789abcdef"
 
-    @Test fun homeShowsOnlyScheduleAndActivityWithoutLayoutRequests() = runTest {
+    @Test fun homeUsesSavedOrderAndHiddenItems() = runTest {
         val paths = mutableListOf<String>()
         MockEngine { request ->
             val path = request.url.encodedPath
@@ -27,14 +33,15 @@ class WorkspaceApiTest {
                 "/api/member/hub" -> respond("""[{"title":"메모","items":[{"type":"MEMO","id":"1","label":"발표"}]}]""", headers = jsonHeaders)
                 "/api/studio/discover" -> respond("""[{"title":"약속","items":[{"type":"MEETING","id":"room","label":"회의","messageId":"2"},
                     {"type":"VIDEO","id":"3","label":"영상"}]}]""", headers = jsonHeaders)
+                "/api/studio/layout" -> respond("""{"order":[6,0,1,2,3,4,5],"hidden":[3]}""", headers = jsonHeaders)
                 else -> error("unexpected path")
             }
         }.use { engine ->
             val response = engine.testApi().loadHub("")
-            assertEquals(listOf("주요 일정", "최근 활동"), response.sections.map { it.title })
-            assertEquals(listOf("room", "1"), response.sections.flatMap { section -> section.items.map { it.id } })
+            assertEquals(listOf("보던 영상", "다가오는 약속"), response.sections.map { it.title })
+            assertEquals(listOf("3", "room"), response.sections.flatMap { section -> section.items.map { it.id } })
             assertFalse(response.partial)
-            assertFalse("/api/studio/layout" in paths)
+            assertTrue("/api/studio/layout" in paths)
         }
     }
 
@@ -94,6 +101,36 @@ class WorkspaceApiTest {
             api.logout()
             assertNull(api.recentFailure)
         }
+    }
+
+    @Test fun sharedNoteStatusCanChangeWithoutARevisionOrLosingNewInput() = runTest {
+        val draft = SharedDraft(NoteRevision(NoteText("원본", "처음"), 3))
+        draft.input = NoteText("제목", "저장 요청")
+        MockEngine { request ->
+            assertEquals(HttpMethod.Put, request.method)
+            respond("""{"version":4,"pending":true,"conflicted":false}""", headers = jsonHeaders)
+        }.use { draft.save(it.testApi(), "/notes/23") }
+        assertTrue(draft.base.pending)
+        val typing = NoteText("제목", "이어 쓰는 중")
+        draft.input = typing
+        val saved = Json.parseToJsonElement(
+            """{"title":"제목","content":"저장 요청","version":4,"pending":false}"""
+        ).jsonObject.noteRevision()
+        draft.receive(saved)
+        assertTrue(draft.confirmed)
+        assertFalse(draft.base.pending)
+        assertEquals(typing, draft.input)
+        assertNull(draft.latest)
+        val conflicted = Json.parseToJsonElement(
+            """{"title":"제목","content":"저장 요청","version":4,"pending":true,"conflicted":true}"""
+        ).jsonObject.noteRevision()
+        draft.receive(conflicted)
+        assertTrue(assertNotNull(draft.latest).conflicted)
+        assertEquals(typing, draft.input)
+        assertEquals(conflicted, SharedDraft(conflicted).latest)
+        draft.receive(saved)
+        assertEquals(saved, draft.latest)
+        assertEquals(typing, draft.input)
     }
 
     @Test fun sharedNoteRetriesReuseTheOperationKeyThenCompareLatestOnConflict() = runTest {

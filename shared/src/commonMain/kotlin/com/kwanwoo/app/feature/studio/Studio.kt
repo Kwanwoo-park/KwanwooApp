@@ -8,7 +8,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.network.str
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.studio
 import com.kwanwoo.app.ui.requestError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -26,13 +28,15 @@ internal class Studio(
     val film: (Long, Int) -> Unit,
     val roof: () -> Unit,
     val watch: () -> Unit,
+    val memberId: Long,
 ) : StudioPanel(api, scope, unauthorized) {
+    val dirtyMeetings = mutableStateMapOf<String, Unit>()
     var dirtyNote by mutableStateOf(false)
     var pendingExit by mutableStateOf<(() -> Unit)?>(null)
 
     fun leave(action: () -> Unit) {
         if (busy) return
-        if (dirtyNote) pendingExit = action else action()
+        if (dirtyNote || dirtyMeetings.isNotEmpty()) pendingExit = action else action()
     }
 }
 

@@ -40,7 +40,7 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
         FeatureRoute.Collection -> CollectionScreen(api, openExternalUrl, navigation::closeFeature, ::sessionExpired)
         is FeatureRoute.Week -> WeekReviewScreen(
             api, feature.offset, { feature.offset = it }, navigation::closeFeature,
-            { features.add(FeatureRoute.Diary(it)) }, ::sessionExpired,
+            { features.add(FeatureRoute.Diary(it)) }, ::sessionExpired, ::openFocus,
         )
         is FeatureRoute.Purchases -> PurchasesScreen(api, feature.page, { feature.page = it },
             navigation::openPost, navigation::closeFeature, ::sessionExpired)
@@ -73,8 +73,8 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
             onUnauthorized = ::sessionExpired,
         )
         FeatureRoute.Reports -> ReportsScreen(api, navigation::closeFeature, ::sessionExpired)
-        is FeatureRoute.SavedMemo -> MemoAccess(navigation::closeFeature) { owner ->
-            MemoEditor(api, feature.memo, owner, ::sessionExpired, onBack = navigation::closeFeature)
+        is FeatureRoute.SavedMemo -> MemberAccess(navigation::closeFeature) { owner ->
+            MemoEditor(api, feature.memo, owner, ::sessionExpired, toPost = ::writeFromMemo, onBack = navigation::closeFeature)
         }
         FeatureRoute.BugReport -> BugReportScreen(api, navigation::closeFeature, ::sessionExpired, navigation.screen.name)
         FeatureRoute.AppealHistory -> AppealHistoryScreen(api, navigation::closeFeature, ::sessionExpired)
@@ -97,9 +97,9 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
         FeatureRoute.Compatibility -> CompatibilityScreen(api, navigation::closeFeature, ::sessionExpired)
         FeatureRoute.DeviceLock -> DeviceLockSettings(navigation::closeFeature)
         is FeatureRoute.QuickTodo -> TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired,
-            ::openTodoSource, startAdding = true, initialDate = feature.date, onFocus = ::openFocus)
-        is FeatureRoute.LocalMemo -> MemoAccess(navigation::closeFeature) { owner ->
-            MemoEditor(api, feature.original, owner, ::sessionExpired, local = feature.draft, onBack = navigation::closeFeature)
+            ::openTodoSource, initialDue = feature.due, startAdding = true, initialDate = feature.date, onFocus = ::openFocus)
+        is FeatureRoute.LocalMemo -> MemberAccess(navigation::closeFeature) { owner ->
+            MemoEditor(api, feature.original, owner, ::sessionExpired, local = feature.draft, toPost = ::writeFromMemo, onBack = navigation::closeFeature)
         }
         is FeatureRoute.Videos -> if (!feature.admin || currentMember?.role == "ADMIN") {
             com.kwanwoo.app.feature.video.RecommendationScreen(api, feature, navigation::closeFeature,
@@ -128,8 +128,11 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
         is FeatureRoute.WidgetTodos -> {
             TodoScreen(api, navigation::closeFeature, ::openWeekReview, ::sessionExpired, ::openTodoSource, feature.due, onFocus = ::openFocus)
         }
-        is FeatureRoute.SharedMemo -> MemoAccess(navigation::closeFeature) { owner ->
-            MemoEditor(api, null, owner, ::sessionExpired, feature.share) {
+        is FeatureRoute.SharedMemo -> MemberAccess(navigation::closeFeature) { owner ->
+            MemoEditor(api, null, owner, ::sessionExpired, feature.share, toPost = { excerpt ->
+                feature.share.finish()
+                writeFromMemo(excerpt)
+            }) {
                 feature.share.finish()
                 navigation.closeFeature()
                 checkSharedItems()
@@ -163,9 +166,10 @@ internal fun AppState.FeatureContent(feature: FeatureRoute, appInForeground: Boo
 }
 
 @Composable
-internal fun AppState.Workspace(feature: FeatureRoute.Studio, back: () -> Unit) {
+internal fun AppState.Workspace(feature: FeatureRoute.Studio, back: () -> Unit) = MemberAccess(back, "내 작업실") { owner ->
     StudioScreen(
         route = feature,
+        memberId = owner,
         api = api,
         roomsChanged = chats::refresh,
         bookmarkRemoved = { id -> boards.updatePost(id) { it.copy(bookmarked = false) } },
