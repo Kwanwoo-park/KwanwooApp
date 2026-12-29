@@ -2,7 +2,17 @@ package com.kwanwoo.app.feature.studio
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.shortDate
+import com.kwanwoo.app.data.studio
 import kotlinx.serialization.json.*
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 
 private const val FIRST_FURNITURE = 4
 private const val GARDEN_WIDTH = 5
@@ -111,23 +121,28 @@ private fun Studio.Garden(profile: JsonObject) {
 @Composable
 private fun Studio.GardenVisits(visits: List<JsonObject>, items: List<JsonObject>) {
     var email by remember { mutableStateOf("") }
-    var visit by remember { mutableStateOf("") }
+    var visit by remember { mutableStateOf<Pair<String, JsonObject>?>(null) }
     Input("회원 이메일", email) { email = it }
     Strip {
         Action("초대", email.isNotBlank()) { play("invite", value = email) }
         Action("초대 취소", email.isNotBlank()) { play("revoke", value = email) }
     }
+    if (visits.isNotEmpty()) Text("방문하면 주인에게 내 이름이 남아요. 하루 한 번 기록되며 방명록은 마지막 글로 갱신됩니다.")
     visits.forEach { friend ->
-        Action(friend.str("name") + "의 정원") { visit = friend.str("id") }
+        Action(friend.str("name") + "의 정원", !busy) {
+            val owner = friend.str("id")
+            perform {
+                visit = owner to studio("/roof/visit/$owner", "POST", buildJsonObject {}).jsonObject
+                "오늘의 방문 기록에 남겼어요."
+            }
+        }
     }
-    if (visit.isBlank()) return
-    Load("/roof/visit/$visit") { data ->
-        val garden = data.jsonObject
+    visit?.takeIf { (owner, _) -> visits.any { it.str("id") == owner } }?.let { (owner, garden) ->
         Tile(garden.str("name")) {
-            var message by remember(visit) { mutableStateOf("") }
+            var message by remember(owner) { mutableStateOf("") }
             Input("방명록에 남길 말", message) { message = it }
             Action("남기기", message.isNotBlank() && !busy) {
-                change("/roof/visit/$visit", "POST", buildJsonObject { put("body", message.trim()) }) { message = "" }
+                change("/roof/visit/$owner", "POST", buildJsonObject { put("body", message.trim()) }) { message = "" }
             }
             garden.str("tiles").chunked(GARDEN_WIDTH).forEach { line ->
                 Text(line.map { gardenIcon(items, it) }.joinToString("   "))
