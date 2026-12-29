@@ -54,8 +54,7 @@ struct ProfilePages: View {
     @State private var work = WorkState()
     @State private var list = [Member]()
     @State private var next: Int?
-    @State private var reason: ReportReason?
-    @State private var detail = ""
+    @State private var reportSelection = ReportSelection()
     @State private var text = ""
     @State private var submitted = false
     @State private var viewing: Member?
@@ -101,21 +100,16 @@ struct ProfilePages: View {
 
     @ViewBuilder private var report: some View {
         if !submitted {
-            Picker("신고 사유", selection: $reason) {
-                Text("선택해 주세요").tag(nil as ReportReason?)
-                ForEach(ReportReason.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
-            }
-            if reason == .other { TextField("기타 사유 (최대 200자)", text: $detail) }
+            ReportReasonFields(selection: $reportSelection)
             TextField("신고 내용 (최대 1,000자)", text: $text, axis: .vertical).lineLimit(5...9)
             Text("제출하면 대상 회원의 정보와 신고 내용이 관리자에게 전달됩니다.").font(.callout)
             Button("신고 제출") {
-                guard let reason else { return }
+                guard let reason = reportSelection.reason else { return }
                 work.run(inbox, success: "신고를 접수했습니다.") {
-                    try await inbox.api.reportMember(member, reason: reason, detail: detail, body: text)
+                    try await inbox.api.reportMember(member, reason: reason, detail: reportSelection.detail, body: text)
                     submitted = true
                 }
-            }.disabled(reason == nil || !(1...1000).contains(text.trimmed.utf16.count) ||
-                       (reason == .other && !(1...200).contains(detail.trimmed.utf16.count)))
+            }.disabled(!reportSelection.canSubmit(description: text))
         }
     }
 }

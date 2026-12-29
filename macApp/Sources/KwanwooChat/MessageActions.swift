@@ -59,8 +59,7 @@ struct MessageDialog: View {
     @Environment(\.dismiss) private var dismiss
     @State private var value: String
     @State private var dates = TodoSchedule()
-    @State private var reason: ReportReason?
-    @State private var detail = ""
+    @State private var reportSelection = ReportSelection()
     @State private var pinned: Bool?
     @State private var reactions: Reactions?
     @State private var problem: String?
@@ -119,7 +118,7 @@ struct MessageDialog: View {
     @ViewBuilder private var fields: some View {
         switch action {
         case .edit:
-            textInput("수정할 내용", limit: 255)
+            textInput("수정할 내용", limit: TextDraft.limit)
             if current?.message != selection.message.message {
                 Text("다른 기기에서 내용이 바뀌었습니다. 최신 메시지를 다시 열어 주세요.").foregroundStyle(.orange)
             }
@@ -159,12 +158,8 @@ struct MessageDialog: View {
             textInput("할 일", limit: 255)
             TodoDateFields(dates: $dates)
         case .report:
-            Picker("신고 사유", selection: $reason) {
-                Text("선택해 주세요").tag(nil as ReportReason?)
-                ForEach(ReportReason.allCases, id: \.self) { item in Text(item.title).tag(Optional(item)) }
-            }
-            if reason == .other { TextField("기타 사유 (최대 200자)", text: $detail) }
-            textInput("신고 내용", limit: 1000)
+            ReportReasonFields(selection: $reportSelection)
+            textInput("신고 내용", limit: ReportSelection.descriptionLimit)
             Text("위 메시지와 신고 내용이 관리자에게 전달됩니다.").font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -187,14 +182,14 @@ struct MessageDialog: View {
 
     private var valid: Bool {
         guard current?.actionable == true, !needsLoad else { return false }
-        let count = value.trimmed.utf16.count
+        var count: Int { value.trimmed.utf16.count }
         switch action {
-        case .edit: return (1...255).contains(count) && value.trimmed != current?.text && current?.message == selection.message.message
+        case .edit:
+            let draft = TextDraft(value)
+            return draft.isValid && draft.text != current?.text && current?.message == selection.message.message
         case .save: return count <= 40
         case .todo: return (1...255).contains(count)
-        case .report:
-            return reason != nil && (1...1000).contains(count) &&
-                (reason != .other || (1...200).contains(detail.trimmed.utf16.count))
+        case .report: return reportSelection.canSubmit(description: value)
         default: return true
         }
     }
@@ -247,8 +242,8 @@ struct MessageDialog: View {
                     try await api.addTask(id, room: conversation.room.id, text: value, due: dates.dueDate, start: dates.startDate)
                     conversation.notice = "할 일에 추가했습니다."
                 case .report:
-                    guard let reason else { return }
-                    try await api.report(message, reason: reason, detail: detail, description: value)
+                    guard let reason = reportSelection.reason else { return }
+                    try await api.report(message, reason: reason, detail: reportSelection.detail, description: value)
                     conversation.notice = "신고를 접수했습니다."
                 }
                 dismiss()
