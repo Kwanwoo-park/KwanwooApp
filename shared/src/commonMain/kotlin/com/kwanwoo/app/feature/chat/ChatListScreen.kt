@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kwanwoo.app.design.PagingButtons
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.Avatar
 import com.kwanwoo.app.design.FeatureError
@@ -75,7 +76,13 @@ internal fun ChatListScreen(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var archived by remember { mutableStateOf(false) }
-    val visible = rooms.filter { (preferences[it.roomId]?.placement == "ARCHIVED") == archived }
+    var roomFilter by remember { mutableStateOf("") }
+    val term = roomFilter.trim()
+    val visible = rooms.filter { room ->
+        (preferences[room.roomId]?.placement == "ARCHIVED") == archived &&
+            (term.isBlank() || room.name.contains(term, ignoreCase = true) ||
+                room.participants.any { it.name.contains(term, ignoreCase = true) })
+    }
         .sortedByDescending { preferences[it.roomId]?.placement == "PINNED" }
     Column(Modifier.fillMaxSize().padding(contentPadding).background(MaterialTheme.colorScheme.surface)) {
         AppHeader(if (adminRooms != null) "채팅방 목록" else if (archived) "보관된 채팅" else "채팅", trailing = {
@@ -114,6 +121,12 @@ internal fun ChatListScreen(
                 FeatureError(errorMessage, onRefresh)
             }
         }
+        if (adminRooms == null) {
+            OutlinedTextField(roomFilter, { roomFilter = it.take(100) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                label = { Text("채팅방 또는 참여자 이름 검색") },
+                trailingIcon = { if (roomFilter.isNotEmpty()) TextButton(onClick = { roomFilter = "" }) { Text("지우기") } })
+        }
         if (adminRooms != null) {
             var input by remember(query) { mutableStateOf(query) }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -126,17 +139,19 @@ internal fun ChatListScreen(
             }
             if (!isLoading && errorMessage == null) {
                 if (page > 0 || hasNext) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-                        TextButton(enabled = page > 0, onClick = { onPage(query, page - 1) }) { Text("이전") }
-                        Text("${page + 1}페이지")
-                        TextButton(enabled = hasNext, onClick = { onPage(query, page + 1) }) { Text("다음") }
-                    }
+                    PagingButtons(
+                        hasPrevious = page > 0,
+                        hasNext = hasNext,
+                        onPrevious = { onPage(query, page - 1) },
+                        onNext = { onPage(query, page + 1) },
+                        arrangement = Arrangement.Center,
+                    ) { Text("${page + 1}페이지") }
                 }
                 AdminChatTable(adminRooms, onOpenAdminRoom)
             }
         } else LazyColumn(Modifier.weight(1f)) {
             if (!isLoading && errorMessage == null && visible.isEmpty()) item {
-                Text(if (archived) "보관된 채팅방이 없습니다" else "참여 중인 채팅방이 없습니다", modifier = Modifier.padding(20.dp))
+                Text(if (term.isNotBlank()) "검색 결과가 없습니다" else if (archived) "보관된 채팅방이 없습니다" else "참여 중인 채팅방이 없습니다", modifier = Modifier.padding(20.dp))
             }
             items(visible, key = { it.roomId }) { room ->
                 if (preferences[room.roomId]?.placement == "PINNED") {

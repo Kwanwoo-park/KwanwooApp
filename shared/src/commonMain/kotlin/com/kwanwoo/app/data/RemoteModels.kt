@@ -208,8 +208,13 @@ data class RemoteChatRoom(
     val participants: List<RemoteMember> = emptyList(),
     val groupName: String? = null,
 ) {
-    val shareName: String get() = groupName?.takeIf(String::isNotBlank) ?: name
+    val shareName: String get() = groupName?.takeIf(String::isNotBlank)
+        ?: name.takeUnless(legacyDirectName::matches)
+        ?: participants.joinToString(" · ") { it.name }.ifBlank { "1대1 대화" }
 }
+
+// Older servers send the internal pair of email addresses after a peer leaves.
+internal val legacyDirectName = Regex("""[^\s@]+@[^\s@]+ [^\s@]+@[^\s@]+""")
 
 @Serializable
 data class ChatRoomListResponse(val result: Long, val list: List<RemoteChatRoom> = emptyList())

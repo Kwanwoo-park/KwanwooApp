@@ -59,7 +59,7 @@ internal suspend fun KwanwooApi.sharedPreviews(ids: List<Long>): List<BoardPrevi
 internal data class ChatParticipant(val name: String, val email: String, val profile: String? = null, val me: Boolean = false)
 
 @Serializable
-internal data class ChatRoomDetails(val roomId: String, val name: String, val participants: List<ChatParticipant>)
+internal data class ChatRoomDetails(val roomId: String, val name: String, val participants: List<ChatParticipant>, val direct: Boolean = com.kwanwoo.app.data.legacyDirectName.matches(name))
 
 @Serializable
 internal data class ChatRoomImage(val id: Long, val messageId: String, val imgSrc: String, val sentAt: String = "", val senderName: String = "")
@@ -96,7 +96,10 @@ internal suspend fun KwanwooApi.setRoomMembership(roomId: String, join: Boolean)
 
 internal suspend fun KwanwooApi.loadRoomDetails(roomId: String): ChatRoomDetails {
     require(roomIdentifier.matches(roomId))
-    return authorizedGet("/api/chat/rooms/$roomId/details").body()
+    val details = authorizedGet("/api/chat/rooms/$roomId/details").body<ChatRoomDetails>()
+    if (!details.direct || !com.kwanwoo.app.data.legacyDirectName.matches(details.name)) return details
+    val peer = details.participants.firstOrNull { !it.me }?.name
+    return details.copy(name = peer?.takeIf { it.isNotBlank() } ?: "1대1 대화")
 }
 
 internal suspend fun KwanwooApi.openAdminRoom(roomId: String): RemoteChatRoom =

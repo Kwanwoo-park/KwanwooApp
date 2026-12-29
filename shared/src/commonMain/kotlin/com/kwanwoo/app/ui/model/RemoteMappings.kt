@@ -75,7 +75,7 @@ internal fun RemoteAccount.toUiAccount(): Account = Account(
 
 internal fun RemoteChatRoom.toUiChatRoom(): ChatRoom = ChatRoom(
     roomId = roomId,
-    name = name,
+    name = shareName,
     message = lastMessage ?: "아직 메시지가 없습니다",
     time = lastChatTime?.replace('T', ' ')?.take(16) ?: "",
     unread = unreadCount.toInt(),
