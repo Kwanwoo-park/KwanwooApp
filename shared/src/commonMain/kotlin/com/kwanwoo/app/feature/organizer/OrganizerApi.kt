@@ -46,11 +46,6 @@ internal fun ChatPoll.winners(): List<Int> {
     return options.indices.filter { counts[it] == best }
 }
 
-internal fun monthAt(day: String, offset: Int): String {
-    val index = day.take(4).toInt() * 12 + day.substring(5, 7).toInt() - 1 + offset
-    return "${index / 12}-${(index % 12 + 1).toString().padStart(2, '0')}"
-}
-
 internal fun validTime(time: String) = Regex("([01][0-9]|2[0-3]):[0-5][0-9]").matches(time)
 
 internal fun plannedAt(day: String, time: String, now: Instant = Clock.System.now()): String? {

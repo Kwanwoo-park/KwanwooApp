@@ -9,19 +9,13 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.core.network.absoluteServerUrl
+import com.kwanwoo.app.core.time.monthAt
+import com.kwanwoo.app.core.time.shortDate
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.*
-import com.kwanwoo.app.feature.studio.Action
-import com.kwanwoo.app.feature.studio.Strip
-import com.kwanwoo.app.feature.studio.Tile
 import com.kwanwoo.app.ui.*
 import com.kwanwoo.app.core.navigation.FeatureRoute
-import com.kwanwoo.app.feature.studio.MonthAgenda
-import com.kwanwoo.app.feature.studio.MonthControls
 import com.kwanwoo.app.feature.studio.StudioTab
-import com.kwanwoo.app.feature.studio.firstScheduleDay
-import com.kwanwoo.app.feature.studio.monthDistance
-import com.kwanwoo.app.feature.studio.shortDate
 import io.ktor.client.call.body
 import kotlinx.serialization.json.put
 
@@ -91,14 +85,11 @@ internal fun RemotePanel.OrganizerPanel(
 
 @Composable
 private fun RemotePanel.Calendar(route: FeatureRoute.Studio, today: String, open: (String) -> Unit, add: (String) -> Unit) {
-    var offset by remember { mutableIntStateOf(monthDistance(today, route.calendarDay ?: today).coerceIn(-1199, 1199)) }
-    var chosen by remember { mutableStateOf(route.calendarDay) }
-    val month = monthAt(today, offset)
-    MonthControls(offset) { offset = it; chosen = null }
+    val selection = remember { MonthSelection(today, route.calendarDay, minimum = "1000-01") }
+    val month = monthAt(today, selection.offset)
+    selection.MonthControls(today)
     Load(month, { authorizedGet("$ORGANIZER/calendar/$month").body<List<Entry>>() }) { events ->
-        val day = chosen?.takeIf { it.isBlank() || it.startsWith(month) } ?: firstScheduleDay(month, today, events)
-        SideEffect { if (day.isNotBlank()) route.calendarDay = day }
-        MonthAgenda(month, today, events, day, { chosen = it }, open, add)
+        selection.MonthAgenda(month, today, events, { route.calendarDay = it }, open, add)
     }
 }
 

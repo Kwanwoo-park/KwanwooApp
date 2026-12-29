@@ -1,6 +1,10 @@
 package com.kwanwoo.app.feature.studio
 
 import com.kwanwoo.app.core.navigation.FeatureRoute
+import com.kwanwoo.app.core.time.monthDistance
+import com.kwanwoo.app.core.time.serviceWeek
+import com.kwanwoo.app.feature.organizer.MonthSelection
+import com.kwanwoo.app.feature.organizer.firstScheduleDay
 import kotlin.test.*
 import com.kwanwoo.app.feature.organizer.Entry
 
@@ -16,6 +20,19 @@ class StudioTest {
         route.tab = StudioTab.MONTH
         assertEquals(2, monthDistance("2027-12-20", day))
         assertEquals(-2, monthDistance(day, "2027-12-20"))
+    }
+
+    @Test fun monthSelectionKeepsOverviewUntilMovingAndHonorsLegacyLowerBound() {
+        val selection = MonthSelection("2027-12-31", "2028-02-29")
+        assertEquals(2, selection.offset)
+        assertEquals("2028-02-29", selection.dayFor("2028-02", "2028-02-01"))
+        selection.select("")
+        assertEquals("", selection.dayFor("2028-02", "2028-02-01"))
+        selection.move(3)
+        assertEquals("2028-03-05", selection.dayFor("2028-03", "2028-03-05"))
+        val legacy = MonthSelection("2027-12-31", "0999-12-01", minimum = "1000-01")
+        assertEquals(0, legacy.offset)
+        assertEquals("2027-12-31", legacy.dayFor("2027-12", "2027-12-31"))
     }
 
     @Test fun calendarStartsOnTodayOrFirstUpcomingPlan() {

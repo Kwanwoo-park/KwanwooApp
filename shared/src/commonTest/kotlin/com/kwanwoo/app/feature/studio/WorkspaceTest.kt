@@ -1,5 +1,13 @@
 package com.kwanwoo.app.feature.studio
 
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.koreanTime
+import com.kwanwoo.app.core.time.monthWeeks
+import com.kwanwoo.app.core.time.serviceDay
+import com.kwanwoo.app.core.time.serviceWeek
+import com.kwanwoo.app.core.time.validMonth
+import com.kwanwoo.app.data.focusPath
 import kotlin.test.*
 import kotlin.time.Instant
 import kotlinx.serialization.json.*
@@ -17,6 +25,10 @@ class WorkspaceTest {
     }
 
     @Test fun monthKeepsSundayColumnsAndLeapDay() {
+        assertTrue(validMonth("2024-02"))
+        assertFalse(validMonth("2024-13"))
+        assertFalse(validMonth("0000-01"))
+        assertFalse(validMonth("0999-12", "1000-01"))
         val leap = monthWeeks("2024-02")
         assertTrue(leap.all { it.size == 7 })
         assertEquals("2024-02-01", leap.first()[4])

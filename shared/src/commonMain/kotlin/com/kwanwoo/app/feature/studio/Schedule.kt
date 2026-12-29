@@ -1,28 +1,31 @@
 package com.kwanwoo.app.feature.studio
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.network.MobileFeature
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.serviceDay
+import com.kwanwoo.app.core.time.serviceWeek
 import com.kwanwoo.app.data.KwanwooApi
+import com.kwanwoo.app.data.focusPath
+import com.kwanwoo.app.data.studio
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
+import com.kwanwoo.app.feature.organizer.DayAgenda
 import com.kwanwoo.app.feature.organizer.Entry
 import com.kwanwoo.app.ui.requestError
 import kotlinx.serialization.json.*
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
-
-// The server groups calendar entries and weekly totals by Korean dates, including while travelling.
-internal fun serviceDay(now: Instant = Clock.System.now()) = (now + 9.hours).toString().take(10)
-
-internal fun serviceWeek(now: Instant, offset: Int): List<String> {
-    val day = (now + 9.hours).epochSeconds.floorDiv(86400L)
-    val monday = day - (day + 3).mod(7) + offset * 7L
-    return List(7) { Instant.fromEpochSeconds((monday + it) * 86400).toString().take(10) }
-}
 
 internal fun JsonObject.calendarEntry() = Entry(
     str("day"), str("kind"), str("title"), str("link"),
@@ -72,21 +75,25 @@ internal fun Studio.Schedule(route: FeatureRoute.Studio, todayOnly: Boolean) {
                 dates.forEach { date ->
                     val label = if (todayOnly) "오늘" else "${"월화수목금토일"[days.indexOf(date)]}요일"
                     val entries = byDate[date].orEmpty().map { it.calendarEntry() }.filter { it.visibleInOverview(days.first()) }
-                    if (!todayOnly && entries.isEmpty()) {
-                        Text("$date · $label", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        HorizontalDivider()
-                    } else key(date) {
-                        Tile("$date · $label") { DayAgenda(entries, false, source) }
+                    key(date) {
+                        if (todayOnly) Tile("$date · $label") { DayAgenda(entries, false, source) }
+                        else {
+                            Row(Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("$date · $label", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                if (date.take(4).toInt() in 1900..2100) TextButton({
+                                    route.calendarDay = date
+                                    navigate(FeatureRoute.QuickTodo(date))
+                                }) { Text("+ 할 일") }
+                            }
+                            if (entries.isNotEmpty()) DayAgenda(entries, false, source)
+                            HorizontalDivider()
+                        }
                     }
                 }
             }
         }
     }
-}
-
-internal fun focusPath(minutes: Int, kind: String, id: Long): String {
-    require(minutes in 5..90 && kind in setOf("TODO", "TASK") && id > 0)
-    return "/focus/target?minutes=$minutes&kind=$kind&id=$id"
 }
 
 @Composable
