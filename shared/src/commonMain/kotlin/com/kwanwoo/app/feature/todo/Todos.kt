@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -49,9 +48,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.KwanwooApi
-import com.kwanwoo.app.design.AppHeader
-import com.kwanwoo.app.feature.studio.focusPath
-import com.kwanwoo.app.feature.studio.studio
+import com.kwanwoo.app.data.focusPath
+import com.kwanwoo.app.data.studio
+import com.kwanwoo.app.design.BackHeader
 import com.kwanwoo.app.ui.SystemBackHandler
 import com.kwanwoo.app.ui.requestError
 import kotlin.time.Instant
@@ -139,9 +138,9 @@ internal fun TodoScreen(
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        AppHeader(
+        BackHeader(
             title = if (selectedId == null) "할 일" else "선택한 할 일",
-            leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
+            onBack = onBack,
             trailing = {
                 if (selectedId != null) {
                     TextButton(enabled = !changing, onClick = { actionError = null; showList() }) { Text("목록으로") }

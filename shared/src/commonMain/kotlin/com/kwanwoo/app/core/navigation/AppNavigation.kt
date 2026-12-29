@@ -226,7 +226,7 @@ internal sealed interface FeatureRoute {
     }
 
     data object Library : FeatureRoute
-    class QuickTodo(val date: String? = null) : FeatureRoute
+    class QuickTodo(val date: String? = null, val due: TodoDueFilter? = null) : FeatureRoute
     data object Compatibility : FeatureRoute
     data object DeviceLock : FeatureRoute
     data class LocalMemo(
@@ -249,15 +249,16 @@ internal sealed interface FeatureRoute {
         var query by mutableStateOf(com.kwanwoo.app.feature.admin.AdminQuery.initial(path))
     }
     class Roof(val watch: Boolean = false) : FeatureRoute
-    class Videos(id: Int? = null, seconds: Int = 0, val admin: Boolean = false) : FeatureRoute {
+    class Videos(id: Int? = null, seconds: Int? = null, val admin: Boolean = false) : FeatureRoute {
         var id by mutableStateOf(id)
-        var seconds by mutableIntStateOf(seconds)
+        var startAt by mutableStateOf(seconds)
+        val seconds: Int get() = startAt ?: 0
         var page by mutableIntStateOf(0)
         var saved by mutableStateOf(false)
 
         fun backToList(): Boolean {
             when {
-                id != null -> { id = null; seconds = 0 }
+                id != null -> { id = null; startAt = null }
                 page > 0 -> page--
                 saved -> saved = false
                 else -> return false

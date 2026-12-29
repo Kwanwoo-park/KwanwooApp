@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kwanwoo.app.core.network.absoluteServerUrl
+import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.SavedBoard
 import com.kwanwoo.app.data.WeekReview
@@ -80,7 +82,7 @@ internal fun SavedBoardsScreen(api: KwanwooApi, onBack: () -> Unit, onOpen: (Lon
 }
 
 @Composable
-internal fun WeekReviewScreen(api: KwanwooApi, offset: Int, onOffsetChange: (Int) -> Unit, onBack: () -> Unit, onDiary: (Long) -> Unit, onUnauthorized: () -> Unit) {
+internal fun WeekReviewScreen(api: KwanwooApi, offset: Int, onOffsetChange: (Int) -> Unit, onBack: () -> Unit, onDiary: (Long) -> Unit, onUnauthorized: () -> Unit, onFocus: () -> Unit) {
     var review by remember(offset) { mutableStateOf<WeekReview?>(null) }
     var error by remember(offset) { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
@@ -99,6 +101,9 @@ internal fun WeekReviewScreen(api: KwanwooApi, offset: Int, onOffsetChange: (Int
             if (offset > 0) TextButton(onClick = { onOffsetChange(0) }) { Text("이번 주") }
         }
         FeatureForm {
+            if (MobileFeature.STUDIO.key in api.serverFeatures.collectAsState().value) {
+                TextButton(onClick = onFocus) { Text("집중 시작") }
+            }
             FocusBreakdown(api, offset, onUnauthorized)
             FeatureError(error) { retry++ }
             val current = review

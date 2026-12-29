@@ -6,12 +6,24 @@ import com.kwanwoo.app.data.RemoteNotification
 import com.kwanwoo.app.feature.notification.NotificationDestination
 import com.kwanwoo.app.feature.notification.destination
 import com.kwanwoo.app.feature.studio.StudioTab
+import com.kwanwoo.app.feature.todo.TodoDueFilter
 import com.kwanwoo.app.feature.board.validRoofPhoto
 import kotlin.test.*
 
 class StudyLinksTest {
     private val base = KwanwooApi.BASE_URL
     private val uuid = "01234567-89ab-cdef-0123-456789abcdef"
+
+    @Test fun todoLinksPreserveValidFiltersAndRejectAmbiguousOrImpossibleDates() {
+        val add = assertIs<FeatureRoute.QuickTodo>(studyFeature("/todo?date=2028-02-29&due=TODAY", false))
+        assertEquals("2028-02-29", add.date)
+        assertEquals(TodoDueFilter.TODAY, add.due)
+        assertEquals(TodoDueFilter.OVERDUE, assertIs<FeatureRoute.WidgetTodos>(studyFeature("/todo?due=OVERDUE", false)).due)
+        assertNull(studyFeature("/todo?date=2027-02-29", false))
+        assertNull(studyFeature("/todo?date=2026-12-31&date=2026-12-30", false))
+        assertNull(studyFeature("/todo?due=TODAY&due=OVERDUE", false))
+        assertNull(studyFeature("/todo?due=invalid", false))
+    }
 
     @Test fun agendaAndSourceLinksSelectExactTargets() {
         val video = assertIs<FeatureRoute.Videos>(studyFeature("/recommendation?id=32&t=99", false))

@@ -3,6 +3,7 @@ package com.kwanwoo.app.core.navigation
 import com.kwanwoo.app.core.network.secureStudyUrl
 import com.kwanwoo.app.feature.account.PaymentPage
 import com.kwanwoo.app.feature.studio.StudioTab
+import com.kwanwoo.app.feature.todo.TodoDueFilter
 import io.ktor.http.Url
 
 internal val roomIdPattern = Regex("[a-zA-Z0-9_-]{1,128}")
@@ -46,7 +47,7 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
             "task" in url.parameters -> url.positive("task")?.let { FeatureRoute.SelectedTodo(it) }
             url.fragment == "group" -> FeatureRoute.Studio(StudioTab.ASSIGNED)
             url.fragment == "focus" -> FeatureRoute.Studio(StudioTab.FOCUS)
-            url.fragment in listOf("", "personal") -> FeatureRoute.Studio(StudioTab.TASKS)
+            url.fragment in listOf("", "personal") -> url.personalTodos()
             else -> null
         }
         "/todo/week" -> FeatureRoute.Week().apply {
@@ -57,7 +58,7 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
             val id = url.positive("id")?.takeIf { it <= Int.MAX_VALUE } ?: return null
             val seconds = if ("t" in url.parameters) {
                 url.one("t")?.toIntOrNull()?.takeIf { it in 0..3599999 } ?: return null
-            } else 0
+            } else null
             FeatureRoute.Videos(id.toInt(), seconds).apply {
                 page = url.one("page")?.toIntOrNull() ?: 0
                 saved = url.one("saved") == "true"
@@ -65,6 +66,20 @@ internal fun studyFeature(source: String, admin: Boolean): FeatureRoute? {
         }
         else -> null
     }
+}
+
+private fun Url.personalTodos(): FeatureRoute? {
+    val due = if ("due" !in parameters) null else when (one("due")) {
+        "TODAY" -> TodoDueFilter.TODAY
+        "OVERDUE" -> TodoDueFilter.OVERDUE
+        else -> return null
+    }
+    if ("date" in parameters) {
+        val date = one("date")?.takeIf { it.length == 10 && (it.take(4).toIntOrNull() ?: 0) in 1900..2100 &&
+            kotlin.time.Instant.parseOrNull(it + "T00:00:00Z")?.toString()?.take(10) == it } ?: return null
+        return FeatureRoute.QuickTodo(date, due)
+    }
+    return if (due == null) FeatureRoute.Studio(StudioTab.TASKS) else FeatureRoute.WidgetTodos(due)
 }
 
 private fun Url.paymentPage(): PaymentPage? {
