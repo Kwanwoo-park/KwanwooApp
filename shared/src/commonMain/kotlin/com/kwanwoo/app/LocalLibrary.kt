@@ -11,17 +11,16 @@ import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.navigation.FeatureRoute
 import com.kwanwoo.app.core.storage.EditorDraftStore
 import com.kwanwoo.app.core.storage.rememberDraftStore
+import com.kwanwoo.app.core.time.koreanTime
 import com.kwanwoo.app.data.SavedReading
 import com.kwanwoo.app.design.FeaturePage
 import com.kwanwoo.app.feature.memo.loadMemo
 import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.ui.requestError
-import kotlin.time.Instant
 
 private fun displayTime(epoch: Long): String {
     if (epoch <= 0) return "이전 초안"
-    val local = Instant.fromEpochMilliseconds(epoch + 9 * 3600_000L).toString()
-    return local.take(16).replace("T", " ") + " KST"
+    return koreanTime(epoch) + " KST"
 }
 
 @Composable

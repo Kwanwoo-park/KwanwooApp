@@ -12,9 +12,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.network.ApiException
+import com.kwanwoo.app.core.time.monthWeeks
 import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.design.FeatureError
-import com.kwanwoo.app.feature.studio.monthWeeks
 import com.kwanwoo.app.ui.requestError
 import io.ktor.client.call.body
 import kotlinx.serialization.Serializable
