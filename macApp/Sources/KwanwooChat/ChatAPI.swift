@@ -299,7 +299,7 @@ actor ChatAPI {
     }
 
     func page(_ room: String, before: String? = nil) async throws -> Page {
-        var query = ["roomId": room, "limit": "50"]
+        var query = ["roomId": room, "limit": String(Page.limit)]
         if let before { query["before"] = before }
         return try await call(before == nil ? "/api/chat/load" : "/api/chat/previous/load", query: query)
     }

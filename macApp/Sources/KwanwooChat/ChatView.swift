@@ -399,7 +399,7 @@ private struct ComposerView: View {
     @FocusState private var editing: Bool
 
     var body: some View {
-        let count = input.text.trimmed.utf16.count
+        let count = input.draft.text.utf16.count
         VStack(alignment: .leading, spacing: 8) {
             if let reply = input.reply {
                 HStack(spacing: 9) {
@@ -429,8 +429,8 @@ private struct ComposerView: View {
                     .onSubmit { if ready || queue { send() } }
                     .onChange(of: input.text) { _, _ in input.error = nil }
                 if count > 200 {
-                    Text("\(count)/255").monospacedDigit().font(.caption)
-                        .foregroundStyle(count > 255 ? .red : Color.secondary).padding(.bottom, 9)
+                    Text("\(count)/\(TextDraft.limit)").monospacedDigit().font(.caption)
+                        .foregroundStyle(count > TextDraft.limit ? .red : Color.secondary).padding(.bottom, 9)
                 }
                 Button(action: send) {
                     if input.sending { ProgressView().controlSize(.small).frame(width: 32, height: 32) }

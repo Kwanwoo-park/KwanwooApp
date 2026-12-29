@@ -132,10 +132,8 @@ final class ChatClient {
     func queue(_ chat: Conversation, store: OfflineStore?) {
         let input = chat.input
         let room = chat.room.id
-        guard input.canSend, input.text.trimmed.utf16.count <= 255 else { return }
-        let id = input.pending.flatMap { $0.message == input.text.trimmed && $0.replyToId == input.reply?.id ? $0.id : nil }
-        let item = Outgoing(id: id ?? UUID().uuidString.lowercased(), roomId: room, message: input.text.trimmed,
-                            replyToId: input.reply?.id)
+        guard input.canSend else { return }
+        let item = input.draft.outgoing(in: room, retrying: input.pending)
         var rows = outbox[room] ?? store?.outbox(room) ?? []
         guard rows.count < 50 else { input.error = "보낼 메시지가 50개입니다. 연결 후 다시 시도하세요."; return }
         if !rows.contains(where: { $0.id == item.id }) { rows.append(item) }
@@ -213,7 +211,7 @@ final class ChatClient {
                 show((event.actor ?? "상대방") + "님이 읽었습니다", room: room)
             }
             if event.action == "DRAFT" { show("서버 초안이 변경되었습니다", room: room) }
-            if let id = event.id, let sent = [chat.input.pending, chat.input.pendingPhoto].compactMap({ $0 }).first(where: { $0.id == id }) {
+            if let id = event.id, let sent = chat.input.pendingMessages.first(where: { $0.id == id }) {
                 if event.action == "SEND_FAILED" { chat.input.error = "전송하지 못했습니다. 내용을 확인하고 다시 시도하세요." }
                 if event.action == "ACK" {
                     Task { if let saved = try? await api.receipt(sent) { chat.receive(.posted(saved)) } }

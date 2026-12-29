@@ -19,6 +19,27 @@ import Testing
     #expect(store.outbox("r").isEmpty)
 }
 
+@MainActor @Test func queuedTextReusesIDOnlyForTheSameReply() async throws {
+    let inbox = Inbox(api: try await Fixture().session())
+    await inbox.refresh()
+    inbox.select(inbox.rooms.first)
+    let chat = try #require(inbox.active)
+    let room = chat.room.id
+    let pending = Outgoing(id: "retry", roomId: room, message: "같은 내용")
+    chat.input.pending = pending
+    chat.input.text = "  같은 내용 "
+    inbox.client.queue(chat, store: nil)
+    #expect(inbox.client.outbox[room]?.first?.id == pending.id)
+
+    chat.input.pending = Outgoing(id: "different", roomId: room, message: pending.message, replyToId: "p1")
+    chat.input.text = pending.message
+    inbox.client.queue(chat, store: nil)
+    let rows = try #require(inbox.client.outbox[room])
+    #expect(rows.count == 2)
+    #expect(rows.last?.id != "different")
+    #expect(rows.last?.replyToId == nil)
+}
+
 @MainActor @Test func deviceRegistrationAndBinaryUseAuthenticatedMacTransport() async throws {
     let transport = Fixture()
     let inbox = Inbox(api: try await transport.session())

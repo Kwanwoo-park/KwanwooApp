@@ -93,6 +93,10 @@ struct Message: Codable, Identifiable, Sendable {
 }
 
 struct Page: Decodable, Sendable {
+    static let limit = 50
+    var isFull: Bool { message.count == Self.limit }
+    var olderCursor: String? { isFull ? before : nil }
+
     let message: [Message]
     let hasMore: Bool?
     let before: String?
