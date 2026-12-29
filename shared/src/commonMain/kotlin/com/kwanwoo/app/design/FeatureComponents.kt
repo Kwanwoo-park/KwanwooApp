@@ -19,14 +19,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.ui.SystemBackHandler
@@ -63,20 +60,16 @@ internal fun FeaturePage(
 ) {
     SystemBackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        AppHeader(
-            title, subtitle,
-            leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
-            trailing = trailing,
-        )
+        BackHeader(title, onBack, subtitle, trailing = trailing)
         HorizontalDivider()
         content()
     }
 }
 
 @Composable
-internal fun FeatureForm(content: @Composable ColumnScope.() -> Unit) {
+internal fun FeatureForm(padding: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
@@ -100,6 +93,7 @@ internal fun FeatureField(
     multiline: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    maxLines: Int = if (multiline) Int.MAX_VALUE else 1,
 ) {
     OutlinedTextField(
         value = value,
@@ -109,6 +103,7 @@ internal fun FeatureField(
         modifier = Modifier.fillMaxWidth(),
         singleLine = !multiline,
         minLines = if (multiline) 4 else 1,
+        maxLines = maxLines,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
     )

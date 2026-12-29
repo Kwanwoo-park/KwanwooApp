@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +61,28 @@ fun AppHeader(
             }
         }
         trailing?.invoke()
+    }
+}
+
+@Composable
+internal fun BackHeader(
+    title: String,
+    onBack: () -> Unit,
+    subtitle: String? = null,
+    backEnabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    AppHeader(title, subtitle, leading = { AppBackButton(onBack, enabled = backEnabled) }, trailing = trailing)
+}
+
+@Composable
+internal fun AppBackButton(
+    onBack: () -> Unit,
+    enabled: Boolean = true,
+    contentDescription: String = "뒤로",
+) {
+    IconButton(enabled = enabled, onClick = onBack) {
+        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription)
     }
 }
 

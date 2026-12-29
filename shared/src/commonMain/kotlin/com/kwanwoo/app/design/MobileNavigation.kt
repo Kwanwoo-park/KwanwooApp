@@ -5,7 +5,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.*
@@ -144,9 +143,10 @@ internal fun BottomNavigation(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (showRecords) IconButton(onClick = { showRecords = false }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "더보기로 돌아가기")
-                    }
+                    if (showRecords) AppBackButton(
+                        onBack = { showRecords = false },
+                        contentDescription = "더보기로 돌아가기",
+                    )
                     Text(if (showRecords) "내 기록" else "더보기", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = { expanded = false }) { Icon(Icons.Outlined.Close, "닫기") }
                 }
