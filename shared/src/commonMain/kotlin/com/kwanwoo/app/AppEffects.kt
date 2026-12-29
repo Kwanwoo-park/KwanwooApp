@@ -40,6 +40,8 @@ internal fun AppState.SessionEffects(notifications: AppNotifications) {
     }
 
     LaunchedEffect(loggedIn, navigation.screen) {
+        // A profile or post can return to a room that was left on another device.
+        if (loggedIn && navigation.screen == Screen.ChatRoom && chats.current == null) navigation.leaveChatRoom()
         if (loggedIn) notifications.refreshUnread(::sessionExpired)
     }
 
@@ -128,7 +130,10 @@ internal fun AppState.PushEffects(appInForeground: Boolean, notifications: AppNo
     com.kwanwoo.app.feature.chat.ApplyChatBadge(if (loggedIn) api.chatClient.unread else 0)
     LaunchedEffect(loggedIn, clientOwner, appInForeground) {
         if (loggedIn && clientOwner != null && appInForeground) {
-            api.chatClient.listen(clientOwner, notifications::dismissCall, chats::refresh)
+            api.chatClient.listen(clientOwner, notifications::dismissCall, chats::refresh) { roomId ->
+                chats.leave(roomId)
+                if (calls.request?.roomId == roomId) calls.end()
+            }
         }
     }
 

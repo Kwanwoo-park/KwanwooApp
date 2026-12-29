@@ -1,6 +1,9 @@
 package com.kwanwoo.app.feature.chat
 
+import com.kwanwoo.app.core.navigation.AppNavigation
 import com.kwanwoo.app.data.RemoteChatMessage
+import com.kwanwoo.app.ui.model.ChatRoom
+import com.kwanwoo.app.ui.model.Screen
 import com.kwanwoo.app.data.jsonHeaders
 import com.kwanwoo.app.data.testApi
 import io.ktor.client.engine.mock.*
@@ -23,6 +26,27 @@ class ChatClientTest {
         assertNotNull(signal.control("TRANSFERRED").terminalReason)
     }
 
+    @Test fun remoteLeaveOnlyClosesTheMatchingRoom() {
+        MockEngine { error("Room changes must not trigger another membership request") }.use { engine ->
+            val navigation = AppNavigation()
+            val chats = ChatListState(engine.testApi(), navigation) {}
+            val room = ChatRoom("first", "room", "", "", 0)
+            chats.open(room, "message")
+            chats.leave("second")
+            assertSame(room, chats.current)
+            assertEquals(Screen.ChatRoom, navigation.screen)
+            chats.leave("first")
+            assertNull(chats.current)
+            assertNull(chats.sourceMessageId)
+            assertEquals(Screen.Chats, navigation.screen)
+            chats.open(room)
+            navigation.openPost(1L)
+            chats.leave("first")
+            assertNull(chats.current)
+            assertEquals(Screen.PostDetail, navigation.screen)
+        }
+    }
+
     @Test fun remoteHideWinsAgainstALateEcho() = runTest {
         MockEngine { respond("{}", headers = jsonHeaders) }.use { engine ->
             val history = ChatHistory(engine.testApi(), "room", "me") {}
@@ -30,6 +54,7 @@ class ChatClientTest {
             history.receive(event) {}
             history.applyRemote(ClientEvent(123, "room", "HIDDEN", "message", mine = true))
             history.receive(event) {}
+            assertTrue("message" in history.activity.removed)
             assertTrue(history.isRemoved("message"))
             assertFalse(history.messages.containsKey("message"))
         }

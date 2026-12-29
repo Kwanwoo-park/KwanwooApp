@@ -23,6 +23,7 @@ class ChatAlertTest {
         assertNull(chat.copy(url = "https://other.invalid/room").actionableRoom)
         assertNull(chat.copy(url = "../other").actionableRoom)
         assertNull(chat.copy(id = 0).actionableRoom)
+        assertNull(chat.copy(targetId = null).actionableRoom)
     }
 
     @Test fun readAndReplyUseTheAlertTransactionAndRejectStaleNotifications() = runTest {

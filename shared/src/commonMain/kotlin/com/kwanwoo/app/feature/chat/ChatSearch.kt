@@ -59,7 +59,7 @@ private enum class DateField { START, END }
 
 @Composable
 internal fun ChatSearchDialog(
-    api: KwanwooApi, roomId: String, state: ChatSearchState, onUnauthorized: () -> Unit,
+    api: KwanwooApi, roomId: String, state: ChatSearchState, activity: RoomActivity, onUnauthorized: () -> Unit,
     onClose: () -> Unit, onOpen: (String) -> Unit,
 ) {
     var dateField by remember { mutableStateOf<DateField?>(null) }
@@ -82,7 +82,7 @@ internal fun ChatSearchDialog(
             val page = api.searchChat(roomId, current.term, current.from.orEmpty(), current.to.orEmpty(), current.page)
             if (request == current) {
                 val previous = if (current.page == 0) emptyList() else state.results.orEmpty()
-                state.results = (previous + page.hits).distinctBy { it.id }
+                state.results = (previous + page.hits).filterNot { it.id in activity.removed }.distinctBy { it.id }
                 state.lastSearch = current
                 state.hasNext = page.hasNext
             }
@@ -117,7 +117,7 @@ internal fun ChatSearchDialog(
                 }
                 if (request != null) Text("검색 중입니다.")
                 FeatureError(error)
-                state.results?.let { hits ->
+                state.results?.filterNot { it.id in activity.removed }?.let { hits ->
                     Text(if (hits.isEmpty()) "검색 결과가 없습니다." else "최근 검색 결과 ${hits.size}개")
                     val highlight = SpanStyle(
                         background = MaterialTheme.colorScheme.tertiaryContainer,

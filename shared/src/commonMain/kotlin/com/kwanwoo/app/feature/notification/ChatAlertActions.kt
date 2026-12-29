@@ -12,7 +12,7 @@ import kotlinx.serialization.Serializable
 
 internal val RemoteNotification.actionableRoom: String?
     get() = url?.takeIf {
-        notiGroup == "CHAT" && readStatus == "UNREAD" && id > 0 && roomIdPattern.matches(it)
+        notiGroup == "CHAT" && readStatus == "UNREAD" && id > 0 && !targetId.isNullOrBlank() && roomIdPattern.matches(it)
     }
 
 @Serializable

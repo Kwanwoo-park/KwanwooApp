@@ -99,7 +99,7 @@ internal fun ChatRoomDialogs(
 
     when (val dialog = state.dialog) {
         null -> Unit
-        RoomDialog.Search -> ChatSearchDialog(api, roomId, state.search, onUnauthorized, close) { id ->
+        RoomDialog.Search -> ChatSearchDialog(api, roomId, state.search, history.activity, onUnauthorized, close) { id ->
             state.dialog = RoomDialog.Reference(id)
         }
         is RoomDialog.Task -> LinkedTaskDialog(api, TodoSource(roomId = roomId, messageId = dialog.id), onUnauthorized, close)

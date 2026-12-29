@@ -213,7 +213,8 @@ internal class ChatHistory(
     }
 
     suspend fun applyRemote(event: ClientEvent) {
-        if (event.action == "RESET") { reset(); return }
+        if (event.action == "RESET") { activity.reconnected(); reset(); return }
+        if (event.action == "ROOM") { activity.membersChanged(); return }
         val id = event.id?.takeIf { roomIdentifier.matches(it) } ?: return
         when (event.action) {
             "HIDDEN" -> lock.withLock {

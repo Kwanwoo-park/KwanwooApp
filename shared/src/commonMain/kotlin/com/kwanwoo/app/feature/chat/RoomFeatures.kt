@@ -123,10 +123,12 @@ internal class RoomActivity {
 
     fun posted(type: String) {
         when (type) {
-            "ENTER", "QUIT" -> members++
+            "ENTER", "QUIT" -> membersChanged()
             "IMAGE" -> photos++
         }
     }
+
+    fun membersChanged() { members++ }
 
     fun removeMessage(id: String) { removed = removed + id }
 
@@ -162,7 +164,7 @@ internal fun RoomFeaturesScreen(
     }
     if (leaving) ConfirmAction(
         "이 채팅방에서 나갈까요?",
-        "마지막 참여자가 나가면 채팅방과 메시지가 삭제됩니다.",
+        "마지막 참여자가 나가면 채팅방과 모든 메시지, 첨부 사진이 삭제됩니다.",
         confirmLabel = "나가기", onDismiss = { leaving = false }, onUnauthorized = onUnauthorized,
         action = { api.setRoomMembership(roomId, join = false) }, onSuccess = onLeave,
     )
@@ -208,8 +210,7 @@ private fun RoomDetails(
             HorizontalDivider()
             PushOptionSwitch(api, roomId, "이 채팅방 푸시 음소거", onUnauthorized)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val directRoom = Regex("""[^\s@]+@[^\s@]+ [^\s@]+@[^\s@]+""").matches(room.name)
-                if (!directRoom) TextButton(onClick = { onShare(chatRoomWebUrl(roomId)) }) { Text("초대 링크 공유") }
+                if (!room.direct) TextButton(onClick = { onShare(chatRoomWebUrl(roomId)) }) { Text("초대 링크 공유") }
                 if (room.participants.size >= 2) TextButton(onClick = onCall) { Text("음성·영상 통화") }
                 TextButton(onClick = onLeave) { Text("방 나가기", color = MaterialTheme.colorScheme.error) }
             }

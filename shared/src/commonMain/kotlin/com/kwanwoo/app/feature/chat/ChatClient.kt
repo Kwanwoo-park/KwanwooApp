@@ -85,7 +85,9 @@ internal class ChatClient(private val api: KwanwooApi) {
         if (registerVersion == tag) devices = result
     }
 
-    suspend fun listen(member: Long, taken: (String) -> Unit, refresh: () -> Unit) = coroutineScope {
+    suspend fun listen(
+        member: Long, taken: (String) -> Unit, refresh: () -> Unit, left: (String) -> Unit,
+    ) = coroutineScope {
         if (owner != member) {
             devices = emptyList()
             release = null
@@ -136,7 +138,8 @@ internal class ChatClient(private val api: KwanwooApi) {
                         val invalidate = mutableSetOf<String>()
                         for (event in page.events) {
                             if (event.action in setOf("LEFT","HIDDEN","DELETED_FOR_ALL","UPDATED")) invalidate += "chat:" + event.roomId
-                            if (event.action == "LEFT") api.offline?.remove("chat:" + event.roomId)
+                            // Membership changes have no message ID and must also reach a room behind an overlay.
+                            if (event.action == "LEFT" && event.mine) left(event.roomId)
                             if (event.action == "REACTION" && event.id != null) reaction = event.id to event.cursor
                             changes.emit(event)
                         }

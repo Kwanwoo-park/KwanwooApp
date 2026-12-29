@@ -129,11 +129,13 @@ internal class ChatListState(
     suspend fun findJoinedRoom(roomId: String): ChatRoom? =
         api.loadChatRooms().firstOrNull { it.roomId == roomId }?.toUiChatRoom()
 
-    fun leave(room: ChatRoom) {
-        api.offline?.remove("chat:" + room.roomId)
-        rooms = rooms.filterNot { it.roomId == room.roomId }
+    fun leave(roomId: String) {
+        api.offline?.remove("chat:$roomId")
+        rooms = rooms.filterNot { it.roomId == roomId }
+        preferences = preferences - roomId
+        if (current?.roomId != roomId) return
         current = null
         sourceMessageId = null
-        navigation.leaveChatRoom()
+        if (navigation.screen == Screen.ChatRoom) navigation.leaveChatRoom()
     }
 }
