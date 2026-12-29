@@ -5,6 +5,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.shortDate
+import com.kwanwoo.app.data.studio
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.core.network.ApiException
 import com.kwanwoo.app.core.network.MobileFeature
 import com.kwanwoo.app.data.KwanwooApi
@@ -74,10 +81,10 @@ internal fun StudioPanel.MaintenanceEditor(plan: JsonObject?) {
         Input("종료 YYYY-MM-DD HH:mm", end) { end = it }
         Input("안내문 (200자 이내)", notice) { notice = it.take(200) }
         val data = maintenancePayload(notice, start, end)
-        ConfirmAction("점검 예약", "$start ~ $end 점검을 공지하고 쓰기를 중지할까요?", !busy && data != null) {
+        ConfirmButton("점검 예약", "$start ~ $end 점검을 공지하고 쓰기를 중지할까요?", !busy && data != null) {
             change(path, data = requireNotNull(data))
         }
-        if (scheduled) ConfirmAction(if (active) "점검 종료" else "예약 취소", "현재 점검 일정을 해제할까요?", !busy) {
+        if (scheduled) ConfirmButton(if (active) "점검 종료" else "예약 취소", "현재 점검 일정을 해제할까요?", !busy) {
             change(path, "DELETE")
         }
     }

@@ -2,10 +2,21 @@ package com.kwanwoo.app.feature.studio
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.kwanwoo.app.core.network.encoded
+import com.kwanwoo.app.core.network.flag
+import com.kwanwoo.app.core.network.list
+import com.kwanwoo.app.core.network.num
+import com.kwanwoo.app.core.network.str
+import com.kwanwoo.app.core.time.koreanTime
+import com.kwanwoo.app.core.time.shortDate
+import com.kwanwoo.app.design.Action
+import com.kwanwoo.app.design.ConfirmButton
+import com.kwanwoo.app.design.Input
+import com.kwanwoo.app.design.Strip
+import com.kwanwoo.app.design.Tile
 import com.kwanwoo.app.core.navigation.traceFormat
 import kotlinx.serialization.json.*
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 private val queueLabels = mapOf("CHAT" to "예약 메시지", "POST" to "예약 글", "MEETING" to "약속 알림",
@@ -16,17 +27,34 @@ internal fun StudioPanel.WorkReview() {
     Load("/admin/review") { result ->
         val data = result.jsonObject
         val waiting = data.list("waiting")
+        var selectedKind by remember { mutableStateOf("") }
+        var selectedState by remember { mutableStateOf("전체") }
+        val items = waiting.filter {
+            (selectedKind.isEmpty() || it.str("kind") == selectedKind) &&
+                (selectedState == "전체" || it.flag("failed") == (selectedState == "실패"))
+        }
         Tile("대기 · 실패 항목") {
-            if (waiting.isEmpty()) Text("대기 중인 항목이 없어요.")
-            else Text("최장 대기 ${waiting.maxOf { it.num("seconds") }}초")
-            for (item in waiting) key(item.str("kind"), item.str("id")) {
+            Strip {
+                FilterChip(selectedKind.isEmpty(), { selectedKind = "" }, { Text("전체 유형") })
+                queueLabels.forEach { (kind, label) ->
+                    FilterChip(selectedKind == kind, { selectedKind = kind }, { Text(label) })
+                }
+            }
+            Strip {
+                listOf("전체", "실패", "대기").forEach { state ->
+                    FilterChip(selectedState == state, { selectedState = state }, { Text(state) })
+                }
+            }
+            if (items.isEmpty()) Text("해당하는 항목이 없어요.")
+            else Text("전체 ${waiting.size}건 중 ${items.size}건 · 최장 대기 ${items.maxOf { it.num("seconds") }}초")
+            for (item in items) key(item.str("kind"), item.str("id")) {
                 val kind = item.str("kind")
                 val id = item.str("id")
                 val label = queueLabels[kind] ?: kind
                 val state = if (item.flag("failed")) "실패" else "대기"
                 Text("$label · $id · $state ${item.num("seconds")}초")
                 Text(item.str("due").shortDate())
-                ConfirmAction("재시도", "$label $id 한 건을 지금 재시도할까요?", !busy) {
+                ConfirmButton("재시도", "$label $id 한 건을 지금 재시도할까요?", !busy) {
                     change("/admin/review/${kind.encoded()}/${id.encoded()}", "POST")
                 }
             }
@@ -56,24 +84,51 @@ internal fun StudioPanel.WorkReview() {
     }
 }
 
-internal fun koreanTime(epoch: Long) = (Instant.fromEpochMilliseconds(epoch) + 9.hours).toString().shortDate()
 private fun jobTime(utc: String) = runCatching { koreanTime(Instant.parse(utc).toEpochMilliseconds()) }.getOrDefault("—")
+
+private fun JsonObject.lastFailed(): Boolean {
+    val last = get("last") as? JsonObject ?: return false
+    return last.str("error").isNotBlank() || last.num("failed") > 0
+}
+
+private fun JsonObject.jobStatus(): String {
+    val last = get("last") as? JsonObject
+    return when {
+        flag("running") -> "실행 중"
+        last == null -> "대기"
+        !lastFailed() -> "성공"
+        last.num("failed") > 0 && last.num("succeeded") > 0 -> "부분 실패"
+        else -> "실패"
+    }
+}
 
 @Composable
 internal fun StudioPanel.Jobs() {
+    var term by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf("전체") }
+    val failed = "직전 실패·부분 실패"
     Text("서버 기동 이후의 실행 내역 · 한국 시간")
+    Input("작업 이름 검색", term) { term = it }
+    Strip {
+        listOf("전체", failed, "실행 중", "실패", "부분 실패", "성공", "대기").forEach { state ->
+            FilterChip(selected == state, { selected = state }, { Text(state) })
+        }
+    }
     Load("/admin/jobs") { result ->
-        result.jsonArray.forEach {
-            val job = it.jsonObject
+        val jobs = result.jsonArray.map { it.jsonObject }.filter { job ->
+            job.str("name").contains(term.trim(), ignoreCase = true) &&
+                when (selected) {
+                    "전체" -> true
+                    failed -> job.lastFailed()
+                    else -> job.jobStatus() == selected
+                }
+        }
+        Text("전체 ${result.jsonArray.size}개 중 ${jobs.size}개")
+        if (jobs.isEmpty()) Text("조건에 맞는 작업이 없습니다.")
+        jobs.forEach { job ->
             val name = job.str("name")
             val last = job["last"] as? JsonObject
-            val status = when {
-                job.flag("running") -> "실행 중"
-                last == null -> "대기"
-                last.str("error").isBlank() -> "성공"
-                last.num("succeeded") > 0 -> "부분 실패"
-                else -> "실패"
-            }
+            val status = job.jobStatus()
             key(name) {
                 Tile("$name · $status") {
                     Text("다음 실행 " + jobTime(job.str("next")))
@@ -81,7 +136,7 @@ internal fun StudioPanel.Jobs() {
                         Text("최근 실행 ${jobTime(last.str("at"))} · ${last.num("millis")}ms")
                         Text("대상 ${last.num("total")} · 성공 ${last.num("succeeded")} · 실패 ${last.num("failed")}")
                     }
-                    if (job.flag("manual")) ConfirmAction("지금 실행", "$name 작업을 지금 실행할까요?", !busy && !job.flag("running")) {
+                    if (job.flag("manual")) ConfirmButton("지금 실행", "$name 작업을 지금 실행할까요?", !busy && !job.flag("running")) {
                         change("/admin/jobs/${name.encoded()}", "POST")
                     }
                     for (run in job.list("failures")) Text(jobTime(run.str("at")) + " · " + run.str("error"),
