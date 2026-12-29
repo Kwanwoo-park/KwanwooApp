@@ -48,13 +48,9 @@ struct MessageBrowser: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            HStack {
-                Text(mode.title).font(.title2.bold())
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
-                Button("닫기", systemImage: "xmark.circle.fill") { dismiss() }
+            SheetHeader(title: Text(mode.title), busy: busy) {
+                SheetCloseButton(systemImage: "xmark.circle.fill")
                     .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3).foregroundStyle(.secondary)
-                    .keyboardShortcut(.cancelAction)
             }
             if case .info(let id) = mode {
                 if let room = inbox.rooms.first(where: { $0.id == id }) {

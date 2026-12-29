@@ -46,19 +46,15 @@ struct ToolSheet<Content: View>: View {
     let work: WorkState
     var reload: (() -> Void)?
     @ViewBuilder let content: () -> Content
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 14) {
-                Text(title).font(.title2.bold()).lineLimit(1)
-                Spacer()
-                if work.busy { ProgressView().controlSize(.small) }
+            SheetHeader(title: Text(title), busy: work.busy, spacing: 14) {
                 if let reload {
                     Button("새로고침", systemImage: "arrow.clockwise", action: reload).help("새로고침")
                 }
-                Button("닫기", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
-            }.buttonStyle(.plain).labelStyle(.iconOnly).disabled(work.busy)
+                SheetCloseButton(systemImage: "xmark")
+            }.lineLimit(1).buttonStyle(.plain).labelStyle(.iconOnly).disabled(work.busy)
             if let error = work.problem {
                 Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             } else if let status = work.status {

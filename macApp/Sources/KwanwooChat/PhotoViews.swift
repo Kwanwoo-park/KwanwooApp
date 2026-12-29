@@ -136,7 +136,7 @@ struct PhotoViewer: View {
                 Text("\(Int(zoom * 100))%").monospacedDigit()
                 Button("확대", systemImage: "plus.magnifyingglass") { zoom *= 2 }.disabled(zoom >= 4)
                 Divider().frame(height: 16)
-                Button("닫기", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+                SheetCloseButton(systemImage: "xmark")
             }.labelStyle(.iconOnly).buttonStyle(.plain).padding(16)
             ZStack {
                 Color.black
@@ -196,12 +196,9 @@ struct GalleryView: View {
     var body: some View {
         let items = visible
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("주고받은 사진").font(.title2.bold())
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
+            SheetHeader(title: Text("주고받은 사진"), busy: busy) {
                 Button("새로고침", systemImage: "arrow.clockwise") { Task { await load(reset: true) } }.disabled(busy)
-                Button("닫기", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+                SheetCloseButton(systemImage: "xmark")
             }.labelStyle(.iconOnly).buttonStyle(.plain)
             if let error { Text(error).foregroundStyle(.red) }
             ScrollView {

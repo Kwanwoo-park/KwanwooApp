@@ -109,7 +109,6 @@ extension ChatAPI {
 
 struct PersonalTodos: View {
     let inbox: Inbox
-    @Environment(\.dismiss) private var dismiss
     @State private var filter = TodoFilter.all
     @State private var items: [PersonalTodo] = []
     @State private var next: Int?
@@ -125,13 +124,10 @@ struct PersonalTodos: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            HStack {
-                Text("내 할 일").font(.title2.bold())
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
+            SheetHeader(title: Text("내 할 일"), busy: busy) {
                 Button("새로고침", systemImage: "arrow.clockwise") { load() }
                 Button("추가", systemImage: "plus") { edit(nil) }.buttonStyle(.borderedProminent)
-                Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
+                SheetCloseButton()
             }
             Picker("필터", selection: $filter) {
                 ForEach(TodoFilter.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
