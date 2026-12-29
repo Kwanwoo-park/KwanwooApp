@@ -129,7 +129,8 @@ internal fun AppState.Member(profile: MemberProfileState) {
         } else null,
         isOpeningChat = chats.openingDirect,
         additionalActions = { info ->
-            if (member.id > 0) ProfileHighlights(api, member.id, ::openTodoSource, ::sessionExpired)
+            val profileId = info?.id?.takeIf { it > 0 } ?: member.id
+            if (profileId > 0) ProfileHighlights(api, profileId, ::openTodoSource, ::sessionExpired)
             val viewer = currentMember
             if (viewer != null && member.email.isNotBlank()) {
                 FollowProfileActions(

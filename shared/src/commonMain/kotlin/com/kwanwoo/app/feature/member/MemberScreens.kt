@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -41,6 +40,7 @@ import com.kwanwoo.app.data.KwanwooApi
 import com.kwanwoo.app.data.MemberSearchHit
 import com.kwanwoo.app.design.AppHeader
 import com.kwanwoo.app.design.Avatar
+import com.kwanwoo.app.design.BackHeader
 import com.kwanwoo.app.design.FeatureError
 import com.kwanwoo.app.design.FeatureItems
 import com.kwanwoo.app.design.FeaturePager
@@ -189,10 +189,7 @@ internal fun MemberDetailScreen(
         modifier = Modifier.fillMaxSize().safeDrawingPadding(),
     ) { info ->
         Column {
-            AppHeader(
-                title = "회원 상세",
-                leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "뒤로") } },
-            )
+            BackHeader("회원 상세", onBack)
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
