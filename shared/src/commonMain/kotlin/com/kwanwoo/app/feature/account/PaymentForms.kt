@@ -153,6 +153,18 @@ internal fun NewBillForm(
         AmountField(input, "먼저 낸 총액 (원)", 8) { input = it }
         Text("함께 나눌 사람 · ${selection.size}명 선택 (최대 50명)")
         if (page.meeting != null) Text("참석으로 응답한 회원을 확인하고 실제 참석자에 맞게 선택해 주세요.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton({ selection = ids.toSet() }, enabled = ids.size in 1..50 && selection.size < ids.size) {
+                Text("전체 선택")
+            }
+            TextButton({ selection = emptySet() }, enabled = selection.isNotEmpty()) { Text("선택 해제") }
+        }
+        if (ids.size > 50) Text("인원이 50명을 넘어 개별 선택만 가능해요.")
+        val shares = BillShares(input.toLongOrNull() ?: 0L, selection.size)
+        if (shares.valid) {
+            Text("나 포함 ${shares.size}명 · 1인 ${shares.amount.groupedDigits()}원")
+            Text("내 몫 ${shares.ownShare.groupedDigits()}원 (나머지 포함) · 받을 총액 ${shares.receivable.groupedDigits()}원")
+        }
         val duplicates = remember(people) { people.groupingBy { it.name }.eachCount() }
         people.forEach { person ->
             val checked = person.id in selection
@@ -167,7 +179,6 @@ internal fun NewBillForm(
         }
         session.AccountPicker("정산받을 계좌 선택", manage) { account ->
             val draft = BillDraft(page, account.account, title.trim(), input.toLongOrNull() ?: 0L, selection)
-            Text("나 포함 ${draft.size}명 · 1인 ${draft.amount.groupedDigits()}원\n내 몫 ${draft.ownShare.groupedDigits()}원 (나머지 포함)")
             Text("한 명당 1원부터 100만 원까지 요청할 수 있습니다. 금액과 명단은 요청 후 바꿀 수 없습니다.",
                 style = MaterialTheme.typography.bodySmall)
             PaymentButton("정산 요청", "${draft.title}\n${selection.size}명에게 각각 ${draft.amount.groupedDigits()}원 요청\n입금 ${account.account}",

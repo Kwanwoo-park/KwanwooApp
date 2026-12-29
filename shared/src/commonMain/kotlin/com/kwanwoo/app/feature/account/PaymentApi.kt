@@ -87,15 +87,22 @@ internal suspend fun KwanwooApi.sendSupport(
     }
 }
 
+internal class BillShares(total: Long, count: Int) {
+    val size = count + 1
+    val amount = total / size
+    val receivable = amount * count
+    val ownShare = total - receivable
+    val valid = count in 1..50 && total in size.toLong()..1_000_000L * size
+}
+
 internal class BillDraft(
     val page: PaymentPage.Create, val account: String, val title: String, val total: Long, members: Set<Long>,
 ) {
     val members = members.sorted()
-    val size get() = members.size + 1
-    val amount get() = total / size
-    val ownShare get() = total - amount * members.size
-    val valid get() = members.size in 1..50 && title.isNotBlank() && title.length <= 60 &&
-        total in size.toLong()..1_000_000L * size
+    private val shares = BillShares(total, members.size)
+    val amount get() = shares.amount
+    val ownShare get() = shares.ownShare
+    val valid get() = shares.valid && title.isNotBlank() && title.length <= 60
 
     fun fields() = buildJsonObject {
         put("room", page.room)
