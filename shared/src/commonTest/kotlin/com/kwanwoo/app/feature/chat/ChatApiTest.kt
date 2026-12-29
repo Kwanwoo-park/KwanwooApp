@@ -37,6 +37,51 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class ChatApiTest {
     @Test
+    fun serverRoomTypeTakesPriorityOverLegacyNames() = runTest {
+        val title = "a@example.test b@example.test"
+        MockEngine { request ->
+            val direct = if (request.url.encodedPath.endsWith("/group/details")) ""","direct":false""" else ""
+            respond("""{"roomId":"room","name":"$title","participants":[]$direct}""", headers = jsonHeaders)
+        }.use { engine ->
+            val api = engine.testApi()
+            val group = api.loadRoomDetails("group")
+            assertFalse(group.direct)
+            assertEquals(title, group.name)
+            val old = api.loadRoomDetails("legacy")
+            assertTrue(old.direct)
+            assertEquals("1대1 대화", old.name)
+        }
+    }
+
+    @Test
+    fun manualUploadRetryChecksTheSameIdAfterTheFinalResponseWasLost() = runTest {
+        var id = ""
+        var writes = 0
+        var resumed = false
+        MockEngine { request ->
+            if (request.method == HttpMethod.Put) {
+                writes++
+                return@MockEngine respond("", HttpStatusCode.ServiceUnavailable)
+            }
+            val requestId = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject.getValue("id").jsonPrimitive.content
+            if (id.isEmpty()) id = requestId
+            assertEquals(id, requestId)
+            if (writes > 0 && !resumed) return@MockEngine respond("", HttpStatusCode.ServiceUnavailable)
+            val offset = if (resumed) 1 else 0
+            respond("""{"id":"$id","name":"test.txt","kind":"FILE","size":1,"offset":$offset,"ready":$resumed,"expiresAt":0}""", headers = jsonHeaders)
+        }.use { engine ->
+            val input = kotlinx.io.Buffer().apply { write(byteArrayOf(42)) }
+            val sent = engine.testApi().sendRoomFile("room", "test.txt", 1L, input, retry = {
+                assertFalse(resumed)
+                resumed = true
+                true
+            }) { assertEquals(1L, it) }
+            assertTrue(sent && resumed)
+            assertEquals(1, writes)
+        }
+    }
+
+    @Test
     fun pagedChatSearchUsesTheHeaderAndPreservesLegacyArrayCompatibility() = runTest {
         MockEngine { request ->
             assertEquals("/api/chat/messages/search", request.url.encodedPath)
