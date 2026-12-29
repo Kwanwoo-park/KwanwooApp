@@ -53,9 +53,12 @@ import com.kwanwoo.app.ui.SystemBackHandler
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
-fun LoginScreen(
+internal fun LoginScreen(
     isLoading: Boolean,
     errorMessage: String?,
+    waitFor: (String) -> VerificationWindow?,
+    onWaitExpired: () -> Unit,
+    onEmailChange: () -> Unit,
     rooftopLogin: Boolean,
     onRooftopLogin: (Boolean) -> Unit,
     onLogin: (String, String) -> Unit,
@@ -70,7 +73,12 @@ fun LoginScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val desktop = LocalDesktop.current
-    val canLogin = !isLoading && email.isNotBlank() && password.isNotBlank()
+    val window = waitFor(email)
+    val remaining = countdownSeconds(window)
+    LaunchedEffect(window, remaining == 0L) {
+        if (window != null && remaining == 0L) onWaitExpired()
+    }
+    val canLogin = !isLoading && remaining == 0L && email.isNotBlank() && password.isNotBlank()
     if (rooftopLogin) {
         LaunchedEffect(Unit) { scroll.scrollTo(0) }
         SystemBackHandler { onRooftopLogin(false) }
@@ -107,7 +115,7 @@ fun LoginScreen(
                     }
                     OutlinedTextField(
                         value = email,
-                        onValueChange = { email = it },
+                        onValueChange = { email = it; onEmailChange() },
                         label = { Text("이메일") },
                         placeholder = { Text("name@example.com") },
                         modifier = Modifier.fillMaxWidth(),
@@ -126,8 +134,9 @@ fun LoginScreen(
                             }
                         },
                     )
-                    if (errorMessage != null) {
-                        Text(errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    val notice = if (remaining > 0) "로그인 요청 한도를 초과했습니다." else errorMessage
+                    if (notice != null) {
+                        Text(notice, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                     Button(
                         onClick = { onLogin(email, password) },
@@ -135,6 +144,7 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) {
                         if (isLoading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        else if (remaining > 0) Text("${verificationTime(remaining)} 후 다시 시도")
                         else Text(if (rooftopLogin) "로그인하고 입장" else "로그인")
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

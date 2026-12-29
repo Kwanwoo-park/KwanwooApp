@@ -14,8 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal class VerificationWindow(seconds: Long) {
-    private val duration = seconds.coerceIn(0, 3_600)
+internal class VerificationWindow(seconds: Long, maximum: Long = 3_600) {
+    private val duration = seconds.coerceIn(0, maximum)
     private val began = TimeSource.Monotonic.markNow()
     fun remaining(): Long = (duration - began.elapsedNow().inWholeSeconds).coerceAtLeast(0)
 }

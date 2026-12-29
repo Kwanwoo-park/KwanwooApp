@@ -34,6 +34,28 @@ class AppStateTest {
     }
 
     @Test
+    fun loginCooldownAppliesOnlyToTheLimitedAccount() = runTest {
+        HttpClient(MockEngine { error("Unexpected request") }).use { client ->
+            val app = state(backgroundScope, client)
+            var attempts = 0
+            suspend fun attempt(email: String, status: Int) {
+                app.signIn("로그인 실패", email) {
+                    attempts++
+                    throw com.kwanwoo.app.core.network.ApiException("실패", status, retryAfterSeconds = 7200)
+                }
+            }
+            attempt(" One@example.test ", 429)
+            assertTrue(assertNotNull(app.loginWait("one@example.test")).remaining() > 3600L)
+            attempt("ONE@EXAMPLE.TEST", 429)
+            assertEquals(1, attempts)
+            attempt("two@example.test", 503)
+            assertEquals(2, attempts)
+            assertNull(app.loginWait("two@example.test"))
+            assertEquals("실패", app.loginError)
+        }
+    }
+
+    @Test
     fun openingMemosDuringSignInSharesMemberLookupAndRejectsLateSessions() = runTest {
         val requested = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

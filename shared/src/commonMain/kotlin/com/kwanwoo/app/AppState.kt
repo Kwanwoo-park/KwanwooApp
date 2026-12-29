@@ -3,6 +3,7 @@ package com.kwanwoo.app
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kwanwoo.app.core.navigation.AppNavigation
@@ -22,6 +23,7 @@ import com.kwanwoo.app.data.pushToken
 import com.kwanwoo.app.data.unregisterPush
 import com.kwanwoo.app.feature.account.AccountListState
 import com.kwanwoo.app.feature.account.PaymentPage
+import com.kwanwoo.app.feature.auth.VerificationWindow
 import com.kwanwoo.app.feature.board.BoardState
 import com.kwanwoo.app.feature.chat.ChatListState
 import com.kwanwoo.app.feature.chat.RoomAction
@@ -64,6 +66,12 @@ internal class AppState(
         private set
     var currentMember by mutableStateOf<RemoteMember?>(null)
         private set
+    private val loginWaits = mutableStateMapOf<String, VerificationWindow>()
+    fun loginWait(email: String) = loginWaits[email.trim().lowercase()]
+    fun clearExpiredLoginWaits() {
+        loginWaits.filterValues { it.remaining() == 0L }.keys.forEach { loginWaits.remove(it) }
+    }
+
     var loginLoading by mutableStateOf(false)
         private set
     var loginError by mutableStateOf<String?>(null)
@@ -215,11 +223,15 @@ internal class AppState(
         signIn("소셜 로그인에 실패했습니다") { api.exchangeOAuthCode(code) }
     }
 
-    suspend fun signIn(errorFallback: String, authenticate: suspend () -> RemoteMember) {
+    suspend fun signIn(errorFallback: String, email: String? = null, authenticate: suspend () -> RemoteMember) {
+        if (loginLoading) return
+        clearExpiredLoginWaits()
+        if (email != null && loginWait(email) != null) return
         loginLoading = true
         loginError = null
         try {
             val member = authenticate()
+            loginWaits.clear()
             adminTicket = null
             host.selectMember(member.id)
             setMember(member)
@@ -231,7 +243,12 @@ internal class AppState(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (exception: Exception) {
-            loginError = exception.message ?: errorFallback
+            val retry = (exception as? ApiException)?.takeIf { it.statusCode == 429 }?.retryAfterSeconds ?: 0
+            if (email != null && retry > 0) {
+                loginWaits[email.trim().lowercase()] = VerificationWindow(retry.toLong(), Int.MAX_VALUE.toLong())
+            } else {
+                loginError = exception.message ?: errorFallback
+            }
         } finally {
             loginLoading = false
         }
